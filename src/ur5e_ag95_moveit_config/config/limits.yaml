@@ -1,0 +1,22 @@
+joint_limits:
+  ag95_left_outer_knuckle_joint:
+    has_acceleration_limits: true
+    max_acceleration: 2.0
+  elbow_joint:
+    has_acceleration_limits: true
+    max_acceleration: 2.0
+  shoulder_lift_joint:
+    has_acceleration_limits: true
+    max_acceleration: 2.0
+  shoulder_pan_joint:
+    has_acceleration_limits: true
+    max_acceleration: 2.0
+  wrist_1_joint:
+    has_acceleration_limits: true
+    max_acceleration: 2.0
+  wrist_2_joint:
+    has_acceleration_limits: true
+    max_acceleration: 2.0
+  wrist_3_joint:
+    has_acceleration_limits: true
+    max_acceleration: 2.0

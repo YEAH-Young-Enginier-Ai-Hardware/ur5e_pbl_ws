@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.8)
+project(pbl_cell)
+find_package(ament_cmake REQUIRED)
+install(DIRECTORY assets labels DESTINATION share/${PROJECT_NAME})
+install(FILES scene.py sim_detections.py LICENSE ur5e_ag95.xml N.png H.png F.png catalog.png DESTINATION share/${PROJECT_NAME})
+ament_package()

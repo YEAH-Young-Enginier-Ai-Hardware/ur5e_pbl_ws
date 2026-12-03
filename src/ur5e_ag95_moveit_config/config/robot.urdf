@@ -1,0 +1,696 @@
+<robot name="ur5e_ag95">
+  <link name="world" />
+  <link name="base">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/base_0.obj" scale="1 1 1" />
+      </geometry>
+      <material name="black">
+        <color rgba="0.033 0.033 0.033 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/base_1.obj" scale="1 1 1" />
+      </geometry>
+      <material name="jointgray">
+        <color rgba="0.278 0.278 0.278 1" />
+      </material>
+    </visual>
+  </link>
+  <joint name="base_mount" type="fixed">
+    <parent link="world" />
+    <child link="base" />
+    <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 -3.141592653589793" />
+  </joint>
+  <link name="shoulder_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/shoulder_0.obj" scale="1 1 1" />
+      </geometry>
+      <material name="urblue">
+        <color rgba="0.49 0.678 0.8 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/shoulder_1.obj" scale="1 1 1" />
+      </geometry>
+      <material name="black">
+        <color rgba="0.033 0.033 0.033 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/shoulder_2.obj" scale="1 1 1" />
+      </geometry>
+      <material name="jointgray">
+        <color rgba="0.278 0.278 0.278 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.0 0.0 -0.04" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <cylinder radius="0.06" length="0.12" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 -0.1" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.06" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 0.019999999999999997" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.06" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="shoulder_pan_joint" type="revolute">
+    <parent link="base" />
+    <child link="shoulder_link" />
+    <origin xyz="0.0 0.0 0.163" rpy="0.0 0.0 0.0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-6.2831" upper="6.2831" velocity="1.0" effort="150" />
+  </joint>
+  <link name="upper_arm_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/upperarm_0.obj" scale="1 1 1" />
+      </geometry>
+      <material name="linkgray">
+        <color rgba="0.82 0.82 0.82 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/upperarm_1.obj" scale="1 1 1" />
+      </geometry>
+      <material name="black">
+        <color rgba="0.033 0.033 0.033 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/upperarm_2.obj" scale="1 1 1" />
+      </geometry>
+      <material name="jointgray">
+        <color rgba="0.278 0.278 0.278 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/upperarm_3.obj" scale="1 1 1" />
+      </geometry>
+      <material name="urblue">
+        <color rgba="0.49 0.678 0.8 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.0 -0.04 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <cylinder radius="0.06" length="0.12" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.019999999999999983 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.06" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 -0.09999999999999998 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.06" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 0.2" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <cylinder radius="0.05" length="0.4" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.05" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 0.4" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.05" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="shoulder_lift_joint" type="revolute">
+    <parent link="shoulder_link" />
+    <child link="upper_arm_link" />
+    <origin xyz="0.0 0.138 0.0" rpy="-0.0 1.5707963267948966 0.0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-6.2831" upper="6.2831" velocity="1.0" effort="150" />
+  </joint>
+  <link name="forearm_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/forearm_0.obj" scale="1 1 1" />
+      </geometry>
+      <material name="urblue">
+        <color rgba="0.49 0.678 0.8 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/forearm_1.obj" scale="1 1 1" />
+      </geometry>
+      <material name="linkgray">
+        <color rgba="0.82 0.82 0.82 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/forearm_2.obj" scale="1 1 1" />
+      </geometry>
+      <material name="black">
+        <color rgba="0.033 0.033 0.033 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/forearm_3.obj" scale="1 1 1" />
+      </geometry>
+      <material name="jointgray">
+        <color rgba="0.278 0.278 0.278 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.0 0.08 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <cylinder radius="0.055" length="0.12" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.13999999999999999 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.055" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.020000000000000018 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.055" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 0.2" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <cylinder radius="0.038" length="0.38" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 0.010000000000000009" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.038" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 0.39" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.038" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="elbow_joint" type="revolute">
+    <parent link="upper_arm_link" />
+    <child link="forearm_link" />
+    <origin xyz="0.0 -0.131 0.425" rpy="0.0 0.0 0.0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-3.1415" upper="3.1415" velocity="1.0" effort="150" />
+  </joint>
+  <link name="wrist_1_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/wrist1_0.obj" scale="1 1 1" />
+      </geometry>
+      <material name="black">
+        <color rgba="0.033 0.033 0.033 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/wrist1_1.obj" scale="1 1 1" />
+      </geometry>
+      <material name="urblue">
+        <color rgba="0.49 0.678 0.8 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/wrist1_2.obj" scale="1 1 1" />
+      </geometry>
+      <material name="jointgray">
+        <color rgba="0.278 0.278 0.278 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.0 0.05 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <cylinder radius="0.04" length="0.14" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.12 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.04" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 -0.01999999999999999 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.04" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="wrist_1_joint" type="revolute">
+    <parent link="forearm_link" />
+    <child link="wrist_1_link" />
+    <origin xyz="0.0 0.0 0.392" rpy="-0.0 1.5707963267948966 0.0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-6.2831" upper="6.2831" velocity="1.0" effort="150" />
+  </joint>
+  <link name="wrist_2_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/wrist2_0.obj" scale="1 1 1" />
+      </geometry>
+      <material name="black">
+        <color rgba="0.033 0.033 0.033 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/wrist2_1.obj" scale="1 1 1" />
+      </geometry>
+      <material name="urblue">
+        <color rgba="0.49 0.678 0.8 1" />
+      </material>
+    </visual>
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/wrist2_2.obj" scale="1 1 1" />
+      </geometry>
+      <material name="jointgray">
+        <color rgba="0.278 0.278 0.278 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.0 0.0 0.04" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <cylinder radius="0.04" length="0.12" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 -0.019999999999999997" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.04" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.0 0.1" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.04" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.02 0.1" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <cylinder radius="0.04" length="0.08" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 0.06 0.1" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.04" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0.0 -0.019999999999999993 0.1" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <sphere radius="0.04" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="wrist_2_joint" type="revolute">
+    <parent link="wrist_1_link" />
+    <child link="wrist_2_link" />
+    <origin xyz="0.0 0.127 0.0" rpy="0.0 0.0 0.0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-6.2831" upper="6.2831" velocity="1.0" effort="150" />
+  </joint>
+  <link name="wrist_3_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/wrist3.obj" scale="1 1 1" />
+      </geometry>
+      <material name="linkgray">
+        <color rgba="0.82 0.82 0.82 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.0 0.08 0.0" rpy="1.5707963267948966 0.0 0.0" />
+      <geometry>
+        <cylinder radius="0.04" length="0.04" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="wrist_3_joint" type="revolute">
+    <parent link="wrist_2_link" />
+    <child link="wrist_3_link" />
+    <origin xyz="0.0 0.0 0.1" rpy="0.0 0.0 0.0" />
+    <axis xyz="0 1 0" />
+    <limit lower="-6.2831" upper="6.2831" velocity="1.0" effort="150" />
+  </joint>
+  <link name="ag95_ag95_base_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_007_base_link.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_ag95_base_link_color">
+        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_008_base_link.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_ag95_base_link_mount" type="fixed">
+    <parent link="wrist_3_link" />
+    <child link="ag95_ag95_base_link" />
+    <origin xyz="0.0 0.1 0.0" rpy="-1.5707963267948966 0.0 0.0" />
+  </joint>
+  <link name="ag95_ag95_body">
+    <visual>
+      <origin xyz="0.0405 0.0143 -0.0147" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_009_gripper_body.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_ag95_body_color">
+        <color rgba="0.1 0.1 0.1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0.0405 0.0143 -0.0147" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_010_gripper_body.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_ag95_body_mount" type="fixed">
+    <parent link="ag95_ag95_base_link" />
+    <child link="ag95_ag95_body" />
+    <origin xyz="-0.0405 -0.0143 0.0147" rpy="0.0 0.0 0.0" />
+  </joint>
+  <link name="ag95_left_inner_knuckle">
+    <visual>
+      <origin xyz="-0.016 0.0254 -0.10586" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_011_inner_knuckle.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_left_inner_knuckle_color">
+        <color rgba="0.1 0.1 0.1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.016 0.0254 -0.10586" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_012_inner_knuckle.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_left_inner_knuckle_joint" type="revolute">
+    <parent link="ag95_ag95_body" />
+    <child link="ag95_left_inner_knuckle" />
+    <origin xyz="0.0565 -0.0111 0.09116" rpy="0.0 0.790791230719317 0.0" />
+    <axis xyz="0.0 -1.0 -0.0" />
+    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <mimic joint="ag95_left_outer_knuckle_joint" />
+  </joint>
+  <link name="ag95_left_outer_knuckle">
+    <visual>
+      <origin xyz="-0.036673 0.00875 -0.098336" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_013_outer_knuckle.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_left_outer_knuckle_color">
+        <color rgba="0.1 0.1 0.1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.036673 0.00875 -0.098336" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_014_outer_knuckle.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_left_outer_knuckle_joint" type="revolute">
+    <parent link="ag95_ag95_body" />
+    <child link="ag95_left_outer_knuckle" />
+    <origin xyz="0.077173 0.00555 0.083636" rpy="0.0 -0.7800050960441333 0.0" />
+    <axis xyz="-0.0 -1.0 0.0" />
+    <limit lower="0.0" upper="0.93" velocity="1.0" effort="1.2" />
+  </joint>
+  <link name="ag95_left_finger">
+    <visual>
+      <origin xyz="-0.091673 0.00875 -0.098336" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_015_finger.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_left_finger_color">
+        <color rgba="0.1 0.1 0.1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.091673 0.00875 -0.098336" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_016_finger.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_left_finger_joint" type="revolute">
+    <parent link="ag95_left_outer_knuckle" />
+    <child link="ag95_left_finger" />
+    <origin xyz="0.055 0.0 0.0" rpy="0.0 0.7800050960441336 0.0" />
+    <axis xyz="0.0 1.0 -0.0" />
+    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <mimic joint="ag95_left_outer_knuckle_joint" />
+  </joint>
+  <link name="ag95_left_finger_pad">
+    <visual>
+      <origin xyz="-0.0705 0.0 -0.12056" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_017_finger_pad.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_left_finger_pad_color">
+        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.0009655914307 1.907348633e-09 0.008199998322" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <box size="0.012068817138 0.021 0.03399999238" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_left_finger_pad_mount" type="fixed">
+    <parent link="ag95_left_finger" />
+    <child link="ag95_left_finger_pad" />
+    <origin xyz="-0.021173 0.00875 0.022224" rpy="0.0 0.0 0.0" />
+  </joint>
+  <link name="ag95_right_inner_knuckle">
+    <visual>
+      <origin xyz="-0.016 0.0254 -0.10586" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_011_inner_knuckle.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_right_inner_knuckle_color">
+        <color rgba="0.1 0.1 0.1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.016 0.0254 -0.10586" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_012_inner_knuckle.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_right_inner_knuckle_joint" type="revolute">
+    <parent link="ag95_ag95_body" />
+    <child link="ag95_right_inner_knuckle" />
+    <origin xyz="0.0245 0.0397 0.09116" rpy="0.0 0.790791230719317 -3.1415926535897927" />
+    <axis xyz="0.0 -1.0 -0.0" />
+    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <mimic joint="ag95_left_outer_knuckle_joint" />
+  </joint>
+  <link name="ag95_right_outer_knuckle">
+    <visual>
+      <origin xyz="-0.036673 0.00875 -0.098336" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_013_outer_knuckle.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_right_outer_knuckle_color">
+        <color rgba="0.1 0.1 0.1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.036673 0.00875 -0.098336" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_014_outer_knuckle.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_right_outer_knuckle_joint" type="revolute">
+    <parent link="ag95_ag95_body" />
+    <child link="ag95_right_outer_knuckle" />
+    <origin xyz="0.003827 0.02305 0.083636" rpy="0.0 -0.7800050960441333 3.141592653589793" />
+    <axis xyz="-0.0 -1.0 0.0" />
+    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <mimic joint="ag95_left_outer_knuckle_joint" />
+  </joint>
+  <link name="ag95_right_finger">
+    <visual>
+      <origin xyz="-0.091673 0.00875 -0.098336" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_015_finger.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_right_finger_color">
+        <color rgba="0.1 0.1 0.1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.091673 0.00875 -0.098336" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_016_finger.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_right_finger_joint" type="revolute">
+    <parent link="ag95_right_outer_knuckle" />
+    <child link="ag95_right_finger" />
+    <origin xyz="0.055 0.0 0.0" rpy="0.0 0.7800050960441336 0.0" />
+    <axis xyz="0.0 1.0 -0.0" />
+    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <mimic joint="ag95_left_outer_knuckle_joint" />
+  </joint>
+  <link name="ag95_right_finger_pad">
+    <visual>
+      <origin xyz="-0.0705 0.0 -0.12056" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/mesh_017_finger_pad.stl" scale="0.001 0.001 0.001" />
+      </geometry>
+      <material name="ag95_right_finger_pad_color">
+        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.0009655914307 1.907348633e-09 0.008199998322" rpy="0.0 0.0 0.0" />
+      <geometry>
+        <box size="0.012068817138 0.021 0.03399999238" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ag95_right_finger_pad_mount" type="fixed">
+    <parent link="ag95_right_finger" />
+    <child link="ag95_right_finger_pad" />
+    <origin xyz="-0.021173 0.00875 0.022224" rpy="0.0 0.0 0.0" />
+  </joint>
+  <link name="ag95_grasp_link" />
+  <joint name="ag95_grasp_link_mount" type="fixed">
+    <parent link="ag95_ag95_base_link" />
+    <child link="ag95_grasp_link" />
+    <origin xyz="0.0 0.0 0.19" rpy="1.5707963267948966 -1.5707963267948966 0.0" />
+  </joint>
+  <link name="d435_mount">
+    <visual name="d435_bracket_riser">
+      <origin xyz="-.111 0 -.042"/>
+      <geometry><box size=".022 .026 .044"/></geometry>
+      <material name="d435_bracket_riser"><color rgba=".25 .27 .29 1"/></material>
+    </visual>
+    <collision name="d435_bracket_riser">
+      <origin xyz="-.111 0 -.042"/>
+      <geometry><box size=".022 .026 .044"/></geometry>
+    </collision>
+    <visual name="d435_bracket">
+      <origin xyz="-.069 0 -.021"/>
+      <geometry><box size=".158 .026 .006"/></geometry>
+      <material name="d435_bracket"><color rgba=".25 .27 .29 1"/></material>
+    </visual>
+    <collision name="d435_bracket">
+      <origin xyz="-.069 0 -.021"/>
+      <geometry><box size=".158 .026 .006"/></geometry>
+    </collision>
+    <visual name="d435_housing">
+      <origin xyz="0 0 -.014"/>
+      <geometry><box size=".025 .090 .025"/></geometry>
+      <material name="d435_housing"><color rgba=".18 .20 .22 1"/></material>
+    </visual>
+    <collision name="d435_housing">
+      <origin xyz="0 0 -.014"/>
+      <geometry><box size=".025 .090 .025"/></geometry>
+    </collision>
+  </link>
+  <joint name="d435_mount_joint" type="fixed">
+    <origin xyz=".145 0 .062"/>
+    <parent link="ag95_ag95_base_link"/>
+    <child link="d435_mount"/>
+  </joint>
+  <link name="table_plus_cad">
+    <!-- Table_Plus_Front_D435i.stl (CAD), converted by pbl_cell/tools/table_meshes.py -->
+    <visual name="Table_Plus_Front_D435i_frame">
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/Table_Plus_Front_D435i_frame.stl"/>
+      </geometry>
+      <material name="Table_Plus_frame"><color rgba=".52 .55 .58 1"/></material>
+    </visual>
+    <visual name="Table_Plus_Front_D435i_camera">
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/Table_Plus_Front_D435i_camera.stl"/>
+      </geometry>
+      <material name="front_d435i"><color rgba=".18 .20 .22 1"/></material>
+    </visual>
+    <visual name="Table_Plus_ur5e_plate">
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/Table_Plus_ur5e_plate.stl"/>
+      </geometry>
+      <material name="Table_Plus_ur5e_plate"><color rgba=".29 .33 .36 1"/></material>
+    </visual>
+  </link>
+  <joint name="table_plus_mount" type="fixed">
+    <parent link="world"/>
+    <child link="table_plus_cad"/>
+  </joint>
+</robot>
