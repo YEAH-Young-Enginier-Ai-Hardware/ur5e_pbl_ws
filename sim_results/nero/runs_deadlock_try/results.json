@@ -1,0 +1,28 @@
+{
+ "CN_13": {
+  "on_pallet": null,
+  "fallen": 0,
+  "nero_secs": [
+   106.1,
+   93.8,
+   75.0,
+   99.5
+  ],
+  "arm_contacts": 0,
+  "knocked": 0,
+  "moveit_errors": 0,
+  "left": ""
+ },
+ "C_13": {
+  "sorting": 660,
+  "loading": 342,
+  "total": 1001,
+  "on_pallet": 17,
+  "fallen": 0,
+  "nero_secs": [],
+  "arm_contacts": 0,
+  "knocked": 0,
+  "moveit_errors": 0,
+  "left": "B2:F"
+ }
+}

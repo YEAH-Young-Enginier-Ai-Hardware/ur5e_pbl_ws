@@ -1,0 +1,60 @@
+{
+ "CN_13": {
+  "sorting": 718,
+  "loading": 315,
+  "total": 1033,
+  "on_pallet": 15,
+  "fallen": 0,
+  "nero_jobs": 5,
+  "nero_stored": 5,
+  "nero_back": 0,
+  "nero_failed": 0,
+  "ur_wait": 157,
+  "nero_secs": [
+   105.8,
+   93.1,
+   76.1,
+   101.1,
+   106.9
+  ],
+  "arm_contacts": 0,
+  "knocked": 0,
+  "moveit_errors": 0,
+  "left": "C2:F B6:F B2:F"
+ },
+ "CN_42": {
+  "on_pallet": null,
+  "fallen": 0,
+  "nero_secs": [
+   98.5
+  ],
+  "arm_contacts": 0,
+  "knocked": 0,
+  "moveit_errors": 4,
+  "left": ""
+ },
+ "C_13": {
+  "sorting": 656,
+  "loading": 345,
+  "total": 1002,
+  "on_pallet": 17,
+  "fallen": 0,
+  "nero_secs": [],
+  "arm_contacts": 0,
+  "knocked": 0,
+  "moveit_errors": 0,
+  "left": "B2:F"
+ },
+ "C_42": {
+  "sorting": 597,
+  "loading": 324,
+  "total": 920,
+  "on_pallet": 16,
+  "fallen": 0,
+  "nero_secs": [],
+  "arm_contacts": 0,
+  "knocked": 0,
+  "moveit_errors": 0,
+  "left": "B6:F H1:F"
+ }
+}

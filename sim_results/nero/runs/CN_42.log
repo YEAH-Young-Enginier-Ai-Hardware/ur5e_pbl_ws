@@ -1,0 +1,771 @@
+[INFO] [launch]: All log files can be found below /home/taehyun/.ros/log/2026-12-04-20-11-59-970889-taehyun-38302
+[INFO] [launch]: Default logging verbosity is set to INFO
+[INFO] [pick_demo-5]: process started with pid [38324]
+[INFO] [python-1]: process started with pid [38313]
+[INFO] [robot_state_publisher-2]: process started with pid [38318]
+[INFO] [move_group-3]: process started with pid [38320]
+[INFO] [object_estimator-4]: process started with pid [38322]
+[INFO] [python-6]: process started with pid [38326]
+[robot_state_publisher-2] [INFO] [1796382720.166026034] [robot_state_publisher]: got segment ag95_ag95_base_link
+[robot_state_publisher-2] [INFO] [1796382720.166222000] [robot_state_publisher]: got segment ag95_ag95_body
+[robot_state_publisher-2] [INFO] [1796382720.166238497] [robot_state_publisher]: got segment ag95_grasp_link
+[robot_state_publisher-2] [INFO] [1796382720.166249141] [robot_state_publisher]: got segment ag95_left_finger
+[robot_state_publisher-2] [INFO] [1796382720.166258612] [robot_state_publisher]: got segment ag95_left_finger_pad
+[robot_state_publisher-2] [INFO] [1796382720.166267943] [robot_state_publisher]: got segment ag95_left_inner_knuckle
+[robot_state_publisher-2] [INFO] [1796382720.166277033] [robot_state_publisher]: got segment ag95_left_outer_knuckle
+[robot_state_publisher-2] [INFO] [1796382720.166285452] [robot_state_publisher]: got segment ag95_right_finger
+[robot_state_publisher-2] [INFO] [1796382720.166294430] [robot_state_publisher]: got segment ag95_right_finger_pad
+[robot_state_publisher-2] [INFO] [1796382720.166302825] [robot_state_publisher]: got segment ag95_right_inner_knuckle
+[robot_state_publisher-2] [INFO] [1796382720.166311129] [robot_state_publisher]: got segment ag95_right_outer_knuckle
+[robot_state_publisher-2] [INFO] [1796382720.166319430] [robot_state_publisher]: got segment base
+[robot_state_publisher-2] [INFO] [1796382720.166328115] [robot_state_publisher]: got segment d435_mount
+[robot_state_publisher-2] [INFO] [1796382720.166337395] [robot_state_publisher]: got segment forearm_link
+[robot_state_publisher-2] [INFO] [1796382720.166346122] [robot_state_publisher]: got segment shoulder_link
+[robot_state_publisher-2] [INFO] [1796382720.166354512] [robot_state_publisher]: got segment table_plus_cad
+[robot_state_publisher-2] [INFO] [1796382720.166362906] [robot_state_publisher]: got segment upper_arm_link
+[robot_state_publisher-2] [INFO] [1796382720.166371104] [robot_state_publisher]: got segment world
+[robot_state_publisher-2] [INFO] [1796382720.166379581] [robot_state_publisher]: got segment wrist_1_link
+[robot_state_publisher-2] [INFO] [1796382720.166388328] [robot_state_publisher]: got segment wrist_2_link
+[robot_state_publisher-2] [INFO] [1796382720.166396651] [robot_state_publisher]: got segment wrist_3_link
+[move_group-3] [INFO] [1796382720.197820342] [moveit_rdf_loader.rdf_loader]: Loaded robot model in 0.0455997 seconds
+[move_group-3] [INFO] [1796382720.197900778] [moveit_robot_model.robot_model]: Loading robot model 'ur5e_ag95'...
+[move_group-3] [INFO] [1796382720.197910171] [moveit_robot_model.robot_model]: No root/virtual joint specified in SRDF. Assuming fixed joint
+[move_group-3] [WARN] [1796382720.197941037] [moveit_robot_model.robot_model]: Link base has visual geometry but no collision geometry. Collision geometry will be left empty. Fix your URDF file by explicitly specifying collision geometry.
+[move_group-3] [WARN] [1796382720.201921546] [moveit_robot_model.robot_model]: Link table_plus_cad has visual geometry but no collision geometry. Collision geometry will be left empty. Fix your URDF file by explicitly specifying collision geometry.
+[move_group-3] [INFO] [1796382720.226405063] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Publishing maintained planning scene on 'monitored_planning_scene'
+[move_group-3] [INFO] [1796382720.226577031] [moveit.ros_planning_interface.moveit_cpp]: Listening to 'joint_states' for joint states
+[move_group-3] [INFO] [1796382720.228087716] [moveit_ros.current_state_monitor]: Listening to joint states on topic 'joint_states'
+[move_group-3] [INFO] [1796382720.228342473] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Listening to '/attached_collision_object' for attached collision objects
+[move_group-3] [INFO] [1796382720.228357045] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Starting planning scene monitor
+[move_group-3] [INFO] [1796382720.228489569] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Listening to '/planning_scene'
+[move_group-3] [INFO] [1796382720.228497442] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Starting world geometry update monitor for collision objects, attached objects, octomap updates.
+[move_group-3] [INFO] [1796382720.228646272] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Listening to 'collision_object'
+[move_group-3] [INFO] [1796382720.228795676] [moveit_ros.planning_scene_monitor.planning_scene_monitor]: Listening to 'planning_scene_world' for planning scene world geometry
+[move_group-3] [WARN] [1796382720.228910350] [moveit.ros.occupancy_map_monitor.middleware_handle]: Resolution not specified for Octomap. Assuming resolution = 0.1 instead
+[move_group-3] [ERROR] [1796382720.228922274] [moveit.ros.occupancy_map_monitor.middleware_handle]: No 3D sensor plugin(s) defined for octomap updates
+[move_group-3] [INFO] [1796382720.229614747] [moveit.ros_planning_interface.moveit_cpp]: Loading planning pipeline 'ompl'
+[move_group-3] [INFO] [1796382720.242259985] [moveit.ros_planning.planning_pipeline]: Using planning interface 'OMPL'
+[move_group-3] [INFO] [1796382720.244939704] [moveit_ros.add_time_optimal_parameterization]: Param 'ompl.path_tolerance' was not set. Using default value: 0.100000
+[move_group-3] [INFO] [1796382720.244962703] [moveit_ros.add_time_optimal_parameterization]: Param 'ompl.resample_dt' was not set. Using default value: 0.100000
+[move_group-3] [INFO] [1796382720.244968233] [moveit_ros.add_time_optimal_parameterization]: Param 'ompl.min_angle_change' was not set. Using default value: 0.001000
+[move_group-3] [INFO] [1796382720.244994300] [moveit_ros.fix_workspace_bounds]: Param 'ompl.default_workspace_bounds' was not set. Using default value: 10.000000
+[move_group-3] [INFO] [1796382720.245011621] [moveit_ros.fix_start_state_bounds]: Param 'ompl.start_state_max_bounds_error' was set to 0.100000
+[move_group-3] [INFO] [1796382720.245017272] [moveit_ros.fix_start_state_bounds]: Param 'ompl.start_state_max_dt' was not set. Using default value: 0.500000
+[move_group-3] [INFO] [1796382720.245031224] [moveit_ros.fix_start_state_collision]: Param 'ompl.start_state_max_dt' was not set. Using default value: 0.500000
+[move_group-3] [INFO] [1796382720.245036645] [moveit_ros.fix_start_state_collision]: Param 'ompl.jiggle_fraction' was set to 0.050000
+[move_group-3] [INFO] [1796382720.245042446] [moveit_ros.fix_start_state_collision]: Param 'ompl.max_sampling_attempts' was not set. Using default value: 100
+[move_group-3] [INFO] [1796382720.245056280] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Add Time Optimal Parameterization'
+[move_group-3] [INFO] [1796382720.245061020] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Resolve constraint frames to robot links'
+[move_group-3] [INFO] [1796382720.245089158] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Fix Workspace Bounds'
+[move_group-3] [INFO] [1796382720.245093220] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Fix Start State Bounds'
+[move_group-3] [INFO] [1796382720.245097152] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Fix Start State In Collision'
+[move_group-3] [INFO] [1796382720.245100940] [moveit.ros_planning.planning_pipeline]: Using planning request adapter 'Fix Start State Path Constraints'
+[move_group-3] [INFO] [1796382720.262431306] [moveit.plugins.moveit_simple_controller_manager]: Added FollowJointTrajectory controller for arm_controller
+[move_group-3] [INFO] [1796382720.264302389] [moveit.plugins.moveit_simple_controller_manager]: Added FollowJointTrajectory controller for gripper_controller
+[move_group-3] [INFO] [1796382720.264446219] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382720.264466912] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382720.264677018] [moveit_ros.trajectory_execution_manager]: Trajectory execution is not managing controllers
+[move_group-3] [INFO] [1796382720.264687828] [move_group.move_group]: MoveGroup debug mode is ON
+[move_group-3] [INFO] [1796382720.277520241] [move_group.move_group]: 
+[move_group-3] 
+[move_group-3] ********************************************************
+[move_group-3] * MoveGroup using: 
+[move_group-3] *     - ApplyPlanningSceneService
+[move_group-3] *     - ClearOctomapService
+[move_group-3] *     - CartesianPathService
+[move_group-3] *     - ExecuteTrajectoryAction
+[move_group-3] *     - GetPlanningSceneService
+[move_group-3] *     - KinematicsService
+[move_group-3] *     - MoveAction
+[move_group-3] *     - MotionPlanService
+[move_group-3] *     - QueryPlannersService
+[move_group-3] *     - StateValidationService
+[move_group-3] ********************************************************
+[move_group-3] 
+[move_group-3] [INFO] [1796382720.277559500] [moveit_move_group_capabilities_base.move_group_context]: MoveGroup context using planning plugin ompl_interface/OMPLPlanner
+[move_group-3] [INFO] [1796382720.277567558] [moveit_move_group_capabilities_base.move_group_context]: MoveGroup context initialization complete
+[move_group-3] [96mLoading 'move_group/ApplyPlanningSceneService'...
+[move_group-3] [0m[96mLoading 'move_group/ClearOctomapService'...
+[move_group-3] [0m[96mLoading 'move_group/MoveGroupCartesianPathService'...
+[move_group-3] [0m[96mLoading 'move_group/MoveGroupExecuteTrajectoryAction'...
+[move_group-3] [0m[96mLoading 'move_group/MoveGroupGetPlanningSceneService'...
+[move_group-3] [0m[96mLoading 'move_group/MoveGroupKinematicsService'...
+[move_group-3] [0m[96mLoading 'move_group/MoveGroupMoveAction'...
+[move_group-3] [0m[96mLoading 'move_group/MoveGroupPlanService'...
+[move_group-3] [0m[96mLoading 'move_group/MoveGroupQueryPlannersService'...
+[move_group-3] [0m[96mLoading 'move_group/MoveGroupStateValidationService'...
+[move_group-3] [0m[92m
+[move_group-3] You can start planning now!
+[move_group-3] 
+[object_estimator-4] [INFO] [1796382720.692996211] [pbl_object_estimator]: Detector "depth". Waiting for /camera/camera/aligned_depth_to_color/image_raw. Call /pbl/perception/detect (5-frame fusion, simulated D435 noise).
+[python-1] [INFO] [1796382721.081665800] [pbl_mujoco]: feed: 6 objects on the table, 12 waiting
+[pick_demo-5] [0m[INFO] [1796382721.113232997] [pbl_pick_demo]: move_group, gripper and perception are up; starting (flow sort)[0m
+[python-6] [INFO] [1796382721.287026578] [nero_helper]: NERO ready at home
+[pick_demo-5] [0m[INFO] [1796382721.288231021] [pbl_pick_demo]: NERO is ready[0m
+[object_estimator-4] [INFO] [1796382728.009386956] [pbl_object_estimator]: 6/6 objects accepted (5 frames fused)
+[object_estimator-4]   C4 -  top=(0.407, -0.164, 0.045) m  yaw=  +0.0 deg  grip=80 mm  measured 78x78x45 mm
+[object_estimator-4]   B4 -  top=(0.583, -0.177, 0.070) m  yaw= -10.3 deg  grip=66 mm  measured 66x66x70 mm
+[object_estimator-4]   C3 -  top=(0.473, -0.084, 0.110) m  yaw=  +0.0 deg  grip=72 mm  measured 68x68x110 mm
+[object_estimator-4]   B6 -  top=(0.414, 0.099, 0.110) m  yaw= +21.2 deg  grip=60 mm  measured 60x58x110 mm
+[object_estimator-4]   C2 -  top=(0.556, 0.117, 0.060) m  yaw=  +0.0 deg  grip=64 mm  measured 61x61x60 mm
+[object_estimator-4]   C1 -  top=(0.554, 0.043, 0.080) m  yaw=  +0.0 deg  grip=50 mm  measured 46x46x80 mm
+[pick_demo-5] [0m[INFO] [1796382728.012545345] [pbl_pick_demo]: 6/6 objects accepted (5 frames fused)
+[pick_demo-5]   C4 -  top=(0.407, -0.164, 0.045) m  yaw=  +0.0 deg  grip=80 mm  measured 78x78x45 mm
+[pick_demo-5]   B4 -  top=(0.583, -0.177, 0.070) m  yaw= -10.3 deg  grip=66 mm  measured 66x66x70 mm
+[pick_demo-5]   C3 -  top=(0.473, -0.084, 0.110) m  yaw=  +0.0 deg  grip=72 mm  measured 68x68x110 mm
+[pick_demo-5]   B6 -  top=(0.414, 0.099, 0.110) m  yaw= +21.2 deg  grip=60 mm  measured 60x58x110 mm
+[pick_demo-5]   C2 -  top=(0.556, 0.117, 0.060) m  yaw=  +0.0 deg  grip=64 mm  measured 61x61x60 mm
+[pick_demo-5]   C1 -  top=(0.554, 0.043, 0.080) m  yaw=  +0.0 deg  grip=50 mm  measured 46x46x80 mm[0m
+[pick_demo-5] [0m[INFO] [1796382728.368799324] [pbl_pick_demo]: labels seen before picking: (0.414, 0.099) F [fixed][0m
+[pick_demo-5] [0m[INFO] [1796382728.430018058] [pbl_pick_demo]: NERO job 1: C2 at (0.556, 0.117)[0m
+[move_group-3] [INFO] [1796382731.969347890] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382731.969436126] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382731.971896129] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 22 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382731.973332791] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382731.973441243] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382731.973462596] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382731.973474671] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382731.973549060] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382731.988277580] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382731.988362944] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382731.988396456] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382731.988520010] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382732.001565875] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382732.001608222] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382733.202560205] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382733.245791281] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382733.245902438] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[python-1] [INFO] [1796382733.599197702] [pbl_mujoco]: C3 is held by both fingers: attached in MoveIt. True pad gap 68.5 mm, closing axis at 10.7 deg from the object X axis.
+[pick_demo-5] [0m[INFO] [1796382734.659036126] [pbl_pick_demo]: holding C3: finger gap 68 mm (expected 72)[0m
+[move_group-3] [INFO] [1796382734.661721781] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382734.661788992] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382734.664929563] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 29 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382734.666252984] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382734.666291430] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382734.666302528] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382734.666310730] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382734.666331938] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382734.678764462] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382734.678827654] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382734.678846759] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382734.678942461] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382734.692696738] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382734.692722771] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382736.196816972] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382736.238381104] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382736.238458267] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[move_group-3] [INFO] [1796382736.239521074] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382736.239566006] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382736.258290573] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 121 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382736.261083920] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382736.261136593] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382736.261152780] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382736.261162026] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382736.261198530] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382736.278621370] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382736.278671310] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382736.278704054] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382736.278770437] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382736.293364287] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382736.293403027] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382740.058610856] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[python-1] [WARN] [1796382740.068852903] [pbl_mujoco]: C3 moved in the grasp: 5 mm, 2 deg (MoveIt still has it where it was attached)
+[move_group-3] [INFO] [1796382740.118611512] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382740.118695857] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[move_group-3] [INFO] [1796382748.175183905] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382748.175251746] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382748.192334234] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 119 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382748.194037201] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382748.194095319] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382748.194113851] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382748.194140138] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382748.194178306] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382748.206849233] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382748.206896130] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382748.206915448] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382748.206992208] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382748.208358382] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382748.208378150] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[python-6] [WARN] [1796382748.438730893] [nero_helper]: waiting 20 s for zone table (holding []); asking again
+[python-1] [WARN] [1796382751.595098972] [pbl_mujoco]: C3 moved in the grasp: 11 mm, 4 deg (MoveIt still has it where it was attached)
+[move_group-3] [INFO] [1796382751.894698386] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382751.994186855] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382751.994297863] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[pick_demo-5] [0m[INFO] [1796382751.994994401] [pbl_pick_demo]: C3 at (0.473, -0.084) label N (no sticker on any face seen, 23.5 s since the pick started)[0m
+[move_group-3] [INFO] [1796382756.719312360] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382756.719388078] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382756.724078176] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 25 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382756.725492165] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382756.725585107] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382756.725606584] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382756.725622477] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382756.725660984] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382756.728621396] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382756.728683496] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382756.728702316] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382756.728789064] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382756.780589921] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382756.780610322] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382758.208356994] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382758.268583918] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382758.268667986] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[move_group-3] [INFO] [1796382758.269647992] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382758.269701633] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382758.270387921] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 7 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382758.271562104] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382758.271620476] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382758.271636156] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382758.271649361] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382758.271683271] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382758.278610078] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382758.278666516] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382758.278683855] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382758.278764494] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382758.293579788] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382758.293616250] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382759.005306507] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382759.068852882] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382759.069008511] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[python-1] [INFO] [1796382759.599876576] [pbl_mujoco]: C3 released: back in the MoveIt world
+[move_group-3] [INFO] [1796382759.900702456] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382759.900808460] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382759.901100032] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 5 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382759.902627657] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382759.902662828] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382759.902672367] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382759.902680417] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382759.902700819] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382759.918573674] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382759.918633296] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382759.918652258] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382759.918747812] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382759.919733241] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382759.919750061] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382760.499079084] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382760.582846824] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382760.582943976] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[move_group-3] [INFO] [1796382760.583858850] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382760.583894955] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382760.586941538] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 26 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382760.588058495] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382760.588107896] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382760.588135944] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382760.588149994] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382760.588185330] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382760.601189564] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382760.601247965] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382760.601267502] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382760.601352563] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382760.602576282] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382760.602620222] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[python-1] [INFO] [1796382761.069880224] [pbl_mujoco]: feed: B3 put on the table at (0.354, -0.050), 11 still waiting
+[move_group-3] [INFO] [1796382762.048428112] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382762.098607274] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382762.098721220] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[pick_demo-5] [0m[INFO] [1796382762.099784526] [pbl_pick_demo]: placed C3 (N) in the N buffer at (0.136, 0.271) in 33.6 s[0m
+[python-1] [INFO] [1796382766.069048403] [pbl_mujoco]: C2 is held by NERO
+[python-6] [INFO] [1796382767.219387838] [nero_helper]: C2: holding it, lifting
+[python-6] [INFO] [1796382768.772601749] [nero_helper]: C2: to the camera
+[object_estimator-4] [INFO] [1796382774.007561953] [pbl_object_estimator]: 5/5 objects accepted (5 frames fused)
+[object_estimator-4]   C4 -  top=(0.408, -0.164, 0.045) m  yaw=  +0.0 deg  grip=80 mm  measured 77x77x45 mm
+[object_estimator-4]   B4 -  top=(0.584, -0.177, 0.070) m  yaw=  -9.5 deg  grip=66 mm  measured 67x67x70 mm
+[object_estimator-4]   B3 -  top=(0.355, -0.051, 0.055) m  yaw= -28.0 deg  grip=58 mm  measured 73x59x55 mm
+[object_estimator-4]   B6 -  top=(0.413, 0.099, 0.109) m  yaw= +20.5 deg  grip=60 mm  measured 61x58x109 mm
+[object_estimator-4]   C1 -  top=(0.554, 0.044, 0.080) m  yaw=  +0.0 deg  grip=50 mm  measured 47x47x80 mm
+[pick_demo-5] [0m[INFO] [1796382774.008716483] [pbl_pick_demo]: 5/5 objects accepted (5 frames fused)
+[pick_demo-5]   C4 -  top=(0.408, -0.164, 0.045) m  yaw=  +0.0 deg  grip=80 mm  measured 77x77x45 mm
+[pick_demo-5]   B4 -  top=(0.584, -0.177, 0.070) m  yaw=  -9.5 deg  grip=66 mm  measured 67x67x70 mm
+[pick_demo-5]   B3 -  top=(0.355, -0.051, 0.055) m  yaw= -28.0 deg  grip=58 mm  measured 73x59x55 mm
+[pick_demo-5]   B6 -  top=(0.413, 0.099, 0.109) m  yaw= +20.5 deg  grip=60 mm  measured 61x58x109 mm
+[pick_demo-5]   C1 -  top=(0.554, 0.044, 0.080) m  yaw=  +0.0 deg  grip=50 mm  measured 47x47x80 mm[0m
+[pick_demo-5] [0m[INFO] [1796382774.239221940] [pbl_pick_demo]: labels seen before picking: (0.413, 0.099) F [fixed][0m
+[python-1] [INFO] [1796382774.614437123] [pbl_mujoco]: feed: B2 put on the table at (0.611, 0.175), 10 still waiting
+[move_group-3] [INFO] [1796382777.599824762] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382777.599884618] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382777.601108819] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 22 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382777.602119627] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382777.602175891] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382777.602191529] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382777.602204976] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382777.602243105] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382777.603648175] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382777.603681659] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382777.603691930] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382777.603754747] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382777.605227001] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382777.605242254] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382778.822815589] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382778.878414062] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382778.878520473] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[python-1] [INFO] [1796382779.069032367] [pbl_mujoco]: B6 is held by both fingers: attached in MoveIt. True pad gap 59.9 mm, closing axis at 89.6 deg from the object X axis.
+[pick_demo-5] [0m[INFO] [1796382780.369286153] [pbl_pick_demo]: holding B6: finger gap 58 mm (expected 60)[0m
+[move_group-3] [INFO] [1796382780.370680958] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382780.370750129] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382780.373973495] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 29 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382780.375278539] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382780.375362601] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382780.375390300] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382780.375406785] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382780.375488453] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382780.386050683] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382780.386111016] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382780.386131171] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382780.386212292] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382780.401494423] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382780.401520287] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382781.869423319] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382781.918970679] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382781.919118830] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[pick_demo-5] [0m[INFO] [1796382781.920147946] [pbl_pick_demo]: B6 at (0.413, 0.099) label F (seen before picking, 7.6 s since the pick started)[0m
+[move_group-3] [INFO] [1796382785.639361955] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382785.639451032] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382785.643400584] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 25 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382785.644687818] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382785.644748173] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382785.644764163] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382785.644778027] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382785.644814164] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382785.658560949] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382785.658597025] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382785.658614270] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382785.658686278] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382785.659854917] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382785.659874574] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382787.001224907] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382787.058277124] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382787.058365313] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[move_group-3] [INFO] [1796382787.059975752] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382787.060035234] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382787.060708531] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 7 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382787.061836377] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382787.061900861] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382787.061918841] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382787.061927431] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382787.061949410] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382787.078978462] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382787.079035780] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382787.079054124] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382787.079131579] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382787.092753202] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382787.092786615] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382787.698767943] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382787.785677443] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382787.785781559] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[python-1] [INFO] [1796382788.068911633] [pbl_mujoco]: B6 released: back in the MoveIt world
+[python-6] [INFO] [1796382788.524880243] [nero_helper]: C2: label N ([None, None, None])
+[move_group-3] [INFO] [1796382788.640486410] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382788.640549446] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382788.641065380] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 5 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382788.642054020] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382788.642127513] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382788.642145730] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382788.642160998] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382788.642202684] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382788.658449103] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382788.658503168] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382788.658522518] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382788.658620561] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382788.659544205] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382788.659561742] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[python-1] [INFO] [1796382789.072175707] [pbl_mujoco]: feed: H3 put on the table at (0.482, 0.202), 9 still waiting
+[move_group-3] [INFO] [1796382789.286410709] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382789.329940185] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382789.330039674] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[move_group-3] [INFO] [1796382789.332019853] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382789.332101983] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382789.338636632] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 26 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382789.340761846] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382789.340862862] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382789.340891960] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382789.340911857] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382789.340974108] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382789.408159918] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382789.408223985] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382789.408250026] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382789.408348205] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382789.429230001] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382789.429263512] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382790.804901760] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382790.868561720] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382790.868641385] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[pick_demo-5] [0m[INFO] [1796382790.870636551] [pbl_pick_demo]: placed B6 (F) in the F buffer at (0.360, -0.340) in 16.6 s[0m
+[pick_demo-5] [0m[INFO] [1796382791.716617121] [pbl_pick_demo]: 6/6 objects accepted (5 frames fused)
+[pick_demo-5]   C4 -  top=(0.407, -0.164, 0.045) m  yaw=  +0.0 deg  grip=80 mm  measured 77x77x45 mm
+[pick_demo-5]   B4 -  top=(0.583, -0.178, 0.070) m  yaw= -12.1 deg  grip=66 mm  measured 68x66x70 mm
+[pick_demo-5]   H3 -  top=(0.482, 0.201, 0.090) m  yaw= -25.4 deg  grip=69 mm  measured 76x67x90 mm
+[pick_demo-5]   B3 -  top=(0.355, -0.050, 0.055) m  yaw= -29.7 deg  grip=58 mm  measured 71x58x55 mm
+[pick_demo-5]   B2 -  top=(0.611, 0.175, 0.045) m  yaw=  -2.7 deg  grip=42 mm  measured 81x42x45 mm
+[pick_demo-5]   C1 -  top=(0.555, 0.043, 0.080) m  yaw=  +0.0 deg  grip=50 mm  measured 47x47x80 mm[0m
+[object_estimator-4] [INFO] [1796382791.715762854] [pbl_object_estimator]: 6/6 objects accepted (5 frames fused)
+[object_estimator-4]   C4 -  top=(0.407, -0.164, 0.045) m  yaw=  +0.0 deg  grip=80 mm  measured 77x77x45 mm
+[object_estimator-4]   B4 -  top=(0.583, -0.178, 0.070) m  yaw= -12.1 deg  grip=66 mm  measured 68x66x70 mm
+[object_estimator-4]   H3 -  top=(0.482, 0.201, 0.090) m  yaw= -25.4 deg  grip=69 mm  measured 76x67x90 mm
+[object_estimator-4]   B3 -  top=(0.355, -0.050, 0.055) m  yaw= -29.7 deg  grip=58 mm  measured 71x58x55 mm
+[object_estimator-4]   B2 -  top=(0.611, 0.175, 0.045) m  yaw=  -2.7 deg  grip=42 mm  measured 81x42x45 mm
+[object_estimator-4]   C1 -  top=(0.555, 0.043, 0.080) m  yaw=  +0.0 deg  grip=50 mm  measured 47x47x80 mm
+[pick_demo-5] [0m[INFO] [1796382792.029289717] [pbl_pick_demo]: labels seen before picking: (0.482, 0.201) ? [wrist], (0.611, 0.175) H [fixed][0m
+[move_group-3] [INFO] [1796382795.259816024] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382795.259869055] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382795.261133388] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 22 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382795.262550292] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382795.262605779] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382795.262622317] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382795.262635575] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382795.262672030] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382795.279305648] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382795.279381668] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382795.279433403] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382795.279525035] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382795.294682210] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382795.294711417] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382796.418774945] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382796.478448906] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382796.478562533] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[python-1] [INFO] [1796382797.070190486] [pbl_mujoco]: B2 is held by both fingers: attached in MoveIt. True pad gap 40.6 mm, closing axis at 90.6 deg from the object X axis.
+[pick_demo-5] [0m[INFO] [1796382797.892942718] [pbl_pick_demo]: holding B2: finger gap 41 mm (expected 42)[0m
+[move_group-3] [INFO] [1796382797.894642207] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382797.894698038] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382797.896568824] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 29 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382797.898020585] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382797.898080699] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382797.898098463] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382797.898112816] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382797.898149981] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382797.919069500] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382797.919123725] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382797.919137787] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382797.919214973] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382797.920418486] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382797.920429531] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382799.406101411] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382799.445478592] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382799.445556519] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[pick_demo-5] [0m[INFO] [1796382799.446598992] [pbl_pick_demo]: B2 at (0.611, 0.175) label H (seen before picking, 7.4 s since the pick started)[0m
+[python-6] [WARN] [1796382815.047189000] [nero_helper]: C2: carry C2 to the N buffer: blocked (forearm_link/nero_link4)
+[pick_demo-5] [0m[INFO] [1796382815.057162052] [pbl_pick_demo]: joint line blocked at 1/18: nero_keepout/forearm_link, nero_keepout/wrist_1_link[0m
+[python-6] [ERROR] [1796382826.893118335] [nero_helper]: C2: recovery failed: carry C2 back: blocked (C2/nero_ag95_left_finger_pad)
+[python-6] [INFO] [1796382826.893496608] [nero_helper]: C2: failed (label N) in 98.5 s
+[move_group-3] [INFO] [1796382827.119496771] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382827.119572668] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382827.123308264] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 20 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382827.124899137] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382827.124993688] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382827.125019650] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382827.125034448] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382827.125078784] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382827.128685614] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382827.128745682] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382827.128769234] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382827.128855125] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382827.180784027] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382827.180825054] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382828.401596667] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382828.459053555] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382828.459148364] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[move_group-3] [INFO] [1796382828.460273658] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382828.460333381] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382828.461008365] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 7 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382828.462270514] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382828.462322678] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382828.462341076] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382828.462353271] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382828.462387533] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382828.479395787] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382828.479449842] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382828.479467867] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382828.479546922] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382828.494362021] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382828.494387419] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382829.197866082] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382829.238389924] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382829.238497590] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[python-1] [INFO] [1796382829.600317779] [pbl_mujoco]: B2 released: back in the MoveIt world
+[move_group-3] [INFO] [1796382830.060333771] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382830.060433957] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382830.060958113] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 5 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382830.062327541] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382830.062380884] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382830.062397219] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382830.062410651] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382830.062447833] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382830.078610131] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382830.078659363] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382830.078670359] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382830.078734839] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382830.093440807] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382830.093470161] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382830.658645656] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382830.718442293] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382830.718562332] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[move_group-3] [INFO] [1796382830.719938433] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382830.719995175] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382830.722337034] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 21 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382830.723766280] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382830.723833719] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382830.723850391] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382830.723865465] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382830.723906031] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382830.728603502] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382830.728659398] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382830.728678319] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382830.728770507] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382830.778976528] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382830.779019755] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[python-1] [INFO] [1796382831.069396579] [pbl_mujoco]: feed: B1_2 put on the table at (0.367, 0.089), 8 still waiting
+[move_group-3] [INFO] [1796382832.008778845] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382832.058246101] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382832.058337740] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[pick_demo-5] [0m[INFO] [1796382832.570951164] [pbl_pick_demo]: placed B2 (H) in the pallet at (-0.105, 0.346) in 40.5 s[0m
+[pick_demo-5] [33m[WARN] [1796382832.571522552] [pbl_pick_demo]: NERO failed on C2: carry C2 to the N buffer: blocked (forearm_link/nero_link4) (98.5 s)[0m
+[pick_demo-5] [0m[INFO] [1796382833.460000096] [pbl_pick_demo]: 6/6 objects accepted (5 frames fused)
+[pick_demo-5]   C4 -  top=(0.406, -0.164, 0.045) m  yaw=  +0.0 deg  grip=80 mm  measured 78x78x45 mm
+[pick_demo-5]   H3 -  top=(0.482, 0.201, 0.090) m  yaw= -23.8 deg  grip=69 mm  measured 75x67x90 mm
+[pick_demo-5]   B4 -  top=(0.583, -0.177, 0.070) m  yaw=  -9.9 deg  grip=66 mm  measured 66x65x70 mm
+[pick_demo-5]   B3 -  top=(0.355, -0.050, 0.055) m  yaw= -29.2 deg  grip=58 mm  measured 70x57x55 mm
+[pick_demo-5]   B1 -  top=(0.367, 0.089, 0.040) m  yaw= +13.4 deg  grip=45 mm  measured 71x46x40 mm
+[pick_demo-5]   C1 -  top=(0.554, 0.043, 0.080) m  yaw=  +0.0 deg  grip=50 mm  measured 46x46x80 mm[0m
+[object_estimator-4] [INFO] [1796382833.459088189] [pbl_object_estimator]: 6/6 objects accepted (5 frames fused)
+[object_estimator-4]   C4 -  top=(0.406, -0.164, 0.045) m  yaw=  +0.0 deg  grip=80 mm  measured 78x78x45 mm
+[object_estimator-4]   H3 -  top=(0.482, 0.201, 0.090) m  yaw= -23.8 deg  grip=69 mm  measured 75x67x90 mm
+[object_estimator-4]   B4 -  top=(0.583, -0.177, 0.070) m  yaw=  -9.9 deg  grip=66 mm  measured 66x65x70 mm
+[object_estimator-4]   B3 -  top=(0.355, -0.050, 0.055) m  yaw= -29.2 deg  grip=58 mm  measured 70x57x55 mm
+[object_estimator-4]   B1 -  top=(0.367, 0.089, 0.040) m  yaw= +13.4 deg  grip=45 mm  measured 71x46x40 mm
+[object_estimator-4]   C1 -  top=(0.554, 0.043, 0.080) m  yaw=  +0.0 deg  grip=50 mm  measured 46x46x80 mm
+[pick_demo-5] [0m[INFO] [1796382833.729475205] [pbl_pick_demo]: labels seen before picking: (0.482, 0.201) ? [wrist][0m
+[pick_demo-5] [0m[INFO] [1796382833.828942224] [pbl_pick_demo]: NERO job 2: C1 at (0.554, 0.043)[0m
+[pick_demo-5] [0m[INFO] [1796382834.729287327] [pbl_pick_demo]: move above H3: target not in the scan-pose arm configuration; Cartesian line instead[0m
+[move_group-3] [INFO] [1796382834.729750909] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382834.729820182] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382834.806150209] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 127 points (followed 100.000000% of requested trajectory)
+[pick_demo-5] [0m[INFO] [1796382834.808809756] [pbl_pick_demo]: move above H3: straight path ends in another arm configuration (3.1 rad off: +2.6 +0.6 +3.1 +2.6 +0.0 +2.6); planning instead[0m
+[move_group-3] [INFO] [1796382834.809810288] [moveit_move_group_default_capabilities.move_action_capability]: Received request
+[move_group-3] [INFO] [1796382834.809897632] [moveit_move_group_default_capabilities.move_action_capability]: executing..
+[move_group-3] [INFO] [1796382834.828719144] [moveit_move_group_default_capabilities.move_action_capability]: Combined planning and execution request received for MoveGroup action. Forwarding to planning and execution pipeline.
+[move_group-3] [WARN] [1796382834.828779707] [moveit_move_group_capabilities_base.move_group_capability]: Execution of motions should always start at the robot's current state. Ignoring the state supplied as difference in the planning scene diff
+[move_group-3] [INFO] [1796382834.828797792] [moveit_ros.plan_execution]: Planning attempt 1 of at most 3
+[move_group-3] [INFO] [1796382834.830024230] [moveit.ompl_planning.model_based_planning_context]: Planner configuration 'ur_manipulator' will use planner 'geometric::RRTConnect'. Additional configuration parameters will be set when the planner is constructed.
+[move_group-3] [ERROR] [1796382834.951848362] [moveit.ros_planning.planning_pipeline]: Computed path is not valid. Invalid states at index locations: [ 193 ] out of 202. Explanations follow in command line. Contacts are published on /display_contacts
+[move_group-3] [INFO] [1796382834.951896612] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'nero_keepout' (type 'Object') and 'ag95_right_finger' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382834.951901487] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [ERROR] [1796382834.952168785] [moveit.ros_planning.planning_pipeline]: Completed listing of explanations for invalid states.
+[move_group-3] [INFO] [1796382834.952390529] [moveit_ros.plan_execution]: Planning attempt 2 of at most 3
+[move_group-3] [INFO] [1796382834.952928535] [moveit.ompl_planning.model_based_planning_context]: Planner configuration 'ur_manipulator' will use planner 'geometric::RRTConnect'. Additional configuration parameters will be set when the planner is constructed.
+[move_group-3] [INFO] [1796382835.060928632] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382835.060963631] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382835.061015787] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382835.078811832] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382835.078861113] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382835.078875395] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382835.078947263] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382835.098777367] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382835.098809820] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382849.494554883] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382849.582160792] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382849.588992420] [moveit_move_group_default_capabilities.move_action_capability]: Solution was found and executed.
+[move_group-3] [INFO] [1796382849.591816774] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382849.591880792] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382849.594154776] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 21 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382849.595165062] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382849.595225106] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382849.595242582] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382849.595256748] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382849.595310073] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382849.598857893] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382849.598914469] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382849.598938552] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382849.599014713] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382849.599935934] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382849.599948444] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382850.896364068] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382850.982901400] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382850.982996571] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[python-1] [INFO] [1796382851.603471422] [pbl_mujoco]: H3 is held by both fingers: attached in MoveIt. True pad gap 66.9 mm, closing axis at 89.6 deg from the object X axis.
+[pick_demo-5] [0m[INFO] [1796382852.379496047] [pbl_pick_demo]: holding H3: finger gap 67 mm (expected 69)[0m
+[move_group-3] [INFO] [1796382852.381076365] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382852.381154108] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382852.384460276] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 29 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382852.385739384] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382852.385799672] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382852.385817818] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382852.385863869] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382852.385906350] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382852.400539153] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382852.400598118] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382852.400609930] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382852.400669022] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382852.401696755] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382852.401709372] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[python-6] [WARN] [1796382853.839255947] [nero_helper]: waiting 20 s for zone table (holding []); asking again
+[move_group-3] [INFO] [1796382853.999246426] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382854.058459771] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382854.058558274] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[move_group-3] [INFO] [1796382854.059763041] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382854.059822047] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382854.115511150] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 103 points (followed 100.000000% of requested trajectory)
+[pick_demo-5] [0m[INFO] [1796382854.119376196] [pbl_pick_demo]: tilt for inspection: straight path would take 21 s; planning instead[0m
+[move_group-3] [INFO] [1796382854.147753976] [moveit_move_group_default_capabilities.move_action_capability]: Received request
+[move_group-3] [INFO] [1796382854.147827356] [moveit_move_group_default_capabilities.move_action_capability]: executing..
+[move_group-3] [INFO] [1796382854.184797820] [moveit_move_group_default_capabilities.move_action_capability]: Combined planning and execution request received for MoveGroup action. Forwarding to planning and execution pipeline.
+[move_group-3] [WARN] [1796382854.184863623] [moveit_move_group_capabilities_base.move_group_capability]: Execution of motions should always start at the robot's current state. Ignoring the state supplied as difference in the planning scene diff
+[move_group-3] [INFO] [1796382854.184871804] [moveit_ros.plan_execution]: Planning attempt 1 of at most 3
+[move_group-3] [INFO] [1796382854.185694697] [moveit.ompl_planning.model_based_planning_context]: Planner configuration 'ur_manipulator' will use planner 'geometric::RRTConnect'. Additional configuration parameters will be set when the planner is constructed.
+[move_group-3] [INFO] [1796382864.186646955] [moveit.ompl_planning.model_based_planning_context]: Unable to solve the planning problem
+[move_group-3] [INFO] [1796382864.186721841] [moveit_move_group_default_capabilities.move_action_capability]: Catastrophic failure
+[pick_demo-5] [33m[WARN] [1796382864.189190979] [pbl_pick_demo]: tilt for inspection: MoveIt error 99999, replanning (1/3)[0m
+[move_group-3] [INFO] [1796382864.190022243] [moveit_move_group_default_capabilities.move_action_capability]: Received request
+[move_group-3] [INFO] [1796382864.190109891] [moveit_move_group_default_capabilities.move_action_capability]: executing..
+[move_group-3] [INFO] [1796382864.198316048] [moveit_move_group_default_capabilities.move_action_capability]: Combined planning and execution request received for MoveGroup action. Forwarding to planning and execution pipeline.
+[move_group-3] [WARN] [1796382864.198366360] [moveit_move_group_capabilities_base.move_group_capability]: Execution of motions should always start at the robot's current state. Ignoring the state supplied as difference in the planning scene diff
+[move_group-3] [INFO] [1796382864.198376355] [moveit_ros.plan_execution]: Planning attempt 1 of at most 3
+[move_group-3] [INFO] [1796382864.199409741] [moveit.ompl_planning.model_based_planning_context]: Planner configuration 'ur_manipulator' will use planner 'geometric::RRTConnect'. Additional configuration parameters will be set when the planner is constructed.
+[python-6] [WARN] [1796382873.853407586] [nero_helper]: waiting 40 s for zone table (holding []); asking again
+[move_group-3] [INFO] [1796382874.204219509] [moveit.ompl_planning.model_based_planning_context]: Unable to solve the planning problem
+[move_group-3] [INFO] [1796382874.204286599] [moveit_move_group_default_capabilities.move_action_capability]: Catastrophic failure
+[pick_demo-5] [33m[WARN] [1796382874.206084692] [pbl_pick_demo]: tilt for inspection: MoveIt error 99999, replanning (2/3)[0m
+[move_group-3] [INFO] [1796382874.206960482] [moveit_move_group_default_capabilities.move_action_capability]: Received request
+[move_group-3] [INFO] [1796382874.207048780] [moveit_move_group_default_capabilities.move_action_capability]: executing..
+[move_group-3] [INFO] [1796382874.221278182] [moveit_move_group_default_capabilities.move_action_capability]: Combined planning and execution request received for MoveGroup action. Forwarding to planning and execution pipeline.
+[move_group-3] [WARN] [1796382874.221338420] [moveit_move_group_capabilities_base.move_group_capability]: Execution of motions should always start at the robot's current state. Ignoring the state supplied as difference in the planning scene diff
+[move_group-3] [INFO] [1796382874.221347646] [moveit_ros.plan_execution]: Planning attempt 1 of at most 3
+[move_group-3] [INFO] [1796382874.222263009] [moveit.ompl_planning.model_based_planning_context]: Planner configuration 'ur_manipulator' will use planner 'geometric::RRTConnect'. Additional configuration parameters will be set when the planner is constructed.
+[move_group-3] [INFO] [1796382884.223242178] [moveit.ompl_planning.model_based_planning_context]: Unable to solve the planning problem
+[move_group-3] [INFO] [1796382884.223312837] [moveit_move_group_default_capabilities.move_action_capability]: Catastrophic failure
+[pick_demo-5] [33m[WARN] [1796382884.225926329] [pbl_pick_demo]: tilt for inspection: MoveIt error 99999, replanning (3/3)[0m
+[pick_demo-5] [33m[WARN] [1796382884.226435253] [pbl_pick_demo]: H3: tilt for inspection: MoveIt error 99999 (will try again after the others)[0m
+[pick_demo-5] [33m[WARN] [1796382884.226877455] [pbl_pick_demo]: still holding H3: putting it back where it was[0m
+[move_group-3] [INFO] [1796382884.227502032] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382884.227570987] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382884.230286004] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 21 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382884.232574755] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382884.232650581] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382884.232670822] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382884.232687689] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382884.232742188] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382884.253991506] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382884.254069559] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382884.254094210] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382884.254183261] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382884.290126079] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382884.290159350] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[move_group-3] [INFO] [1796382885.600025961] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382885.658263821] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382885.658343284] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: SUCCEEDED
+[pick_demo-5] [0m[INFO] [1796382885.665266296] [pbl_pick_demo]: carry H3: target not in the scan-pose arm configuration; Cartesian line instead[0m
+[move_group-3] [INFO] [1796382885.665777757] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382885.665845910] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382885.669291318] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 20 points (followed 100.000000% of requested trajectory)
+[pick_demo-5] [0m[INFO] [1796382885.670700002] [pbl_pick_demo]: carry H3: straight path ends in another arm configuration (2.7 rad off: -0.0 +1.7 +2.7 +1.9 +0.0 -0.0); planning instead[0m
+[move_group-3] [INFO] [1796382885.671549040] [moveit_move_group_default_capabilities.move_action_capability]: Received request
+[move_group-3] [INFO] [1796382885.671596001] [moveit_move_group_default_capabilities.move_action_capability]: executing..
+[move_group-3] [INFO] [1796382885.678633874] [moveit_move_group_default_capabilities.move_action_capability]: Combined planning and execution request received for MoveGroup action. Forwarding to planning and execution pipeline.
+[move_group-3] [WARN] [1796382885.678669757] [moveit_move_group_capabilities_base.move_group_capability]: Execution of motions should always start at the robot's current state. Ignoring the state supplied as difference in the planning scene diff
+[move_group-3] [INFO] [1796382885.678673489] [moveit_ros.plan_execution]: Planning attempt 1 of at most 3
+[move_group-3] [INFO] [1796382885.679208827] [moveit.ompl_planning.model_based_planning_context]: Planner configuration 'ur_manipulator' will use planner 'geometric::RRTConnect'. Additional configuration parameters will be set when the planner is constructed.
+[move_group-3] [ERROR] [1796382885.809791918] [moveit.ros_planning.planning_pipeline]: Computed path is not valid. Invalid states at index locations: [ 42 43 44 45 46 109 110 ] out of 219. Explanations follow in command line. Contacts are published on /display_contacts
+[move_group-3] [INFO] [1796382885.809886168] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'd435_mount' (type 'Robot link') and 'forearm_link' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.809890335] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.810049885] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'd435_mount' (type 'Robot link') and 'forearm_link' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.810052083] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.810193976] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'd435_mount' (type 'Robot link') and 'forearm_link' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.810196559] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.810331726] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'd435_mount' (type 'Robot link') and 'forearm_link' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.810334300] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.810472112] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'd435_mount' (type 'Robot link') and 'forearm_link' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.810474288] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.810580084] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'd435_mount' (type 'Robot link') and 'forearm_link' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.810598644] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.810704184] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'd435_mount' (type 'Robot link') and 'forearm_link' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.810706288] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [ERROR] [1796382885.810776766] [moveit.ros_planning.planning_pipeline]: Completed listing of explanations for invalid states.
+[move_group-3] [INFO] [1796382885.810901124] [moveit_ros.plan_execution]: Planning attempt 2 of at most 3
+[move_group-3] [INFO] [1796382885.811318196] [moveit.ompl_planning.model_based_planning_context]: Planner configuration 'ur_manipulator' will use planner 'geometric::RRTConnect'. Additional configuration parameters will be set when the planner is constructed.
+[move_group-3] [ERROR] [1796382885.896908930] [moveit.ros_planning.planning_pipeline]: Computed path is not valid. Invalid states at index locations: [ 12 13 155 156 157 158 159 ] out of 307. Explanations follow in command line. Contacts are published on /display_contacts
+[move_group-3] [INFO] [1796382885.896943676] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'nero_keepout' (type 'Object') and 'ag95_ag95_body' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.896947716] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.897068578] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'nero_keepout' (type 'Object') and 'ag95_ag95_body' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.897070999] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.897181417] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'd435_mount' (type 'Robot link') and 'forearm_link' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.897183677] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.897284122] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'forearm_link' (type 'Robot link') and 'd435_mount' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.897285975] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.897383970] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'forearm_link' (type 'Robot link') and 'd435_mount' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.897385786] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.897484457] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'forearm_link' (type 'Robot link') and 'd435_mount' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.897486827] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [INFO] [1796382885.897609334] [moveit_collision_detection_fcl.collision_common]: Found a contact between 'forearm_link' (type 'Robot link') and 'd435_mount' (type 'Robot link'), which constitutes a collision. Contact information is not stored.
+[move_group-3] [INFO] [1796382885.897612025] [moveit_collision_detection_fcl.collision_common]: Collision checking is considered complete (collision was found and 0 contacts are stored)
+[move_group-3] [ERROR] [1796382885.897700911] [moveit.ros_planning.planning_pipeline]: Completed listing of explanations for invalid states.
+[move_group-3] [INFO] [1796382885.898032617] [moveit_ros.plan_execution]: Planning attempt 3 of at most 3
+[move_group-3] [INFO] [1796382885.898537162] [moveit.ompl_planning.model_based_planning_context]: Planner configuration 'ur_manipulator' will use planner 'geometric::RRTConnect'. Additional configuration parameters will be set when the planner is constructed.
+[move_group-3] [INFO] [1796382886.000557358] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382886.000592535] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382886.000635051] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382886.001154649] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382886.001273829] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382886.001286266] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382886.001345376] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382886.005956927] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382886.005977475] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[python-6] [WARN] [1796382893.858668085] [nero_helper]: waiting 60 s for zone table (holding []); asking again
+[python-1] [WARN] [1796382902.068897969] [pbl_mujoco]: H3 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[move_group-3] [INFO] [1796382908.495376241] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' successfully finished
+[move_group-3] [INFO] [1796382908.583298487] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status SUCCEEDED ...
+[move_group-3] [INFO] [1796382908.591619134] [moveit_move_group_default_capabilities.move_action_capability]: Solution was found and executed.
+[move_group-3] [INFO] [1796382908.858912728] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Received request to compute Cartesian path
+[move_group-3] [INFO] [1796382908.858966148] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Attempting to follow 1 waypoints for link 'ag95_grasp_link' using a step of 0.005000 m and jump threshold 0.000000 (in global reference frame)
+[move_group-3] [INFO] [1796382908.870734517] [moveit_move_group_default_capabilities.cartersian_path_service_capability]: Computed Cartesian path with 25 points (followed 100.000000% of requested trajectory)
+[move_group-3] [INFO] [1796382908.874420874] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Received goal request
+[move_group-3] [INFO] [1796382908.874479136] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution request received
+[move_group-3] [INFO] [1796382908.874499016] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382908.874515757] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382908.874606302] [moveit_ros.trajectory_execution_manager]: Validating trajectory with allowed_start_tolerance 0.035
+[move_group-3] [INFO] [1796382908.878624772] [moveit_ros.trajectory_execution_manager]: Starting trajectory execution ...
+[move_group-3] [INFO] [1796382908.878666646] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382908.878684325] [moveit.plugins.moveit_simple_controller_manager]: Returned 2 controllers in list
+[move_group-3] [INFO] [1796382908.878770590] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: sending trajectory to arm_controller
+[move_group-3] [INFO] [1796382908.897947942] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: arm_controller started execution
+[move_group-3] [INFO] [1796382908.897970399] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Goal request accepted!
+[python-6] [WARN] [1796382913.859011196] [nero_helper]: waiting 80 s for zone table (holding []); asking again
+[python-1] [WARN] [1796382914.597150755] [pbl_mujoco]: H3 moved in the grasp: 10 mm, 0 deg (MoveIt still has it where it was attached)
+[python-1] [WARN] [1796382929.616111776] [pbl_mujoco]: H3 moved in the grasp: 15 mm, 2 deg (MoveIt still has it where it was attached)
+[python-6] [WARN] [1796382933.859077715] [nero_helper]: waiting 100 s for zone table (holding []); asking again
+[move_group-3] [WARN] [1796382937.403419280] [moveit.simple_controller_manager.follow_joint_trajectory_controller_handle]: Controller 'arm_controller' failed with error GOAL_TOLERANCE_VIOLATED: MuJoCo joints did not reach target
+[move_group-3] [WARN] [1796382937.403510786] [moveit_ros.trajectory_execution_manager]: Controller handle arm_controller reports status ABORTED
+[move_group-3] [INFO] [1796382937.403530627] [moveit_ros.trajectory_execution_manager]: Completed trajectory execution with status ABORTED ...
+[pick_demo-5] [31m[ERROR] [1796382937.404600870] [pbl_pick_demo]: could not put H3 down safely (lower H3: execution error -4); stopping with it in the gripper[0m
+[move_group-3] [INFO] [1796382937.403592535] [moveit_move_group_default_capabilities.execute_trajectory_action_capability]: Execution completed: ABORTED
+[python-6] [WARN] [1796382953.869017355] [nero_helper]: waiting 120 s for zone table (holding []); asking again
+[python-6] [WARN] [1796382973.879060521] [nero_helper]: waiting 140 s for zone table (holding []); asking again
+[python-6] [WARN] [1796382993.879263537] [nero_helper]: waiting 160 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383013.879875298] [nero_helper]: waiting 180 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383033.893202775] [nero_helper]: waiting 200 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383053.899147281] [nero_helper]: waiting 220 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383073.899399871] [nero_helper]: waiting 240 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383093.900244500] [nero_helper]: waiting 260 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383113.919482045] [nero_helper]: waiting 280 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383133.919728970] [nero_helper]: waiting 300 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383153.919756250] [nero_helper]: waiting 320 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383173.919760248] [nero_helper]: waiting 340 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383193.920210738] [nero_helper]: waiting 360 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383213.929243173] [nero_helper]: waiting 380 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383233.929327258] [nero_helper]: waiting 400 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383253.950021046] [nero_helper]: waiting 420 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383273.969854159] [nero_helper]: waiting 440 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383293.969897858] [nero_helper]: waiting 460 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383313.971318223] [nero_helper]: waiting 480 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383333.980788846] [nero_helper]: waiting 500 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383353.985281261] [nero_helper]: waiting 520 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383373.995499956] [nero_helper]: waiting 540 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383394.009583640] [nero_helper]: waiting 560 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383414.018885979] [nero_helper]: waiting 580 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383434.019198080] [nero_helper]: waiting 600 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383454.019345877] [nero_helper]: waiting 620 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383474.028870380] [nero_helper]: waiting 640 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383494.028884082] [nero_helper]: waiting 660 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383514.038763685] [nero_helper]: waiting 680 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383534.039180728] [nero_helper]: waiting 700 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383554.039239413] [nero_helper]: waiting 720 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383574.039499605] [nero_helper]: waiting 740 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383594.058941541] [nero_helper]: waiting 760 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383614.069150277] [nero_helper]: waiting 780 s for zone table (holding []); asking again
+[python-6] [WARN] [1796383634.069976601] [nero_helper]: waiting 800 s for zone table (holding []); asking again
