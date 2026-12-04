@@ -60,7 +60,7 @@ from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Pose, PoseStamped
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
 from moveit_msgs.msg import Constraints, JointConstraint, PlanningSceneComponents
-from moveit_msgs.srv import GetCartesianPath, GetPlanningScene, GetPositionIK
+from moveit_msgs.srv import GetCartesianPath, GetPlanningScene, GetPositionIK, GetStateValidity
 from pbl_interfaces.msg import DetectedObjectArray
 from pbl_perception.catalog import CATALOG
 from rclpy.action import ActionClient
@@ -73,12 +73,15 @@ from tf2_ros import Buffer, TransformListener
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 from . import gripper
+from .family_seeds import family_seed
 from .labels import LabelCamera, held_box, rotation_matrix, standing_box
 from .packing import Item, Pallet, place_item, plan
 
 ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
               'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
 SCAN_JOINTS = [0.418139130, -1.88829226, -0.438400814, 0.755896749, -1.57079633, 1.98893546]
+# fixed_scan (cell opt3): the scan pose turned 70 deg to +Y, out of the table camera's view.
+PARK_JOINTS = [SCAN_JOINTS[0] + 1.22] + SCAN_JOINTS[1:]
 GROUP, TCP, WORLD = 'ur_manipulator', 'ag95_grasp_link', 'world'
 SUCCESS = 1
 
@@ -237,6 +240,30 @@ class PickDemo(Node):
         self.read_labels = bool(self.declare_parameter('read_labels', True).value)
         # Object centre while it is shown to the fixed camera, tilted (see README).
         self.inspection_centre = np.array(self.declare_parameter('inspection_centre', [.84, 0., .30]).value)
+        # Cell opt3 (layout study 3, 2026-12-04). fixed_scan: a fixed camera above the table publishes
+        # on the wrist camera's topics; detect from wherever the arm is (parked out of view if it is
+        # over the table) instead of going to the scan pose. inspect_return: after the label
+        # inspection come back above the pick spot (False: turn upright at the inspection pose and
+        # carry from there). load_direct: buffer -> pallet without the scan pose in between.
+        # staging_labels_fixed: also read table stickers with the fixed label camera.
+        self.fixed_scan = bool(self.declare_parameter('fixed_scan', False).value)
+        self.inspect_return = bool(self.declare_parameter('inspect_return', True).value)
+        self.load_direct = bool(self.declare_parameter('load_direct', False).value)
+        self.staging_labels_fixed = bool(self.declare_parameter('staging_labels_fixed', True).value)
+        # joint_moves: carries, moves above an object and the inspection tilt as straight lines in
+        # joint space (trapezoidal speed, collision-checked at 12 states along the way), before the
+        # Cartesian line / planner fallbacks. Tool-down to tool-down stays tool-down on a UR.
+        self.joint_moves = bool(self.declare_parameter('joint_moves', False).value)
+        # via_moves: every arm configuration stays the scan pose's (elbow up, wrist down; IK seeded
+        # from the scan pose turned towards the target). Moves are joint-space lines; a line that is
+        # not clear goes through via poses instead: the scan pose's arm shape turned to the start's
+        # base angle, then to the target's (a turn of the base alone, 0.56 m up, clear of the
+        # pallet stacks with an object held). Out of that configuration (after a planner fallback)
+        # the arm is first planned back to a via pose. Replaces the scan-pose detours.
+        self.via_moves = bool(self.declare_parameter('via_moves', False).value)
+        if self.via_moves:
+            self.joint_moves = True
+        self.validity = self.create_client(GetStateValidity, '/check_state_validity')
         arm_action = self.declare_parameter('arm_action', '/arm_controller/follow_joint_trajectory').value
         self.joints = {}
         self.opening = None  # measured pad gap (m), if the gripper publishes it
@@ -395,8 +422,9 @@ class PickDemo(Node):
                                       f'replanning ({attempt + 1}/{attempts})')
         raise Failure(f'{what}: MoveIt error {result.error_code.val}')
 
-    def straight(self, pose, avoid_collisions, what, scaling=None, max_duration=30., expect=None):
-        """Straight TCP line to pose. expect: joints the line must end at (else Failure, nothing moves)."""
+    def straight(self, pose, avoid_collisions, what, scaling=None, max_duration=30., expect=None, expect_wrist3=True):
+        """Straight TCP line to pose. expect: joints the line must end at (else Failure, nothing moves).
+        expect_wrist3=False: wrist 3 may end half a turn away (the fingers are symmetric)."""
         request = GetCartesianPath.Request()
         request.header.frame_id = WORLD
         request.start_state.is_diff = True
@@ -413,9 +441,10 @@ class PickDemo(Node):
         if expect is not None:
             ends = dict(zip(response.solution.joint_trajectory.joint_names, last.positions))
             off = max(abs((ends[name] - want + math.pi) % (2 * math.pi) - math.pi)
-                      for name, want in zip(ARM_JOINTS, expect))
+                      for name, want in zip(ARM_JOINTS[:6 if expect_wrist3 else 5], expect))
             if off > .3:
-                raise Failure(f'{what}: straight path ends in another arm configuration ({off:.1f} rad off)')
+                diffs = ' '.join(f'{(ends[n] - w + math.pi) % (2 * math.pi) - math.pi:+.1f}' for n, w in zip(ARM_JOINTS, expect))
+                raise Failure(f'{what}: straight path ends in another arm configuration ({off:.1f} rad off: {diffs})')
         end = last.time_from_start
         duration = end.sec + end.nanosec * 1e-9
         if duration > max_duration:
@@ -477,14 +506,19 @@ class PickDemo(Node):
         deadline = time.monotonic() + retry_for
         while True:
             try:
-                self.move_to(SCAN_JOINTS, 'go to scan pose')
+                if not self.fixed_scan:
+                    self.go_joints(SCAN_JOINTS, 'go to scan pose')
+                elif self.over_table():
+                    self.go_joints(PARK_JOINTS, 'go clear of the table camera')
                 break
             except Failure as error:
                 if time.monotonic() > deadline:
                     raise
                 self.get_logger().info(f'{error}; retrying')
                 self.pause(2.)
-        self.pause(settle)  # the perception node fuses frames taken at one camera pose
+        # The perception node fuses frames taken at one camera pose. The fixed table camera only
+        # needs frames taken after the arm left the table (it fuses the last 0.5 s).
+        self.pause(min(settle, .6) if self.fixed_scan and settle <= 1. else settle)
         while True:
             count = self.object_count
             response = self.wait(self.detect.call_async(Trigger.Request()), 10., 'detect')
@@ -503,13 +537,32 @@ class PickDemo(Node):
             self.read_staging_labels(objects)
         return objects
 
+    def go_joints(self, joints, what):
+        """An empty move to a known pose: via the joint-space layer if on, else planned."""
+        if self.via_moves:
+            try:
+                self.joint_move(joints, what, self.speed, at=(.33 * math.cos(joints[0] - SCAN_JOINTS[0]),
+                                                              .33 * math.sin(joints[0] - SCAN_JOINTS[0]), .56))
+                return
+            except Failure as error:
+                self.get_logger().info(f'{error}; planning instead')
+        self.move_to(joints, what)
+
+    def over_table(self):
+        """True if the gripper is above the table (or near it), in the table camera's view."""
+        try:
+            t = self.tf.lookup_transform(WORLD, TCP, Time()).transform.translation
+        except Exception:  # noqa: BLE001 - right after launch there is no TF yet: park to be safe
+            return True
+        return .25 < t.x < .72 and abs(t.y) < .30    # the table (X 0.30-0.65, Y +-0.25) and a margin
+
     # ---- labels ---------------------------------------------------------
     def read_staging_labels(self, objects):
         """Stickers the fixed camera sees on the objects still on the table."""
         self.prelabels = []
         views = {}
         for name, camera in (('fixed', self.label_camera), ('wrist', self.wrist_camera)):
-            if camera is None:
+            if camera is None or (name == 'fixed' and not self.staging_labels_fixed):
                 continue
             try:
                 views[name] = camera.snapshot()
@@ -563,6 +616,136 @@ class PickDemo(Node):
             raise Failure(f'{what}: controller error {result.error_code}')
         self.pause(.15)
 
+    def nearest_ik(self, x, y, z, yaws):
+        """IK for a tool-down pose seeded from the current arm: the solution in the same arm
+        configuration, so a joint-space line to it does not flip the wrist past the forearm."""
+        here = np.array(self.arm())
+        best = None
+        for yaw in yaws:
+            q = self.solve_ik(tool_pose(x, y, z, yaw), True, list(here))
+            if q is not None:
+                d = float(np.abs(np.array(q) - here).max())
+                if best is None or d < best[0]:
+                    best = (d, yaw, q)
+        return best
+
+    def joint_path_clear(self, start, target, samples=12):
+        """True if every sampled state on the joint-space line is collision free (held object included)."""
+        if self.via_moves:   # about every 0.1 rad of the joint that moves most
+            samples = max(8, int(math.ceil(float(np.abs(np.asarray(target) - np.asarray(start)).max()) / .1)))
+        for k in range(1, samples + 1):
+            q = start + (target - start) * k / samples
+            request = GetStateValidity.Request()
+            request.group_name = GROUP
+            request.robot_state.is_diff = True
+            request.robot_state.joint_state = JointState(name=ARM_JOINTS, position=[float(v) for v in q])
+            response = self.wait(self.validity.call_async(request), 5., 'check path')
+            if response is None or not response.valid:
+                if response is not None:
+                    pairs = sorted({f'{c.contact_body_1}/{c.contact_body_2}' for c in response.contacts})
+                    self.get_logger().info(f'joint line blocked at {k}/{samples}: {", ".join(pairs[:4]) or "?"}')
+                return False
+        return True
+
+    @staticmethod
+    def in_family(q):
+        """The scan pose's arm configuration: elbow up, wrist 2 near -90 deg (tool down, not flipped)."""
+        return q[2] < -.05 and abs((q[4] - SCAN_JOINTS[4] + math.pi) % (2 * math.pi) - math.pi) < .7
+
+    @staticmethod
+    def via_pose(pan):
+        """The scan pose's arm shape (TCP 0.56 m up, 0.33 m out) turned to this base angle."""
+        return np.array([pan] + SCAN_JOINTS[1:], float)
+
+    def low_over_pallet(self, at):
+        """True if the line from here to `at` (x, y, z of the target TCP) starts or ends near the
+        pallet below its stacks' top + 10 cm. Such a line can cut a corner over a stack (C1 knocked off
+        layer 2 at the pallet's edge on the way to the N buffer, opt3 seed 42, 2026-12-04)."""
+        if at is None:
+            return True
+        try:
+            here = self.tf.lookup_transform(WORLD, TCP, Time()).transform.translation
+        except Exception:  # noqa: BLE001 - no TF right after launch: take the via poses
+            return True
+        p, m = self.pallet, .10
+        near = lambda x, y: p.x_min - m < x < p.x_max + m and p.y_min - m < y < p.y_max + m
+        if not (near(here.x, here.y) or near(at[0], at[1])):
+            return False
+        return min(here.z, at[2]) < p.max_height + .10
+
+    def via_move(self, target, what, scaling, at=None):
+        start = np.array(self.arm())
+        if not self.in_family(target):
+            raise Failure(f'{what}: target not in the scan-pose arm configuration')
+        if not self.in_family(start):
+            self.get_logger().info(f'{what}: arm out of the usual configuration; planning back to a via pose')
+            self.move_to(self.via_pose(start[0]), what + ' (back to a via pose)', scaling, attempts=2, planning_time=5.)
+            start = np.array(self.arm())
+        if not self.low_over_pallet(at) and self.joint_path_clear(start, target):
+            self.joint_segment(start, target, what, scaling)
+            return
+        stops = [self.via_pose(start[0]), self.via_pose(target[0]), target]
+        legs = list(zip([start] + stops[:-1], stops))
+        if not all(self.joint_path_clear(a, b) for a, b in legs):
+            raise Failure(f'{what}: not clear through the via poses either')
+        for _, b in legs:
+            self.joint_segment(np.array(self.arm()), b, what + ' via', scaling)
+
+    def joint_move(self, target, what, scaling, at=None):
+        """Joint-space line at the given speed scaling (trapezoidal profile), after a collision check.
+        at: the target TCP (x, y, z), if known (via_moves: decides whether a straight line may pass
+        low over the pallet)."""
+        target = np.array(target, float)
+        if self.via_moves:
+            self.via_move(target, what, scaling, at)
+            return
+        start = np.array(self.arm())
+        if not self.joint_path_clear(start, target):
+            # Folding the arm while it turns can bring the held object against the forearm
+            # (H3, 2026-12-04). Turn the base alone first (the arm keeps its shape), then the rest.
+            turned = start.copy()
+            turned[0] = target[0]
+            if abs(turned[0] - start[0]) < .05 or not (self.joint_path_clear(start, turned)
+                                                       and self.joint_path_clear(turned, target)):
+                raise Failure(f'{what}: joint-space line not clear')
+            self.joint_segment(start, turned, what + ' (base)', scaling)
+            self.joint_segment(turned, target, what, scaling)
+            return
+        self.joint_segment(start, target, what, scaling)
+
+    def joint_segment(self, start, target, what, scaling):
+        """Send one joint-space line to the arm controller with a trapezoidal speed profile."""
+        v, a = 1.0 * scaling, 2.0 * scaling      # limits.yaml / robot.urdf: 1 rad/s, 2 rad/s^2
+        dist = float(np.abs(target - start).max())
+        if dist < 1e-3:
+            return
+        ta = v / a
+        if dist < v * ta:                          # triangle profile
+            ta = math.sqrt(dist / a); total = 2 * ta; vp = a * ta
+        else:
+            vp = v; total = dist / v + ta
+        def frac(t):
+            if t < ta:
+                d = .5 * a * t * t if vp == v else .5 * a * t * t
+            elif t < total - ta:
+                d = .5 * a * ta * ta + vp * (t - ta)
+            else:
+                r = total - t
+                d = dist - .5 * a * r * r
+            return min(max(d / dist, 0.), 1.)
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory.joint_names = ARM_JOINTS
+        n = 30
+        for k in range(n + 1):
+            t = total * k / n
+            point = JointTrajectoryPoint(positions=[float(x) for x in start + (target - start) * frac(t)])
+            point.time_from_start = Duration(sec=int(t), nanosec=int((t % 1) * 1e9))
+            goal.trajectory.points.append(point)
+        result = self.run_action(self.arm_direct, goal, total + 5., what)
+        if result.error_code != 0:
+            raise Failure(f'{what}: controller error {result.error_code}')
+        self.pause(.15)
+
     def turn_wrist(self, angle, speed=3.):
         """Turn the last wrist joint only, sent straight to the arm controller (no planning).
 
@@ -608,7 +791,17 @@ class PickDemo(Node):
         before_pose.orientation = here.rotation
         target = pose_of(TILT @ down(yaw), self.inspection_centre + TILT @ np.array([0., 0., up]))
         try:
-            self.straight(target, True, 'tilt for inspection', self.speed, max_duration=8.)
+            # Joint-space tilt only towards an inspection pose on the way (inspect_return False);
+            # IK for the usual pose in front of the mast camera can land in a flipped arm.
+            tilted = self.solve_ik(target, True, self.arm()) if self.joint_moves and not self.inspect_return else None
+            if tilted is not None:
+                try:
+                    self.joint_move(tilted, 'tilt for inspection', self.speed)
+                except Failure as error:
+                    self.get_logger().info(f'{error}; Cartesian line instead')
+                    tilted = None
+            if tilted is None:
+                self.straight(target, True, 'tilt for inspection', self.speed, max_duration=8.)
         except Failure as error:
             self.get_logger().info(f'{error}; planning instead')
             joints = self.solve_ik(target, True)
@@ -633,14 +826,37 @@ class PickDemo(Node):
         finally:
             if turned:
                 self.turn_wrist(-turned)
-            # Back along the same straight line (it is known to be clear): a planned way
-            # back passed low over the table and knocked C1 off it (seed 42, 2026-12-03).
-            try:
-                self.straight(before_pose, True, 'back from inspection', self.speed, max_duration=8.,
-                              expect=before)
-            except Failure as error:
-                self.get_logger().info(f'{error}; planning instead')
-                self.move_to(before, 'back from inspection', self.speed)
+            came_back = False
+            if not self.inspect_return:
+                # Cell opt3: the inspection pose is beside/above the table on the way to the
+                # buffers and the pallet. Stand the object up again right there and carry from
+                # it; a regrasp or a put-back plans its own way to the pick spot.
+                upright = Pose()
+                c = self.inspection_centre
+                upright.position.x, upright.position.y, upright.position.z = float(c[0]), float(c[1]), float(c[2] + up)
+                upright.orientation = before_pose.orientation
+                try:
+                    stood = self.solve_ik(upright, True, self.arm()) if self.joint_moves else None
+                    if stood is not None:
+                        try:
+                            self.joint_move(stood, 'upright after inspection', self.speed)
+                        except Failure as error:
+                            self.get_logger().info(f'{error}; Cartesian line instead')
+                            stood = None
+                    if stood is None:
+                        self.straight(upright, True, 'upright after inspection', self.speed, max_duration=8.)
+                    came_back = True
+                except Failure as error:
+                    self.get_logger().info(f'{error}; back above the pick spot instead')
+            if not came_back:
+                # Back along the same straight line (it is known to be clear): a planned way
+                # back passed low over the table and knocked C1 off it (seed 42, 2026-12-03).
+                try:
+                    self.straight(before_pose, True, 'back from inspection', self.speed, max_duration=8.,
+                                  expect=before)
+                except Failure as error:
+                    self.get_logger().info(f'{error}; planning instead')
+                    self.move_to(before, 'back from inspection', self.speed)
         for wanted in ('H', 'F', '?'):
             if wanted in labels:
                 return wanted
@@ -765,11 +981,17 @@ class PickDemo(Node):
             if not self.fingers_free(obj, objects, closing, open_angle, tcp_z):
                 continue
             above = tool_pose(*centre, tcp_z + APPROACH, closing)
-            joints = self.solve_ik(above, avoid_collisions=True)
+            # fixed_scan: the arm is wherever it placed the last object; seed as from the scan
+            # pose so the solution stays in the usual (elbow up, wrist down) configuration.
+            joints = self.solve_ik(above, avoid_collisions=True,
+                                   seed=(self.family_towards(*centre, tcp_z + APPROACH) if self.via_moves
+                                         else self.seed_towards(*centre) if self.fixed_scan else None))
             if joints is None or self.solve_ik(tool_pose(*centre, tcp_z, closing), False, joints) is None:
                 reason = 'no IK solution above or at the object'
                 continue
-            cost = float(np.abs(np.array(joints) - np.array(self.arm())).sum())
+            ref = (self.family_towards(*centre, tcp_z + APPROACH) if self.via_moves
+                   else self.seed_towards(*centre) if self.fixed_scan else self.arm())
+            cost = float(np.abs(np.array(joints) - np.array(ref)).sum())
             if cost < best_cost:
                 best, best_cost = Grasp(obj, closing, open_angle, tcp_z, joints), cost
         return best, reason
@@ -811,8 +1033,26 @@ class PickDemo(Node):
         # deterministic. The planner is the fallback (KDL's IK can land in another
         # arm configuration that the planner then struggles to reach).
         try:
-            self.straight(tool_pose(x, y, grasp.tcp_z + APPROACH, grasp.yaw), True,
-                          f'move above {obj.code}', self.speed, max_duration=20.)
+            if self.joint_moves and grasp.above_joints is not None:
+                try:
+                    near = None if self.via_moves else self.nearest_ik(x, y, grasp.tcp_z + APPROACH, [grasp.yaw])
+                    self.joint_move(near[2] if near else grasp.above_joints, f'move above {obj.code}', self.speed,
+                                    at=(x, y, grasp.tcp_z + APPROACH))
+                    moved = True
+                except Failure as error:
+                    self.get_logger().info(f'{error}; Cartesian line instead')
+                    moved = False
+            else:
+                moved = False
+            if moved:
+                pass
+            elif self.fixed_scan:   # from a buffer or the pallet: only a short, regular line
+                self.straight(tool_pose(x, y, grasp.tcp_z + APPROACH, grasp.yaw), True,
+                              f'move above {obj.code}', self.speed, max_duration=8., expect=grasp.above_joints,
+                              expect_wrist3=False)
+            else:
+                self.straight(tool_pose(x, y, grasp.tcp_z + APPROACH, grasp.yaw), True,
+                              f'move above {obj.code}', self.speed, max_duration=20.)
         except Failure as error:
             self.get_logger().info(f'{error}; planning instead')
             self.move_to(grasp.above_joints, f'move above {obj.code}')
@@ -944,7 +1184,7 @@ class PickDemo(Node):
         # then found no path holding the object (2 of 4 carries from the buffers
         # failed). Seeded from the scan pose turned towards the spot, every spot
         # gets the same arm configuration (12/12 planned in a test, old seed 10/12).
-        seed = self.seed_towards(*spot)
+        seed = self.family_towards(*spot, above_z) if self.via_moves else self.seed_towards(*spot)
         best = None
         for yaw in yaws:
             joints = self.solve_ik(tool_pose(*spot, above_z, yaw), True, seed)
@@ -976,8 +1216,20 @@ class PickDemo(Node):
             # It must also end in the planned arm configuration: a straight carry that ended
             # with the wrist flipped put the camera mount against the forearm (MoveIt then
             # refused every plan) or, moved back, swept the buffer (seed 42, 2026-12-03).
-            self.straight(tool_pose(*spot, above_z, yaw), True, f'carry {obj.code}', self.carry_speed,
-                          max_duration=8., expect=joints)
+            if self.joint_moves:
+                try:
+                    near = None if self.via_moves else self.nearest_ik(*spot, above_z, yaws)
+                    if near is not None and near[1] != yaw:
+                        yaw, joints = near[1], near[2]     # lower and release at this yaw then
+                    self.joint_move(near[2] if near else joints, f'carry {obj.code}', self.carry_speed,
+                                    at=(spot[0], spot[1], above_z))
+                except Failure as error:
+                    self.get_logger().info(f'{error}; Cartesian line instead')
+                    self.straight(tool_pose(*spot, above_z, yaw), True, f'carry {obj.code}', self.carry_speed,
+                                  max_duration=8., expect=joints)
+            else:
+                self.straight(tool_pose(*spot, above_z, yaw), True, f'carry {obj.code}', self.carry_speed,
+                              max_duration=8., expect=joints)
         except Failure as error:
             self.get_logger().info(f'{error}; planning instead')
             try:
@@ -1068,7 +1320,10 @@ class PickDemo(Node):
         except Exception as error:  # noqa: BLE001 - recovery tries its best and goes on
             self.get_logger().warning(f'rise before recovery failed: {error}')
         try:
-            self.move_to(SCAN_JOINTS, 'return to scan pose')
+            if self.fixed_scan:
+                self.move_to(PARK_JOINTS, 'return clear of the table camera')
+            else:
+                self.move_to(SCAN_JOINTS, 'return to scan pose')
         except Failure as error:
             self.get_logger().error(f'recovery failed: {error}')
 
@@ -1245,6 +1500,10 @@ class PickDemo(Node):
         obj.pose.orientation.z, obj.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)  # +X = closing
         return Stored(obj, label, Grasp(obj, yaw, grasp.open_angle, grasp.tcp_z, None), name)
 
+    def family_towards(self, x, y, z):
+        """IK seed near the scan-pose-configuration solution at (x, y, z) (via_moves)."""
+        return family_seed(x, y, z) or self.seed_towards(x, y)
+
     @staticmethod
     def seed_towards(x, y):
         """IK seed: the scan pose's arm configuration, base turned towards (x, y)."""
@@ -1255,7 +1514,7 @@ class PickDemo(Node):
     def aim(self, grasp):
         """Arm joints above a buffered object, in the same arm configuration as the scan pose."""
         x, y = grasp.obj.pose.position.x, grasp.obj.pose.position.y
-        seed = self.seed_towards(x, y)
+        seed = self.family_towards(x, y, grasp.tcp_z + APPROACH) if self.via_moves else self.seed_towards(x, y)
         for yaw in (grasp.yaw, grasp.yaw + math.pi):   # the fingers are symmetric
             above = self.solve_ik(tool_pose(x, y, grasp.tcp_z + APPROACH, yaw), True, seed)
             if above is not None:
@@ -1304,10 +1563,14 @@ class PickDemo(Node):
                 # the base). Going straight across, OMPL often finds no path in time;
                 # through the scan pose (above the table) it is two easy moves, the
                 # same way objects travel while sorting.
-                self.move_to(SCAN_JOINTS, f'towards {AREA_NAMES[buffer]}')
+                if not (self.load_direct or self.via_moves):
+                    self.move_to(SCAN_JOINTS, f'towards {AREA_NAMES[buffer]}')
                 self.aim(grasp)
                 self.pick(grasp)
-                self.move_to(SCAN_JOINTS, f'carry {obj.code} past the table', self.carry_speed)
+                # load_direct (cell opt3): the N buffer sits between the table and the pallet, so
+                # the carry is short and put_down's own fallbacks (planned, then via the scan pose) apply.
+                if not (self.load_direct or self.via_moves):
+                    self.move_to(SCAN_JOINTS, f'carry {obj.code} past the table', self.carry_speed)
                 x, y, yaw, spot = self.place(grasp, 'pallet', item.label, prefer)
                 break
             except Failure as error:

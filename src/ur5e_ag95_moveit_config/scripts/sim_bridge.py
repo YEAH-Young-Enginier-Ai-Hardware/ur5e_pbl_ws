@@ -28,7 +28,7 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 
 sys.path.insert(0,get_package_share_directory('pbl_cell'))
 from scene import (build, ROOT, ET, D435_CAMERA, FRONT_CAMERA, STAGING, feed_plan, footprint,
-                   object_dimensions, staging_spot)
+                   object_dimensions, staging_spot, CELL, TOP_CAMERA)
 from rgbd import RgbdCamera
 
 
@@ -90,7 +90,13 @@ class Bridge(Node):
             self.viewer.cam.lookat[:]=(.33,0,-.20)
             self.viewer.cam.distance=2.35
             self.viewer.cam.elevation=-42
-        self.rgbd = RgbdCamera(self, self.model, self.data, D435_CAMERA) if rgbd else None
+        if CELL in ('opt3', 'cam'):
+            # The fixed camera above the table takes the wrist camera's topics, so perception
+            # and the label readers work unchanged (static TF instead of the arm's).
+            self.rgbd = (RgbdCamera(self, self.model, self.data, TOP_CAMERA, '/camera/camera',
+                                    'top_camera_color_optical_frame') if rgbd else None)
+        else:
+            self.rgbd = RgbdCamera(self, self.model, self.data, D435_CAMERA) if rgbd else None
         # Fixed D435i on the front mast, for reading labels: /front_camera/camera/...
         self.front = (RgbdCamera(self, self.model, self.data, FRONT_CAMERA, '/front_camera/camera',
                                  'front_camera_color_optical_frame', boxes='/front_camera/detections_2d')

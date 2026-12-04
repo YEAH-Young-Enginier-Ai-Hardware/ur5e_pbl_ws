@@ -25,6 +25,7 @@ def start(context):
     planning={'planning_pipelines':['ompl'],'default_planning_pipeline':'ompl','ompl':ompl}
     common=[desc,semantic,kin,planning,{'robot_description_planning':load(config/'limits.yaml')}]
     viewer=LaunchConfiguration('viewer').perform(context).lower()=='true'
+    cell=LaunchConfiguration('cell').perform(context)
     bridge = [
         os.environ.get('MUJOCO_PYTHON', '/home/taehyun/venvs/fr5_mujoco/bin/python'),
         str(root/'scripts/sim_bridge.py'),
@@ -38,7 +39,7 @@ def start(context):
         bridge.append('--no-rgbd')
     actions = [
         ExecuteProcess(cmd=bridge, output='screen',
-            additional_env={'MUJOCO_GL': os.environ.get('MUJOCO_GL', 'egl')}),
+            additional_env={'MUJOCO_GL': os.environ.get('MUJOCO_GL', 'egl'), 'PBL_CELL': cell}),
         Node(package='robot_state_publisher',executable='robot_state_publisher',parameters=[desc, {'publish_frequency': 100.0}]),
         Node(package='moveit_ros_move_group',executable='move_group',output='screen',parameters=common+[{
             'moveit_controller_manager':'moveit_simple_controller_manager/MoveItSimpleControllerManager',
@@ -101,6 +102,8 @@ def generate_launch_description():
         DeclareLaunchArgument('feed_set',default_value='all',choices=('all','ag95'),
                               description='layout feed: all 18 objects, or those the AG95 can grasp (all 18 with the STL sizes)'),
         DeclareLaunchArgument('rgbd',default_value='true'),
+        DeclareLaunchArgument('cell',default_value='current',choices=('current','opt3','cam'),
+                              description='cell variant (pbl_cell/scene.py CELL): opt3 = layout study 3'),
         DeclareLaunchArgument('anygrasp', default_value='off', choices=('off', 'cloud', 'sdk')),
         DeclareLaunchArgument('anygrasp_sdk_dir', default_value=''),
         DeclareLaunchArgument('anygrasp_checkpoint', default_value=''),
