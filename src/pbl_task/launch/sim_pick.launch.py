@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import (DeclareLaunchArgument, EmitEvent, IncludeLaunchDescription,
+from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess, IncludeLaunchDescription,
                             OpaqueFunction, RegisterEventHandler)
 from launch.event_handlers import OnProcessExit
 from launch.events import Shutdown
@@ -43,7 +43,7 @@ def start(context):
     pallet = arg('pallet').perform(context).strip()
     if pallet:   # 'x_min,x_max,y_min,y_max' (m): the area the demo loads, inside the simulated pallet
         extra['pallet'] = [float(v) for v in pallet.split(',')]
-    if arg('cell').perform(context) == 'opt3':
+    if arg('cell').perform(context) in ('opt3', 'opt3n'):
         # Must match pbl_cell/scene.py (CELL == 'opt3').
         extra.setdefault('pallet', [-.360, -.060, .320, .520])
         extra.update({'n_buffer': [.000, .250, .232, .607], 'f_buffer': [.145, .395, -.555, -.305],
@@ -54,6 +54,10 @@ def start(context):
         extra.update({'fixed_scan': True})
     if arg('via').perform(context).lower() == 'true':
         extra['via_moves'] = True
+    nero = arg('cell').perform(context) == 'opt3n'
+    if nero:
+        # Two-arm cell: NERO beside the table's +Y half; the UR5e parks on the -Y side, away from it.
+        extra.update({'nero': True, 'nero_base': [.50, .49], 'park_pan': -1.22})
     demo = Node(package='pbl_task', executable='pick_demo', output='screen', emulate_tty=True,
                 parameters=[extra, {
                     'flow': arg('flow'),
@@ -69,6 +73,13 @@ def start(context):
                     'read_labels': ParameterValue(arg('read_labels'), value_type=bool),
                 }])
     actions.append(demo)
+    if nero:
+        import os
+        actions.append(ExecuteProcess(
+            cmd=[os.environ.get('MUJOCO_PYTHON', '/home/taehyun/venvs/fr5_mujoco/bin/python'), '-m', 'pbl_task.nero_node',
+                 '--ros-args', '-p', f"layout:={arg('layout').perform(context)}",
+                 '-p', f"seed:={arg('seed').perform(context)}", '-p', f"feed_set:={arg('feed_set').perform(context)}"],
+            output='screen', additional_env={'PBL_CELL': 'opt3n', 'MUJOCO_GL': os.environ.get('MUJOCO_GL', 'egl')}))
     if arg('shutdown_when_done').perform(context).lower() == 'true':
         actions.append(RegisterEventHandler(OnProcessExit(
             target_action=demo, on_exit=[EmitEvent(event=Shutdown(reason='pick demo finished'))])))
@@ -87,7 +98,7 @@ def generate_launch_description():
         DeclareLaunchArgument('via', default_value='false',
                               description='via-pose motion layer: joint-space moves in the scan-pose arm '
                                           'configuration, through via poses when a line is not clear'),
-        DeclareLaunchArgument('cell', default_value='current', choices=('current', 'opt3', 'cam'),
+        DeclareLaunchArgument('cell', default_value='current', choices=('current', 'opt3', 'cam', 'opt3n'),
                               description='cell variant: opt3 = layout study 3 (pallet and buffers moved, '
                                           'camera above the table instead of the scan pose, joint-space '
                                           'carries, buffer -> pallet direct)'),

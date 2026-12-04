@@ -102,7 +102,7 @@ def generate_launch_description():
         DeclareLaunchArgument('feed_set',default_value='all',choices=('all','ag95'),
                               description='layout feed: all 18 objects, or those the AG95 can grasp (all 18 with the STL sizes)'),
         DeclareLaunchArgument('rgbd',default_value='true'),
-        DeclareLaunchArgument('cell',default_value='current',choices=('current','opt3','cam'),
+        DeclareLaunchArgument('cell',default_value='current',choices=('current','opt3','cam','opt3n'),
                               description='cell variant (pbl_cell/scene.py CELL): opt3 = layout study 3'),
         DeclareLaunchArgument('anygrasp', default_value='off', choices=('off', 'cloud', 'sdk')),
         DeclareLaunchArgument('anygrasp_sdk_dir', default_value=''),

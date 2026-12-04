@@ -94,12 +94,29 @@ PALLET = (-.150, .150, .385, .585)
 # study's inspection pose above the table (0.44, -0.04) needed a folded, flipped arm.
 CELL = os.environ.get('PBL_CELL', 'current')
 # 'cam': the current layout with only the camera change (fixed camera above the table, no scan pose).
-if CELL not in ('current', 'opt3', 'cam'):
-    raise ValueError(f'PBL_CELL must be current, opt3 or cam, not {CELL!r}')
-if CELL == 'opt3':
+# 'opt3n': opt3 plus an AgileX NERO (7 DOF, AG95 gripper) beside the table's +Y half that reads labels
+# with its own camera and stores N objects in the N buffer (branch sim-nero).
+if CELL not in ('current', 'opt3', 'cam', 'opt3n'):
+    raise ValueError(f'PBL_CELL must be current, opt3, cam or opt3n, not {CELL!r}')
+if CELL in ('opt3', 'opt3n'):
     BUFFERS = {'N': (.000, .250, .232, .607), 'F': (.145, .395, -.555, -.305)}
     PALLET = (-.360, -.060, .320, .520)
 TOP_CAMERA = 'top_d435_color'          # opt3: fixed D435 above the table, looking down
+NERO = CELL == 'opt3n'
+# NERO base (x, y, z of the mounting face) on a 5 cm pedestal: from it the AG95 points straight
+# down only up to about 0.25 m above the base (joint 6 is limited to -42..+54 deg), so the pedestal
+# lifts that band over the 11 cm objects. Its 0.25-0.48 m ring covers about 46 % of the table
+# (its +Y half) and 93 % of the N buffer, and it stands 0.70 m from the UR5e (tools/build_nero.py).
+NERO_BASE = (.50, .49, .05)
+NERO_YAW = math.radians(-130)          # joint 1 at 0 faces the middle of its work area
+NERO_CAMERA = 'nero_d435_color'
+_station_dir = NERO_YAW + math.radians(120)
+# Where NERO shows a held object to its camera (object centre), and the camera looking back at it.
+NERO_STATION = (NERO_BASE[0] + .50 * math.cos(_station_dir), NERO_BASE[1] + .50 * math.sin(_station_dir),
+                NERO_BASE[2] + .30)
+NERO_CAMERA_POS = (NERO_BASE[0] + .86 * math.cos(_station_dir), NERO_BASE[1] + .86 * math.sin(_station_dir),
+                   NERO_STATION[2])
+NERO_HOME = [0., 0., 0., 0., 0., 0., 0.]   # straight up, out of the UR5e's way
 PALLET_HEIGHT = .040
 PALLET_TOP = -.015 + PALLET_HEIGHT
 FLOOR_TOP = -.800
@@ -338,6 +355,25 @@ def object_placements(layout, rng):
         yield code, code, (x, y, 0), label, 0.
 
 
+def compile_spec(tree):
+    """MjSpec of a built cell; in the NERO cell with the NERO+AG95 arm attached (names prefixed nero_)."""
+    spec = mujoco.MjSpec.from_string(ET.tostring(tree.getroot(), encoding='unicode'))
+    spec.meshdir, spec.texturedir = str(ROOT / 'assets'), str(ROOT)
+    if NERO:
+        child = mujoco.MjSpec.from_file(str(ROOT / 'nero_ag95.xml'))
+        child.meshdir = str(ROOT / 'assets')
+        frame = spec.worldbody.add_frame(pos=list(NERO_BASE),
+                                         quat=[math.cos(NERO_YAW / 2), 0., 0., math.sin(NERO_YAW / 2)])
+        # attach() empties the keyframes; keep them and add NERO's joints (they come last).
+        keys = {k.name: (list(k.qpos), list(k.ctrl)) for k in spec.keys}
+        spec.attach(child, prefix='nero_', frame=frame)
+        for key in spec.keys:   # home pose, gripper open
+            qpos, ctrl = keys[key.name]
+            key.qpos = qpos + NERO_HOME + [0.] * 6
+            key.ctrl = ctrl + NERO_HOME + [0.]
+    return spec
+
+
 def build(batch, seed, feed_set='all'):
     tree = ET.parse(ROOT/'ur5e_ag95.xml')
     world = tree.find('worldbody')
@@ -377,7 +413,18 @@ def build(batch, seed, feed_set='all'):
     add(world, 'camera', name=FRONT_CAMERA, pos='1.084 0 .501',
         xyaxes='0 1 0 -.7071067812 0 .7071067812', fovy='42',
         resolution=f'{FRONT_RESOLUTION[0]} {FRONT_RESOLUTION[1]}')
-    if CELL in ('opt3', 'cam'):
+    if NERO:
+        # A stand from the floor (beside both tables) up to NERO's mounting face.
+        slab('nero_pedestal', (NERO_BASE[0], NERO_BASE[1], (NERO_BASE[2] - .80) / 2),
+             (.075, .075, (NERO_BASE[2] + .80) / 2), '.30 .32 .35 1')
+        # MoveIt (UR5e) sees NERO's base and lower arm as a box; no contacts in MuJoCo.
+        add(world, 'geom', name='nero_keepout', type='box', pos=vec((NERO_BASE[0], NERO_BASE[1], NERO_BASE[2] + .22)),
+            size='.09 .09 .22', contype='0', conaffinity='0', rgba='0 0 0 0')
+        c = math.cos(_station_dir); s_ = math.sin(_station_dir)
+        # Level camera looking back (towards the station) along the station direction.
+        add(world, 'camera', name=NERO_CAMERA, pos=vec(NERO_CAMERA_POS),
+            xyaxes=vec((-s_, c, 0, 0, 0, 1)), fovy='42', resolution='640 360')
+    if CELL in ('opt3', 'cam', 'opt3n'):
         # D435 0.95 m above the table centre, looking down, image width along Y.
         add(world, 'camera', name=TOP_CAMERA, pos='.475 0 .95', xyaxes='0 -1 0 1 0 0', fovy='42', resolution='640 360')
     visual = tree.find('visual')
@@ -397,7 +444,7 @@ def build(batch, seed, feed_set='all'):
     # Keep the 740 mm table and use foot spacers to align its top with the CAD deck.
     width, depth, height = .530, .720, .740
     # opt3: shifted towards -X so the pallet (X -0.36..-0.06) stands on it.
-    table_x, table_y = (-.05 if CELL == 'opt3' else .135), deck_left_y + width / 2
+    table_x, table_y = (-.05 if CELL in ('opt3', 'opt3n') else .135), deck_left_y + width / 2
     floor_z, top_thickness, leg_size = -.800, .030, .040
     tabletop_z = deck_top_z
     leg_base_z = tabletop_z - height
@@ -529,10 +576,7 @@ if __name__=='__main__':
     batch = ("basic" if args.basic else "table" if args.table else "random" if args.random else "feed" if args.feed
              else (None if args.batch is None else args.batch-1))
     tree=build(batch,args.seed)
-    spec=mujoco.MjSpec.from_string(ET.tostring(tree.getroot(),encoding='unicode'))
-    spec.meshdir=str(ROOT/'assets')
-    spec.texturedir=str(ROOT)
-    model=spec.compile()
+    model=compile_spec(tree).compile()
     data=mujoco.MjData(model)
     start_pose = 'scan' if args.camera_view or batch in ('basic', 'random', 'feed') else 'home'
     mujoco.mj_resetDataKeyframe(model, data, model.key(start_pose).id)

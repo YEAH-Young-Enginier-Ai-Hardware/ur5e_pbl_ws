@@ -28,7 +28,7 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 
 sys.path.insert(0,get_package_share_directory('pbl_cell'))
 from scene import (build, ROOT, ET, D435_CAMERA, FRONT_CAMERA, STAGING, feed_plan, footprint,
-                   object_dimensions, staging_spot, CELL, TOP_CAMERA)
+                   object_dimensions, staging_spot, CELL, TOP_CAMERA, NERO, NERO_CAMERA, compile_spec)
 from rgbd import RgbdCamera
 
 
@@ -51,9 +51,7 @@ class Bridge(Node):
         super().__init__('pbl_mujoco')
         tree = build(layout, seed, feed_set)
         self.objects = [body.get('name') for body in tree.findall('worldbody/body[freejoint]')]
-        spec = mujoco.MjSpec.from_string(ET.tostring(tree.getroot(),encoding='unicode'))
-        spec.meshdir, spec.texturedir = str(ROOT/'assets'), str(ROOT)
-        self.model = spec.compile()
+        self.model = compile_spec(tree).compile()   # with NERO attached in the NERO cell
         self.data = mujoco.MjData(self.model)
         mujoco.mj_resetDataKeyframe(self.model, self.data, self.model.key('scan').id)
         mujoco.mj_forward(self.model,self.data)
@@ -69,14 +67,34 @@ class Bridge(Node):
         self.object_ids = {self.model.body(name).id: name for name in self.objects}
         self.finger_ids = {side: {self.model.body(f'ag95_{side}_{part}').id for part in ('finger', 'finger_pad')}
                            for side in ('left', 'right')}
-        self.gripper_dof = self.model.jnt_dofadr[self.ids[GRIPPER[0]]]
+        # Gripper drives (actuator index -> dof) that report success when they stall on an object.
+        self.gripper_dofs = {GRIPPER[0]: self.model.jnt_dofadr[self.ids[GRIPPER[0]]]}
+        self.nero_fingers = {}
+        if NERO:
+            nero_grip = self.names.index('nero_ag95_left_outer_knuckle_joint')
+            self.gripper_dofs[nero_grip] = self.model.jnt_dofadr[self.ids[nero_grip]]
+            self.nero_fingers = {side: {self.model.body(f'nero_ag95_{side}_{part}').id for part in ('finger', 'finger_pad')}
+                                 for side in ('left', 'right')}
+            self.nero_opening = self.create_publisher(Float64, '/nero/gripper/opening', 10)
+            # Bodies of each arm, to report any contact between them (they must never touch).
+            self.nero_bodies = {i for i in range(self.model.nbody) if self.model.body(i).name.startswith('nero_')}
+            ur_root = self.model.body('base').id
+            self.ur_bodies = {i for i in range(self.model.nbody)
+                              if i not in self.nero_bodies and self.model.body_rootid[i] == ur_root}
+            self.arm_contacts = 0
         self.attached = set()
+        self.nero_held_before = set()
         self.grip_pose, self.grip_warned = {}, {}   # held object in the TCP frame when attached
         self.sent = {}            # object name -> (position, quaternion) last sent to MoveIt
         self.last_full = -1e9     # time of the last full planning-scene refresh
         self.active = {}
         self.servers = []
-        for controller,indices in [('arm_controller',list(range(6))),('gripper_controller',[6])]:
+        controllers = [('arm_controller',list(range(6))),('gripper_controller',[6])]
+        if NERO:
+            first = self.names.index('nero_joint1')
+            controllers += [('nero_arm_controller', list(range(first, first + 7))),
+                            ('nero_gripper_controller', [self.names.index('nero_ag95_left_outer_knuckle_joint')])]
+        for controller,indices in controllers:
             group = ReentrantCallbackGroup()
             async def execute(handle, indices=indices):
                 return await self.execute(handle,indices)
@@ -90,7 +108,7 @@ class Bridge(Node):
             self.viewer.cam.lookat[:]=(.33,0,-.20)
             self.viewer.cam.distance=2.35
             self.viewer.cam.elevation=-42
-        if CELL in ('opt3', 'cam'):
+        if CELL in ('opt3', 'cam', 'opt3n'):
             # The fixed camera above the table takes the wrist camera's topics, so perception
             # and the label readers work unchanged (static TF instead of the arm's).
             self.rgbd = (RgbdCamera(self, self.model, self.data, TOP_CAMERA, '/camera/camera',
@@ -98,6 +116,9 @@ class Bridge(Node):
         else:
             self.rgbd = RgbdCamera(self, self.model, self.data, D435_CAMERA) if rgbd else None
         # Fixed D435i on the front mast, for reading labels: /front_camera/camera/...
+        self.nero_camera = (RgbdCamera(self, self.model, self.data, NERO_CAMERA, '/nero_camera/camera',
+                                       'nero_camera_color_optical_frame', boxes='/nero_camera/detections_2d')
+                            if rgbd and NERO else None)
         self.front = (RgbdCamera(self, self.model, self.data, FRONT_CAMERA, '/front_camera/camera',
                                  'front_camera_color_optical_frame', boxes='/front_camera/detections_2d')
                       if rgbd else None)
@@ -174,7 +195,7 @@ class Bridge(Node):
             ticks=MAX_TICKS
             self.wall=now-MAX_TICKS*TICK
         self.wall+=ticks*TICK
-        camera_due=front_due=False
+        camera_due=front_due=nero_due=False
         for _ in range(ticks):
             self.control()
             mujoco.mj_step(self.model,self.data,nstep=max(1,round(TICK/self.model.opt.timestep)))
@@ -183,6 +204,7 @@ class Bridge(Node):
             # 5 Hz (labels are read from still frames), offset so the two cameras
             # never render in the same callback.
             front_due|=self.frames%20==5
+            nero_due|=self.frames%20==15
         # The camera image is stamped like this joint state, so publish both together.
         if self.frames-self.published>=2 or camera_due or front_due:
             self.published=self.frames
@@ -197,6 +219,11 @@ class Bridge(Node):
                 self.rgbd.publish(msg.header.stamp)
             if self.front and front_due:
                 self.front.publish(msg.header.stamp)
+            if self.nero_camera and nero_due:
+                self.nero_camera.publish(msg.header.stamp)
+            if NERO:
+                self.nero_opening.publish(Float64(data=self.pad_gap('nero_')))
+                self.check_arm_contacts()
         if self.viewer and self.frames%4<ticks and self.viewer.is_running():
             self.viewer.sync()
 
@@ -213,8 +240,8 @@ class Bridge(Node):
                 goal.canceled()
             elif elapsed>=ts[-1] and max(abs(actual-qs[-1]))<.03:
                 goal.succeed()
-            elif (idx==GRIPPER and elapsed>=ts[-1]+.3
-                  and abs(self.data.qvel[self.gripper_dof])<.02):
+            elif (len(idx)==1 and idx[0] in self.gripper_dofs and elapsed>=ts[-1]+.3
+                  and abs(self.data.qvel[self.gripper_dofs[idx[0]]])<.02):
                 # The fingers stopped on an object. Keep squeezing (ctrl stays at
                 # the target) and report success, like a gripper's stall detection.
                 result.error_string='gripper stalled on an object'
@@ -222,7 +249,7 @@ class Bridge(Node):
             elif elapsed>ts[-1]+2:
                 result.error_code=FJT.Result.GOAL_TOLERANCE_VIOLATED
                 result.error_string='MuJoCo joints did not reach target'
-                if idx!=GRIPPER:
+                if not (len(idx)==1 and idx[0] in self.gripper_dofs):
                     self.data.ctrl[idx]=actual
                 goal.abort()
             else:
@@ -297,9 +324,34 @@ class Bridge(Node):
                             sides.setdefault(self.object_ids[body], set()).add(side)
         return {name for name, touched in sides.items() if len(touched) == 2}
 
-    def pad_gap(self):
-        left = self.data.site('ag95_left_finger_pad_center').xpos
-        right = self.data.site('ag95_right_finger_pad_center').xpos
+    def held_by_nero(self):
+        """Objects touched by both of NERO's fingers."""
+        sides = {}
+        for i in range(self.data.ncon):
+            contact = self.data.contact[i]
+            bodies = (int(self.model.geom_bodyid[contact.geom1]), int(self.model.geom_bodyid[contact.geom2]))
+            for body, other in (bodies, bodies[::-1]):
+                if body in self.object_ids:
+                    for side, fingers in self.nero_fingers.items():
+                        if other in fingers:
+                            sides.setdefault(self.object_ids[body], set()).add(side)
+        return {name for name, touched in sides.items() if len(touched) == 2}
+
+    def check_arm_contacts(self):
+        """Warn on any contact between a UR5e body and a NERO body (the two arms must not touch)."""
+        for i in range(self.data.ncon):
+            c = self.data.contact[i]
+            a, b = int(self.model.geom_bodyid[c.geom1]), int(self.model.geom_bodyid[c.geom2])
+            if (a in self.nero_bodies and b in self.ur_bodies) or (b in self.nero_bodies and a in self.ur_bodies):
+                self.arm_contacts += 1
+                if self.arm_contacts % 50 == 1:
+                    self.get_logger().error(f'ARM CONTACT: {self.model.body(a).name} touches {self.model.body(b).name} '
+                                            f'({self.arm_contacts} contact steps so far)')
+                return
+
+    def pad_gap(self, prefix=''):
+        left = self.data.site(f'{prefix}ag95_left_finger_pad_center').xpos
+        right = self.data.site(f'{prefix}ag95_right_finger_pad_center').xpos
         return float(np.linalg.norm(right - left) - 2 * self.pad_half)
 
     def grasp_report(self, name):
@@ -334,6 +386,11 @@ class Bridge(Node):
             for g in self.surfaces:
                 add(g.get('name'),SolidPrimitive.BOX,2*np.fromstring(g.get('size'),sep=' '),np.fromstring(g.get('pos'),sep=' '),(1,0,0,0))
         held=self.held_objects()
+        nero_held=self.held_by_nero() if NERO else set()
+        for name in nero_held - self.nero_held_before:
+            self.get_logger().info(f'{name} is held by NERO')
+        # One more cycle of grace after NERO lets go: the object settles where it was put.
+        nero_held, self.nero_held_before = nero_held | self.nero_held_before, nero_held
         for name in self.objects:
             if name in self.parked:
                 continue
@@ -377,7 +434,8 @@ class Bridge(Node):
                    or abs(abs(float(np.dot(body.xquat,previous[1])))-1)>1e-5)
             # Diagnostics: an object nobody holds that moves by more than 1 cm was knocked
             # (or is falling). Released objects settle in place, so they rarely trip this.
-            if previous is not None and not released and np.linalg.norm(body.xpos-previous[0])>.01:
+            if (previous is not None and not released and np.linalg.norm(body.xpos-previous[0])>.01
+                    and name not in nero_held):
                 self.get_logger().warning(f'{name} moved without being held: '
                                           f'({previous[0][0]:.3f}, {previous[0][1]:.3f}, {previous[0][2]:.3f}) -> '
                                           f'({body.xpos[0]:.3f}, {body.xpos[1]:.3f}, {body.xpos[2]:.3f})')

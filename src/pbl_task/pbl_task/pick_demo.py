@@ -49,6 +49,7 @@ the pallet stays in its buffer and is listed in the summary.
 """
 from collections import Counter
 import copy
+import json
 from dataclasses import dataclass
 import math
 import time
@@ -307,6 +308,135 @@ class PickDemo(Node):
         self.known = []      # [x, y, label] read by inspection of objects that were put back
         # One line per step of the label reading, shown in the camera window.
         self.label_status = self.create_publisher(String, '/pbl/labels/status', 10)
+        # Park pose base angle offset from the scan pose (fixed_scan): +1.22 rad over the +Y side;
+        # the NERO cell parks on the -Y side, away from NERO.
+        self.park_joints = [SCAN_JOINTS[0] + float(self.declare_parameter('park_pan', 1.22).value)] + SCAN_JOINTS[1:]
+        # Two-arm cell (branch sim-nero): NERO reads labels of objects in its reach and stores N in
+        # the N buffer (pbl_task/nero_node.py). This node chooses NERO's jobs and owns the zones:
+        # 'table' (the staging table) and 'north' (the N buffer and the way to the pallet over it).
+        self.nero = bool(self.declare_parameter('nero', False).value)
+        self.nero_base = tuple(self.declare_parameter('nero_base', [.50, .49]).value)
+        self.nero_ring = tuple(self.declare_parameter('nero_ring', [.25, .47]).value)
+        self.nero_ready, self.nero_zones, self.nero_request = False, set(), None
+        self.ur_zones = set()
+        self.nero_busy, self.nero_results, self.nero_claims, self.nero_skip = None, [], [], []
+        self.nero_stored = self.nero_jobs = self.nero_returned = 0
+        if self.nero:
+            self.nero_job_pub = self.create_publisher(String, '/nero/job', 10)
+            self.nero_grant_pub = self.create_publisher(String, '/nero/grant', 10)
+            self.create_subscription(String, '/nero/event', self.on_nero, 20)
+
+    # ---- NERO (two-arm cell) -----------------------------------------
+    # NERO zone -> the UR5e zone it excludes. 'front': the UR5e's label inspection in front of the
+    # mast camera and NERO's way to and from its own camera cross there (two arm contacts, CN seed 13).
+    # Both arms take zones in the order table -> front -> north, so neither can wait on the other.
+    NERO_CONFLICT = {'table': 'table', 'front': 'front', 'nbuf': 'north'}
+
+    def on_nero(self, message):
+        e = json.loads(message.data)
+        kind = e.get('type')
+        if kind == 'ready':
+            self.nero_ready = True
+            self.get_logger().info('NERO is ready')
+        elif kind == 'request':
+            self.nero_request = e['zone']
+            self.try_grant()
+        elif kind == 'release':
+            self.nero_zones.discard(e['zone'])
+            self.try_grant()
+        elif kind == 'result':
+            self.nero_results.append(e)
+
+    def try_grant(self):
+        z = self.nero_request
+        if z and self.NERO_CONFLICT[z] not in self.ur_zones:
+            self.nero_zones.add(z)
+            self.nero_request = None
+            self.nero_grant_pub.publish(String(data=json.dumps({'zone': z})))
+
+    def enter(self, zone):
+        """Take a zone for the UR5e, waiting while NERO is in it."""
+        if not self.nero or zone in self.ur_zones:
+            return
+        started = last = time.monotonic()
+        while any(self.NERO_CONFLICT[z] == zone for z in self.nero_zones):
+            rclpy.spin_once(self, timeout_sec=.02)
+            if time.monotonic() - last > 20.:
+                last = time.monotonic()
+                self.get_logger().warning(f'UR5e waiting {last - started:.0f} s for {zone}: NERO holds '
+                                          f'{sorted(self.nero_zones)}, asks {self.nero_request}; UR5e holds {sorted(self.ur_zones)}')
+        self.timing['wait'] += time.monotonic() - started
+        self.ur_zones.add(zone)
+
+    def leave(self, zone):
+        if not self.nero or zone not in self.ur_zones:
+            return
+        self.ur_zones.discard(zone)
+        self.try_grant()
+
+    def claimed(self, obj):
+        return any(math.hypot(obj.pose.position.x - x, obj.pose.position.y - y) < .03 for x, y in self.nero_claims)
+
+    def nero_results_in(self):
+        """Book NERO's finished jobs: N stored in its reserved buffer spot, or put back with its label."""
+        while self.nero_results:
+            r = self.nero_results.pop(0)
+            job = self.nero_busy if self.nero_busy and self.nero_busy['id'] == r['id'] else None
+            self.nero_busy = None
+            if job is None:
+                continue
+            self.nero_claims = [c for c in self.nero_claims if c != (job['x'], job['y'])]
+            code = job['code']
+            if r['outcome'] == 'stored':
+                self.stored['N'].append(self.stored_at(job['grasp'], 'N', r['x'], r['y'], r['yaw'], job['reserve']))
+                self.nero_stored += 1
+                self.get_logger().info(f"NERO stored {code} (N) in the N buffer at ({r['x']:.3f}, {r['y']:.3f}) "
+                                       f"in {r['seconds']:.1f} s")
+            else:
+                self.buffers.remove(job['reserve'])
+                if r.get('label'):
+                    self.known.append((job['x'], job['y'], r['label']))
+                if r['outcome'] == 'returned':
+                    self.nero_returned += 1
+                    self.get_logger().info(f"NERO read {code}: label {r['label']}, put back ({r['seconds']:.1f} s)")
+                else:
+                    self.nero_skip.append((job['x'], job['y']))
+                    self.get_logger().warning(f"NERO failed on {code}: {r.get('why')} ({r['seconds']:.1f} s)")
+
+    def assign_nero(self, objects):
+        """Give NERO an object it reaches whose label is not known yet (N spot reserved for it)."""
+        if not (self.nero and self.nero_ready) or self.nero_busy is not None:
+            return
+        bx, by = self.nero_base
+        lo, hi = self.nero_ring
+        def reach(x, y):
+            return lo <= math.hypot(x - bx, y - by) <= hi
+        for obj in sorted(objects, key=lambda o: math.hypot(o.pose.position.x - bx, o.pose.position.y - by)):
+            x, y = obj.pose.position.x, obj.pose.position.y
+            if (not obj.accepted or self.is_skipped(obj) or self.claimed(obj) or self.prelabel(obj) is not None
+                    or not reach(x, y) or any(math.hypot(x - a, y - b) < .03 for a, b in self.nero_skip)):
+                continue
+            grasp, _ = self.plan_grasp(obj, objects)
+            if grasp is None:
+                continue
+            found = self.spot(grasp, 'N', label='N')
+            if found is None or not reach(found.x, found.y):
+                continue
+            it = self.item(grasp, 'N')
+            self.buffered += 1
+            name = f'{obj.code}@N{self.buffered}'
+            self.buffers.add(name, 'N', found, it.height, it.shape)
+            self.nero_jobs += 1
+            job = dict(id=self.nero_jobs, code=obj.code, x=x, y=y, yaw=grasp.yaw, tcp_z=grasp.tcp_z,
+                       open_angle=grasp.open_angle, width=obj.grasp_width,
+                       store=dict(x=found.x, y=found.y,
+                                  yaws=[math.pi / 2, -math.pi / 2] if found.closing == 'y' else [0., math.pi],
+                                  place_tcp_z=found.base + .003 + grasp.tcp_z - TABLE_Z))
+            self.nero_job_pub.publish(String(data=json.dumps(job)))
+            self.nero_busy = dict(job, grasp=grasp, reserve=name)
+            self.nero_claims.append((x, y))
+            self.get_logger().info(f'NERO job {self.nero_jobs}: {obj.code} at ({x:.3f}, {y:.3f})')
+            return
 
     # ---- plumbing -------------------------------------------------------
     def on_joints(self, message):
@@ -509,7 +639,7 @@ class PickDemo(Node):
                 if not self.fixed_scan:
                     self.go_joints(SCAN_JOINTS, 'go to scan pose')
                 elif self.over_table():
-                    self.go_joints(PARK_JOINTS, 'go clear of the table camera')
+                    self.go_joints(self.park_joints, 'go clear of the table camera')
                 break
             except Failure as error:
                 if time.monotonic() > deadline:
@@ -518,6 +648,7 @@ class PickDemo(Node):
                 self.pause(2.)
         # The perception node fuses frames taken at one camera pose. The fixed table camera only
         # needs frames taken after the arm left the table (it fuses the last 0.5 s).
+        self.enter('table')   # NERO off the table while the camera looks (kept for the pick)
         self.pause(min(settle, .6) if self.fixed_scan and settle <= 1. else settle)
         while True:
             count = self.object_count
@@ -893,7 +1024,11 @@ class PickDemo(Node):
                 math.hypot(grasp.obj.pose.position.x - x, grasp.obj.pose.position.y - y) < .02
                 for x, y, _ in self.known)):
             return label, 'seen before picking' if label in ('H', 'F') else 'read on an earlier attempt', grasp
-        seen = self.inspect_held(grasp)
+        self.enter('front')
+        try:
+            seen = self.inspect_held(grasp)
+        finally:
+            self.leave('front')
         if seen in ('H', 'F'):
             return seen, 'inspection', grasp
         turned = None
@@ -905,7 +1040,11 @@ class PickDemo(Node):
         if turned is not None:
             self.get_logger().info(f'{grasp.obj.code}: a sticker shows only beside a pad; grasping it turned')
             grasp = self.regrasp_turned(grasp, turned)
-            again = self.inspect_held(grasp)
+            self.enter('front')
+            try:
+                again = self.inspect_held(grasp)
+            finally:
+                self.leave('front')
             if again in ('H', 'F'):
                 return again, 'inspection after regrasp', grasp
             seen = again or seen
@@ -1131,6 +1270,13 @@ class PickDemo(Node):
         """
         obj = grasp.obj
         where = where or ('back' if self.place_mode == 'back' else 'pallet')
+        if where in ('pallet', 'N'):
+            self.enter('north')   # the way to the pallet passes over the N buffer: NERO out of it
+        elif where == 'back':
+            # Back onto the table (a failed place, a regrasp): NERO off the table first. A put-back
+            # without this ran into NERO picking there (CN seed 13). Taken even while holding
+            # 'north': NERO never waits for 'north' while it holds the table, so this cannot deadlock.
+            self.enter('table')
         found = None
         if where == 'back':
             spot, yaws, floor = (obj.pose.position.x, obj.pose.position.y), [grasp.yaw], TABLE_Z
@@ -1250,6 +1396,8 @@ class PickDemo(Node):
                         raise
                     self.get_logger().warning(f'{error}; trying the arm configuration nearest the current one')
                     self.move_to(other, f'carry {obj.code} (other arm configuration)', self.carry_speed)
+        if where != 'back':
+            self.leave('table')   # carried away from the table: NERO may use it now
         gap = self.settled_opening()
         if abs(gap - obj.grasp_width) > GAP_TOLERANCE:
             raise Failure(f'{obj.code} was lost while carrying it (finger gap {1000 * gap:.0f} mm)')
@@ -1321,7 +1469,7 @@ class PickDemo(Node):
             self.get_logger().warning(f'rise before recovery failed: {error}')
         try:
             if self.fixed_scan:
-                self.move_to(PARK_JOINTS, 'return clear of the table camera')
+                self.move_to(self.park_joints, 'return clear of the table camera')
             else:
                 self.move_to(SCAN_JOINTS, 'return to scan pose')
         except Failure as error:
@@ -1347,6 +1495,13 @@ class PickDemo(Node):
         self.get_logger().info(f'move_group, gripper and perception are up; starting (flow {self.flow})')
         started = time.monotonic()
         done = self.sort()
+        if self.nero:   # NERO finishes its object before the loading (the UR5e alone from here)
+            while self.nero_busy is not None:
+                rclpy.spin_once(self, timeout_sec=.05)
+                self.nero_results_in()
+            self.nero_results_in()
+            self.enter('table')
+            self.enter('north')
         sorted_at = time.monotonic()
         if self.flow == 'sort':
             done += self.load()
@@ -1371,6 +1526,10 @@ class PickDemo(Node):
         lines += [f'left at ({x:.3f}, {y:.3f}) {reason}' for x, y, count, reason in self.failures
                   if count >= MAX_ATTEMPTS]
         lines.append(self.check_pallet())
+        if self.nero:
+            lines.append(f'NERO: {self.nero_jobs} jobs, {self.nero_stored} stored in the N buffer, '
+                         f'{self.nero_returned} read and put back, {len(self.nero_skip)} failed; '
+                         f"UR5e waited {self.timing['wait']:.0f} s for zones")
         # Action waits include the goal hand-over ('wait <step>'); pauses overlap nothing.
         lines.append('time by step: ' + ', '.join(f'{k} {v:.0f} s' for k, v in self.timing.most_common(14)))
         self.get_logger().info('summary\n  ' + '\n  '.join(lines))
@@ -1420,6 +1579,7 @@ class PickDemo(Node):
         """Phase 1: clear the table as objects arrive. Returns 'code:label' of those put onto the pallet."""
         done, picks, first, idle_since = [], 0, True, None
         while picks < self.max_picks:
+            self.nero_results_in()
             try:
                 # The first scan waits longer: the camera stream may have just started.
                 objects = self.scan(3., self.startup_timeout) if first else self.scan()
@@ -1427,12 +1587,28 @@ class PickDemo(Node):
             except Failure as error:
                 self.get_logger().error(str(error))
                 break
-            grasp = self.choose(objects)
+            self.nero_results_in()
+            # NERO first gets an object in its reach whose label is unknown; the UR5e then picks
+            # among the rest, preferring labels already known (no inspection).
+            self.assign_nero(objects)
+            grasp = self.choose([o for o in objects if not self.claimed(o)])
             if grasp is None:
-                sorted_count = picks
+                sorted_count = picks + self.nero_stored
                 if self.total_objects and sorted_count >= self.total_objects:
                     self.get_logger().info(f'all {self.total_objects} objects sorted')
                     break
+                self.leave('table')       # let NERO in while the UR5e waits
+                if 'north' in self.ur_zones:
+                    # Idle over the N buffer it would keep 'north' and NERO, holding an N for it,
+                    # waited forever (CN seed 13): park on the -Y side first, then let it go.
+                    try:
+                        self.go_joints(self.park_joints, 'park while waiting')
+                        self.leave('north')
+                    except Failure as error:
+                        self.get_logger().warning(f'{error}; keeping the N buffer zone')
+                if self.nero_busy is not None:
+                    self.pause(1.)        # NERO is still on an object: not idle
+                    continue
                 idle_since = idle_since or time.monotonic()
                 if time.monotonic() - idle_since >= self.feed_wait:
                     self.get_logger().info(f'nothing new on the table for {self.feed_wait:.0f} s: sorting done')
@@ -1446,6 +1622,7 @@ class PickDemo(Node):
             label, how = '-', 'labels off'
             try:
                 self.pick(grasp)
+                self.leave('north')       # the arm is over the table now
                 if self.label_camera is not None:
                     label, how, grasp = self.read_label(grasp, objects)
                     self.status(f'{obj.code}: label {label} ({how})')
