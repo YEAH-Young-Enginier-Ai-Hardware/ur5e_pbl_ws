@@ -28,7 +28,7 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 
 sys.path.insert(0,get_package_share_directory('pbl_cell'))
 from scene import (build, ROOT, ET, D435_CAMERA, FRONT_CAMERA, STAGING, feed_plan, footprint,
-                   object_dimensions, staging_spot, CELL, TOP_CAMERA)
+                   object_dimensions, staging_spot, CELL, TOP_CAMERA, TABLE_CAMERA)
 from rgbd import RgbdCamera
 
 
@@ -90,13 +90,17 @@ class Bridge(Node):
             self.viewer.cam.lookat[:]=(.33,0,-.20)
             self.viewer.cam.distance=2.35
             self.viewer.cam.elevation=-42
-        if CELL in ('opt3', 'cam'):
+        if TABLE_CAMERA:
             # The fixed camera above the table takes the wrist camera's topics, so perception
             # and the label readers work unchanged (static TF instead of the arm's).
             self.rgbd = (RgbdCamera(self, self.model, self.data, TOP_CAMERA, '/camera/camera',
                                     'top_camera_color_optical_frame') if rgbd else None)
         else:
             self.rgbd = RgbdCamera(self, self.model, self.data, D435_CAMERA) if rgbd else None
+        # The UR5e's wrist D435 when the fixed camera has its topics: /wrist_camera/camera/...
+        # (shown in camera_view; rendered only while someone subscribes).
+        self.wrist = (RgbdCamera(self, self.model, self.data, D435_CAMERA, '/wrist_camera/camera', boxes=None)
+                      if rgbd and TABLE_CAMERA else None)
         # Fixed D435i on the front mast, for reading labels: /front_camera/camera/...
         self.front = (RgbdCamera(self, self.model, self.data, FRONT_CAMERA, '/front_camera/camera',
                                  'front_camera_color_optical_frame', boxes='/front_camera/detections_2d')
@@ -174,7 +178,7 @@ class Bridge(Node):
             ticks=MAX_TICKS
             self.wall=now-MAX_TICKS*TICK
         self.wall+=ticks*TICK
-        camera_due=front_due=False
+        camera_due=front_due=wrist_due=False
         for _ in range(ticks):
             self.control()
             mujoco.mj_step(self.model,self.data,nstep=max(1,round(TICK/self.model.opt.timestep)))
@@ -183,6 +187,7 @@ class Bridge(Node):
             # 5 Hz (labels are read from still frames), offset so the two cameras
             # never render in the same callback.
             front_due|=self.frames%20==5
+            wrist_due|=self.frames%20==13   # wrist camera (fixed-camera cells), 5 Hz
         # The camera image is stamped like this joint state, so publish both together.
         if self.frames-self.published>=2 or camera_due or front_due:
             self.published=self.frames
@@ -197,6 +202,8 @@ class Bridge(Node):
                 self.rgbd.publish(msg.header.stamp)
             if self.front and front_due:
                 self.front.publish(msg.header.stamp)
+            if self.wrist and wrist_due:
+                self.wrist.publish(msg.header.stamp)
         if self.viewer and self.frames%4<ticks and self.viewer.is_running():
             self.viewer.sync()
 

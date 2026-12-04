@@ -88,12 +88,15 @@ FEED_PARK = (-1.0, -1.2, .15)  # first X, Y, spacing along X (m)
 PALLET = (-.150, .150, .385, .585)
 # Cell variant (environment PBL_CELL, set by sim.launch.py's cell:=...).
 # 'opt3' (2026-12-04 layout study): pallet and N buffer side by side on the +Y side
-# (N buffer between the table and the pallet), F buffer at -Y, and a fixed camera above
-# the table that replaces the wrist camera's scan pose. Axis-aligned version of the
+# (N buffer between the table and the pallet), F buffer at -Y. Axis-aligned version of the
 # study's layout 3. The label camera and the inspection pose stay where they are: the
 # study's inspection pose above the table (0.44, -0.04) needed a folded, flipped arm.
 CELL = os.environ.get('PBL_CELL', 'current')
 # 'cam': the current layout with only the camera change (fixed camera above the table, no scan pose).
+# TABLE_CAMERA (environment PBL_TABLE_CAMERA, sim.launch.py's table_camera:=true; always on in
+# 'cam'): a fixed D435 above the table replaces the wrist camera's scan pose. Off by default:
+# every cell detects with the UR5e's wrist D435 at the scan pose, as on main.
+TABLE_CAMERA = CELL == 'cam' or os.environ.get('PBL_TABLE_CAMERA', 'false').lower() == 'true'
 if CELL not in ('current', 'opt3', 'cam'):
     raise ValueError(f'PBL_CELL must be current, opt3 or cam, not {CELL!r}')
 if CELL == 'opt3':
@@ -377,7 +380,7 @@ def build(batch, seed, feed_set='all'):
     add(world, 'camera', name=FRONT_CAMERA, pos='1.084 0 .501',
         xyaxes='0 1 0 -.7071067812 0 .7071067812', fovy='42',
         resolution=f'{FRONT_RESOLUTION[0]} {FRONT_RESOLUTION[1]}')
-    if CELL in ('opt3', 'cam'):
+    if TABLE_CAMERA:
         # D435 0.95 m above the table centre, looking down, image width along Y.
         add(world, 'camera', name=TOP_CAMERA, pos='.475 0 .95', xyaxes='0 -1 0 1 0 0', fovy='42', resolution='640 360')
     visual = tree.find('visual')

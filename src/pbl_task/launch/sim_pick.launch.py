@@ -33,7 +33,7 @@ def start(context):
             'viewer': arg('viewer'), 'rviz': arg('rviz'), 'camera_view': arg('camera_view'),
             'perception': 'true', 'rgbd': 'true',
             'depth_noise': arg('depth_noise'), 'detector': arg('detector'),
-            'cell': arg('cell'),
+            'cell': arg('cell'), 'table_camera': arg('table_camera'),
         }.items())]
     total = int(arg('total_objects').perform(context))
     if total < 0:   # default: the feed layout delivers the 18-object rehearsal set
@@ -47,10 +47,9 @@ def start(context):
         # Must match pbl_cell/scene.py (CELL == 'opt3').
         extra.setdefault('pallet', [-.360, -.060, .320, .520])
         extra.update({'n_buffer': [.000, .250, .232, .607], 'f_buffer': [.145, .395, -.555, -.305],
-                      'n_buffer_x_min_used': -1.0,
-                      'fixed_scan': True, 'load_direct': True})
-    if arg('cell').perform(context) == 'cam':
-        # Current layout, camera change only: detect with the table camera instead of the scan pose.
+                      'n_buffer_x_min_used': -1.0, 'load_direct': True})
+    if arg('cell').perform(context) == 'cam' or arg('table_camera').perform(context).lower() == 'true':
+        # Detect with the camera above the table instead of the wrist camera at the scan pose.
         extra.update({'fixed_scan': True})
     if arg('via').perform(context).lower() == 'true':
         extra['via_moves'] = True
@@ -89,8 +88,10 @@ def generate_launch_description():
                                           'configuration, through via poses when a line is not clear'),
         DeclareLaunchArgument('cell', default_value='current', choices=('current', 'opt3', 'cam'),
                               description='cell variant: opt3 = layout study 3 (pallet and buffers moved, '
-                                          'camera above the table instead of the scan pose, joint-space '
-                                          'carries, buffer -> pallet direct)'),
+                                          'buffer -> pallet direct); cam = current layout + table camera'),
+        DeclareLaunchArgument('table_camera', default_value='false', choices=('true', 'false'),
+                              description='fixed D435 above the table instead of the wrist camera at the '
+                                          'scan pose (cell cam: always). Off = wrist D435 only, as on main'),
         DeclareLaunchArgument('feed_set', default_value='all', choices=('all', 'ag95'),
                               description='feed: all 18 objects, or only those the simulated AG95 can grasp '
                                           '(with the STL sizes: all 18 as well)'),

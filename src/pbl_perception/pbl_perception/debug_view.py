@@ -183,6 +183,18 @@ def front_panel(colour_bgr, stickers, zoom_centre, size, status=''):
     return np.hstack((left, right))
 
 
+def fit(image, size):
+    """Scale image into size (width, height), keeping its aspect ratio (black borders)."""
+    width, height = size
+    rows, cols = image.shape[:2]
+    scale = min(width / cols, height / rows)
+    scaled = cv2.resize(image, (max(1, int(cols * scale)), max(1, int(rows * scale))), interpolation=cv2.INTER_AREA)
+    out = np.zeros((height, width, 3), np.uint8)
+    y0, x0 = (height - scaled.shape[0]) // 2, (width - scaled.shape[1]) // 2
+    out[y0:y0 + scaled.shape[0], x0:x0 + scaled.shape[1]] = scaled
+    return out
+
+
 def placeholder(shape, lines):
     image = np.full(shape, 40, np.uint8)
     for i, line in enumerate(lines):
