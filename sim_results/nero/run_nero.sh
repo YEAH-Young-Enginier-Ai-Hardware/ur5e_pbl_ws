@@ -9,7 +9,7 @@ dom=130
 for seed in "$@"; do
   for v in "C opt3" "CN opt3n"; do
     set -- $v; name=$1; cell=$2
-    ( export ROS_DOMAIN_ID=$dom; timeout 3000 ros2 launch pbl_task sim_pick.launch.py cell:=$cell via:=true seed:=$seed \
+    ( export ROS_DOMAIN_ID=$dom; timeout 3000 ros2 launch pbl_task sim_pick.launch.py cell:=$cell table_camera:=true via:=true seed:=$seed \
         viewer:=false rviz:=false camera_view:=false shutdown_when_done:=true > $OUT/${name}_${seed}.log 2>&1;
       echo "done $name $seed rc=$?" >> $OUT/status.txt ) &
     dom=$((dom+1))

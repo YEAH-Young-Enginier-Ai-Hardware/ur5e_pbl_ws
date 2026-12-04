@@ -634,6 +634,8 @@ class PickDemo(Node):
         the camera may not have sent a frame.
         """
         deadline = time.monotonic() + retry_for
+        if not self.fixed_scan:
+            self.enter('table')   # the scan pose is over the table: NERO off it before the arm goes there
         while True:
             try:
                 if not self.fixed_scan:

@@ -30,4 +30,7 @@ Run:
 
     ros2 launch pbl_task sim_pick.launch.py cell:=opt3n via:=true seed:=13 rviz:=false camera_view:=false
 
+The recorded C/CN runs used the camera above the table. Since 2026-12-05 it is off by default (wrist D435 at the
+scan pose); add `table_camera:=true` to reproduce them (`run_nero.sh` does).
+
 The NERO node runs under `MUJOCO_PYTHON` (default `/home/taehyun/venvs/fr5_mujoco/bin/python`); set it to a Python that has `mujoco` installed.

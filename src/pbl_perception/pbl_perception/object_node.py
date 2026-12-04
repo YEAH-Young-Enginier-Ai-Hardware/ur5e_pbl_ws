@@ -22,6 +22,10 @@ Output
                           front_view is true): the fixed mast camera with the
                           sticker detections, whole and zoomed on the inspection
                           area, and the pick demo's /pbl/labels/status line.
+                          Third row (when extra_view is true and one of them
+                          publishes): extra_cameras, e.g. the UR5e wrist D435
+                          when a fixed camera has the main topics, and NERO's
+                          camera, with the last detection drawn through each.
                           See debug_view.py.
 Service
   /pbl/perception/detect  std_srvs/Trigger. Hold the camera still (e.g. at the
@@ -56,6 +60,13 @@ from .segmentation import Workspace, detect_objects, world_points
 LABEL_COLORS = {'N': (.15, .45, .9), 'H': (.95, .55, .1), 'F': (.9, .2, .2), '': (.6, .6, .6)}
 # Without a label (depth detector) markers are coloured by shape instead.
 SHAPE_COLORS = {'box': (.3, .75, .95), 'cylinder': (.95, .8, .2), 'hex': (.4, .85, .4)}
+
+
+# Extra cameras for the camera window (third row), shown once they publish.
+EXTRA_TITLES = {
+    '/wrist_camera/camera': 'UR5e wrist D435',   # fixed-camera cells: the wrist camera's own topics
+    '/nero_camera/camera': 'NERO camera',
+}
 
 
 def rotation_matrix(q):
@@ -120,6 +131,10 @@ class ObjectEstimator(Node):
         # Where the pick demo holds objects for label reading (its inspection_centre).
         self.zoom_point = np.array(declare('front_zoom_point', [.84, 0., .30]).value, float)
         self.front = dict(colour=None, info=None, boxes=None, status='')
+        # Other live cameras shown in a third row once they publish (see EXTRA_TITLES).
+        self.extra_view = self.debug_image and bool(declare('extra_view', True).value)
+        self.extra = {namespace: dict(colour=None, info=None)
+                      for namespace in declare('extra_cameras', list(EXTRA_TITLES)).value}
 
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
@@ -147,6 +162,13 @@ class ObjectEstimator(Node):
             self.create_subscription(Detection2DArray, front_boxes, keep('boxes'), qos_profile_sensor_data)
             self.create_subscription(String, '/pbl/labels/status',
                                      lambda message: self.front.__setitem__('status', message.data), 10)
+        if self.extra_view:
+            for namespace, camera in self.extra.items():
+                store = lambda key, camera=camera: lambda message: camera.__setitem__(key, message)
+                self.create_subscription(Image, f'{namespace}/color/image_raw', store('colour'),
+                                         qos_profile_sensor_data)
+                self.create_subscription(CameraInfo, f'{namespace}/color/camera_info', store('info'),
+                                         qos_profile_sensor_data)
         if rate > 0:
             self.create_timer(1 / rate, self.on_timer)
         inputs = depth_topic + (f' and {boxes_topic}' if self.detector == 'boxes' else '')
@@ -283,6 +305,9 @@ class ObjectEstimator(Node):
         both = np.hstack((left, right))
         if self.front_view:
             both = np.vstack((both, self.front_row((left.shape[1], left.shape[0]))))
+        extra = self.extra_row((left.shape[1], left.shape[0]), estimates) if self.extra_view else None
+        if extra is not None:
+            both = np.vstack((both, extra))
         both = np.ascontiguousarray(both)
         self.debug_pub.publish(Image(header=image.header, height=both.shape[0], width=both.shape[1],
                                      encoding='bgr8', step=both.shape[1] * 3, data=both.tobytes()))
@@ -308,6 +333,49 @@ class ObjectEstimator(Node):
                     stickers.append((best.class_id, best.score, (c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2)))
         return debug_view.front_panel(colour, stickers, self.zoom_pixel(front['colour'].header.frame_id),
                                       size, front['status'])
+
+    def extra_row(self, size, estimates):
+        """Third row: up to two extra cameras that have sent a frame, or None."""
+        live = [(namespace, camera) for namespace, camera in self.extra.items() if camera['colour'] is not None]
+        if not live:
+            return None
+        panels = [self.extra_panel(namespace, camera, size, estimates) for namespace, camera in live[:2]]
+        if len(panels) == 1:
+            panels.append(debug_view.placeholder((size[1], size[0], 3), ['no other camera']))
+        return np.hstack(panels)
+
+    def extra_panel(self, namespace, camera, size, estimates):
+        """One extra camera, live, with the last detection drawn through its current pose."""
+        title = f'{EXTRA_TITLES.get(namespace, namespace)} (live)'
+        try:
+            colour = colour_bgr(camera['colour'])
+        except ValueError as error:
+            self.get_logger().error(str(error), throttle_duration_sec=5.)
+            return debug_view.placeholder((size[1], size[0], 3), [title, str(error)])
+        pose = self.pose_of(camera['colour'].header.frame_id, camera['colour'].header.stamp)
+        info = camera['info']
+        if pose is None or info is None:
+            image = colour.copy()
+            debug_view.banner(image, [title, 'waiting for its camera_info / TF'])
+        else:
+            rotation, translation = pose
+            # Only objects in front of the camera (a tilted wrist can face away from the table).
+            ahead = [e for e in estimates if ((np.asarray(e.center) - translation) @ rotation)[2] > .05]
+            k = info.k
+            image = debug_view.camera_panel(colour, ahead, (k[0], k[4], k[2], k[5]), rotation, translation,
+                                            self.workspace, self.params.table_z, title)
+        return debug_view.fit(image, size)
+
+    def pose_of(self, frame, stamp):
+        """(rotation, translation) of a frame in the world at stamp (or the latest), or None."""
+        when = Time.from_msg(stamp)
+        if not self.tf.can_transform(self.world, frame, when):
+            when = Time()
+            if not self.tf.can_transform(self.world, frame, when):
+                return None
+        pose = self.tf.lookup_transform(self.world, frame, when).transform
+        return (rotation_matrix(pose.rotation),
+                np.array([pose.translation.x, pose.translation.y, pose.translation.z]))
 
     def zoom_pixel(self, frame):
         """Pixel of the inspection point in the fixed camera, or None."""

@@ -300,6 +300,10 @@ D435와 비슷한 잡음을 더한다(`depth_noise:=false`로 끔). RViz의 **De
   숫자는 검출 점수(0.9 이상이면 읽음)다. 오른쪽 위 글은 집기 데모가 `/pbl/labels/status`로 보내는
   진행 상황이다(예: `C1 view 1/4: ?`, `B6: label H (inspection)`). 끄려면 인식 노드의
   `front_view` 파라미터를 false로 한다.
+- **셋째 줄 (추가 카메라, 실시간)**: `extra_cameras`(기본 `/wrist_camera/camera`, `/nero_camera/camera`)
+  중 영상을 보내는 카메라가 있을 때만 생긴다. `table_camera:=true`이면 손목 D435가
+  `/wrist_camera/camera`로 따로 나와 여기에 보이고, NERO 셀이면 NERO 카메라가 보인다. 각 카메라의
+  현재 위치로 마지막 인식 결과를 투영한다(카메라 뒤쪽 물체는 생략). 끄려면 `extra_view`를 false로 한다.
 
 창은 인식이 처음 불릴 때까지 오른쪽 위가 비어 있다. 그림 함수는
 [debug_view.py](src/pbl_perception/pbl_perception/debug_view.py)에 있고 ROS 없이 쓸 수 있다.
@@ -515,6 +519,9 @@ ros2 launch pbl_task sim_pick.launch.py seed:=3 viewer:=false rviz:=false camera
 | `pallet` | (빈 값) | 적재할 영역 `x_min,x_max,y_min,y_max`(m). 비우면 시뮬레이션 파렛트 전체(`scene.py` `PALLET`) |
 | `viewer`, `rviz` | `true` | MuJoCo 화면, RViz |
 | `camera_view` | `true` | 카메라 + CV 처리 창(아래 "카메라 창") |
+| `cell` | `current` | 셀 배치: `current`, `opt3`, `cam`, `opt3n`. `opt3`: 배치 연구 ③(파렛트·N 버퍼를 +Y, F 버퍼를 −Y로, 버퍼 → 파렛트 직행). `cam`: 현재 배치 + 작업대 위 고정 카메라. `opt3n`: ③ + AgileX NERO(두 팔, 구역 잠금). 모든 셀이 기본으로 손목 D435를 scan 자세에서 쓴다 |
+| `table_camera` | `false` | `true`면 작업대 위(0.475, 0, 0.95 m) 고정 D435가 손목 카메라 대신 물체 인식을 맡아 scan 자세에 가지 않는다(`cam`은 항상 켬). 기본은 손목 D435만 쓴다. scan 자세의 손목 카메라는 같은 X·Y에서 0.69 m 높이로 수직으로 내려다본다 |
+| `via` | `false` | 중간 자세 동작 계층: 팔을 scan 자세 계열(팔꿈치 위, 손목 아래)에 묶어 관절 직선 + 충돌 검사로 움직이고, 막히면 중간 자세를 거친다. MoveIt 계획 실패 10~23회 → 0회 |
 | `detector`, `depth_noise` | `depth`, `true` | 인식 방식, D435 비슷한 잡음 |
 | `max_picks` | `30` | 분류 단계의 최대 집기 횟수 |
 | `velocity_scaling`, `carry_scaling`, `cartesian_scaling` | `0.6`, `0.4`, `0.35` | 빈 이동, 물체를 들고 이동, 짧은 직선(하강·들기·내려놓기) 속도 (2026-12-03 올림. 0.9/0.7은 제어기가 멈춤) |

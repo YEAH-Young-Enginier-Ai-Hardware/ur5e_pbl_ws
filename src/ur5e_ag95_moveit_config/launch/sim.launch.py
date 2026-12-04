@@ -26,6 +26,7 @@ def start(context):
     common=[desc,semantic,kin,planning,{'robot_description_planning':load(config/'limits.yaml')}]
     viewer=LaunchConfiguration('viewer').perform(context).lower()=='true'
     cell=LaunchConfiguration('cell').perform(context)
+    table_camera=LaunchConfiguration('table_camera').perform(context).lower()
     bridge = [
         os.environ.get('MUJOCO_PYTHON', '/home/taehyun/venvs/fr5_mujoco/bin/python'),
         str(root/'scripts/sim_bridge.py'),
@@ -39,7 +40,7 @@ def start(context):
         bridge.append('--no-rgbd')
     actions = [
         ExecuteProcess(cmd=bridge, output='screen',
-            additional_env={'MUJOCO_GL': os.environ.get('MUJOCO_GL', 'egl'), 'PBL_CELL': cell}),
+            additional_env={'MUJOCO_GL': os.environ.get('MUJOCO_GL', 'egl'), 'PBL_CELL': cell, 'PBL_TABLE_CAMERA': table_camera}),
         Node(package='robot_state_publisher',executable='robot_state_publisher',parameters=[desc, {'publish_frequency': 100.0}]),
         Node(package='moveit_ros_move_group',executable='move_group',output='screen',parameters=common+[{
             'moveit_controller_manager':'moveit_simple_controller_manager/MoveItSimpleControllerManager',
@@ -104,6 +105,8 @@ def generate_launch_description():
         DeclareLaunchArgument('rgbd',default_value='true'),
         DeclareLaunchArgument('cell',default_value='current',choices=('current','opt3','cam','opt3n'),
                               description='cell variant (pbl_cell/scene.py CELL): opt3 = layout study 3'),
+        DeclareLaunchArgument('table_camera',default_value='false',choices=('true','false'),
+                              description='fixed D435 above the table instead of the wrist camera at the scan pose (always on in cell cam)'),
         DeclareLaunchArgument('anygrasp', default_value='off', choices=('off', 'cloud', 'sdk')),
         DeclareLaunchArgument('anygrasp_sdk_dir', default_value=''),
         DeclareLaunchArgument('anygrasp_checkpoint', default_value=''),
