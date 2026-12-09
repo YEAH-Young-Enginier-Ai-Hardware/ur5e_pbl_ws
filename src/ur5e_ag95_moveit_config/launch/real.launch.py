@@ -98,11 +98,13 @@ def start(context):
                 actions.append(Node(package='rqt_image_view', executable='rqt_image_view',
                                     arguments=['/pbl/perception/debug_image']))
         elif camera_view:
-            # One window per camera, colour stream.
-            for cam in cameras.values():
-                actions.append(Node(package='rqt_image_view', executable='rqt_image_view',
-                                    name=f'{cam["camera_name"]}_view',
-                                    arguments=[f'/{cam["namespace"]}/camera/color/image_raw']))
+            # One window: every camera's colour and aligned depth tiled into /pbl/camera_grid.
+            grid = ['python3', str(root/'scripts/camera_grid.py')]
+            for key, cam in cameras.items():
+                grid += ['--camera', f'{key}=/{cam["namespace"]}/camera']
+            actions.append(ExecuteProcess(cmd=grid, output='screen'))
+            actions.append(Node(package='rqt_image_view', executable='rqt_image_view',
+                                name='camera_grid_view', arguments=['/pbl/camera_grid']))
 
     gripper = arg('gripper')
     scene_cmd = ['python3', str(root/'scripts/real_scene.py'), '--scene', str(config/'real/scene.yaml')]
@@ -167,8 +169,8 @@ def generate_launch_description():
         DeclareLaunchArgument('cameras', default_value='true',
                               description='wrist and mast D435i (config/real/cameras.yaml)'),
         DeclareLaunchArgument('camera_view', default_value='true',
-                              description='with cameras: image windows (one per camera, or the perception '
-                                          'window with perception:=true)'),
+                              description='with cameras: one image window (all cameras, colour + depth; '
+                                          'with perception:=true the perception window)'),
         DeclareLaunchArgument('perception', default_value='false',
                               description='with cameras: depth object estimator and its camera window'),
         OpaqueFunction(function=start)])

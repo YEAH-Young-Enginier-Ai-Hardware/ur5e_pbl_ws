@@ -94,7 +94,7 @@ ros2 launch ur5e_ag95_moveit_config real.launch.py driver:=false rviz:=false  # 
 | `robot_ip` | `192.168.0.2` | 로봇 IP |
 | `driver` | `true` | UR 드라이버를 통합 모델(`urdf/ur5e_ag95_real.urdf.xacro`)로 함께 실행 |
 | `cameras` | `true` | 손목 `263822070496`, 기둥 `243622071580` D435i(`config/real/cameras.yaml`) |
-| `camera_view` | `true` | 카메라 창: 카메라마다 컬러 영상 창 1개씩(`perception:=true`이면 인식 결과 창 1개) |
+| `camera_view` | `true` | 카메라 창 1개: 손목·고정 카메라의 컬러와 깊이 2×2(`/pbl/camera_grid`). `perception:=true`이면 인식 결과 창 |
 | `perception` | `false` | 깊이 인식 노드(`cameras:=true`일 때) |
 | `rviz` | `true` | RViz |
 | `gripper` | `none` | `dh`: 실물 AG95(DH 드라이버 + 브리지), `mock`: DH 드라이버 모의 하드웨어, `none`: 그리퍼 없음(열린 상태로 표시) |
