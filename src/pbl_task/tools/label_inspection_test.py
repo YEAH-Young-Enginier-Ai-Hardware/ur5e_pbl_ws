@@ -9,7 +9,7 @@ side facing up is seen too), spin the last wrist joint 90/180/270 deg (each
 side comes up in turn), go back the way it came, and place it in the bin.
 Cylinders are put back, grasped again turned 90 deg and inspected again.
 Saves the camera frames and prints the time of each step. Not part of the
-pick demo yet; see HANDOVER.md 4.1 for the results.
+pick demo yet; see docs/handover/HANDOVER.md 4.1 for the results.
 """
 import math, sys, time
 import numpy as np, cv2, rclpy

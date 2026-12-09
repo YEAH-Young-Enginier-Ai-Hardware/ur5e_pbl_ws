@@ -4,7 +4,7 @@
 
 Each sheet has 5 rows (one design per row) x 5 columns (print variants of that
 design). Output: <design>_<photo>_<column>.png, 256 x 256, e.g. H3_4636_2.png.
-Designs: H1-H5 heavy, F1-F5 fragile (see HANDOVER.md, labels). N objects carry
+Designs: H1-H5 heavy, F1-F5 fragile (see docs/handover/HANDOVER.md, labels). N objects carry
 no sticker. The crops are used as simulation textures and as seed images for
 training a label detector.
 """

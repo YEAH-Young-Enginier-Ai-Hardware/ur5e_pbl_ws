@@ -1,10 +1,10 @@
 # 인수인계: IC-PBL 기말 팀프로젝트 (UR5e 다형상 택배 인식·분류·적재)
 
 - 작성일: 2026-11-27, 최종 수정 2026-12-03 (팀 STL 물체·파렛트, 분류 후 3층 적재, 라벨 오인 수정, [9장](#9-변경-이력) 참고)
-- 발표용 요약(11/28~12/3 변경분): [docs/발표내용_2026-12-03.md](docs/발표내용_2026-12-03.md)
+- 발표용 요약(11/28~12/3 변경분): [docs/presentation/발표내용_2026-12-03.md](../presentation/발표내용_2026-12-03.md)
 - 과목: 협동로봇설계 (SRC3002, 2026-2, AIRO Lab)
-- 원본 과제 안내: [docs/IC-PBL_기말팀프로젝트.pdf](docs/IC-PBL_기말팀프로젝트.pdf)
-- 시뮬레이션 사용법: [README.md](README.md)
+- 원본 과제 안내: [docs/course/IC-PBL_기말팀프로젝트.pdf](../course/IC-PBL_기말팀프로젝트.pdf)
+- 시뮬레이션 사용법: [README.md](../../README.md)
 
 > 이 문서에서 **"확인됨"**은 과제 PDF나 코드에서 확인한 사실이고, **"제안"**은 아직 팀이 확정하지 않은 설계안이다.
 
@@ -16,7 +16,7 @@
 - **시간 단축과 적재 개선 (2026-12-03)**: 18개 전체 시뮬레이션이 **약 37분 → 약 14~16분**(seed 7·21·42·13: 806~943초, 시뮬레이션 두 개를 동시에 돌린 값). 파렛트에 **16~18개**(seed 13은 18개 모두). 단계별 시간·바꾼 것은 [3.5](#35-시간-예산), 적재는 [4.3](#43-적재-계획기-점수-영향-가장-큼).
   - **놓침·더미 건드림 수정 (2026-12-04)**: 직선 운반을 고친 뒤 시뮬레이션 24번에서 놓침 0. 건드림·멈춤은 원인을 하나씩 고쳐 마지막 코드(seed 42·21)에서 0, 끝난 뒤 위치 확인 모두 통과. 원인과 수정은 [3.5](#35-시간-예산) "놓침·건드림". 대신 시간이 조금 늘어 913~1066초(15~18분)다.
   - 남은 문제: 시간(15분 경계), seed에 따라 F·N이 여러 개 남음(seed 42는 5개), 뒤쪽 물체의 F 스티커가 가려져 N을 F·`?`로 읽음(가끔).
-- **물체와 파렛트는 팀 STL**([stl/](stl/), 2026-11-30): 물체 높이는 PDF와 같고 윗면이 작아짐(가장 넓은 파지 폭 80 mm → AG95로 13종 모두 잡힘). 파렛트 300×200×40 mm, 벽 없음, 높이 제한 없음([1장](#물체-카탈로그-13종)).
+- **물체와 파렛트는 팀 STL**([stl/](../../stl/), 2026-11-30): 물체 높이는 PDF와 같고 윗면이 작아짐(가장 넓은 파지 폭 80 mm → AG95로 13종 모두 잡힘). 파렛트 300×200×40 mm, 벽 없음, 높이 제한 없음([1장](#물체-카탈로그-13종)).
 - **적재 규칙**(`packing.py`): H·`?`는 바닥만, F·`?` 위에는 아무것도 없음, **최대 3층(팀 결정 2026-12-01)**, 지지 80% 이상, 손가락 여유. 적재 순서는 `?` → N(큰 것 먼저, 2026-12-03 고정) → F. 오프라인 평균으로 18개 중 1.9개(거의 F)가 남는다. 윗면 넓이 합(62,812 mm²)이 상판(60,000 mm²)보다 커서 2층이면 4.5개가 남는다([4.3](#43-적재-계획기-점수-영향-가장-큼)).
 - **인식**: YOLO 없이 depth CV로 13종 코드·위치·닫힘 방향을 구한다(시뮬레이션 100장면 100%, 위치 오차 최대 2.3 mm, [4.1](#41-인식-cv-처리depth와-yolo--시뮬레이션-구현-있음)).
 - **라벨(N·H·F)**: 고정 카메라와 손목 카메라로 집기 전에 읽고, 못 읽으면 들어서 기울여 4방향을 본다. 시뮬레이션은 정답 박스(YOLO 대신)를 쓴다. **실물용 스티커 검출 모델(디자인 10종)과 데이터는 아직 없다.**
@@ -27,7 +27,7 @@
 1. **시간과 안정성 마무리**: 지금 15분 경계(806~943초). 라벨 검사(기울이기·돌리기·되돌리기 약 170초)가 남은 큰 몫이다. 빠른 속도에서 생긴 놓침·더미 건드림 원인을 확인한다(놓는 마지막 구간을 충돌 검사하거나 천천히)([3.5](#35-시간-예산)).
 2. 밀기 검사 조건 확인: 1초에 10 cm면 지금 배치가 모두 버티고, 0.5초면 5%에서 3층 키 큰 물체가 넘어진다(`tools/push_test.py`). 실제 속도에 따라 `slender_top`을 켤지 정한다.
 3. 실물 스티커 검출: 디자인 10종 YOLO(가능하면 세그멘테이션 모델, 마스크 깊이로 위치를 구하면 다른 물체 스티커 오인이 줄어든다)와 실물 촬영 데이터. 바닥면 스티커 대책도 함께.
-4. 팀 그리퍼가 정해지면 [gripper.py](src/pbl_task/pbl_task/gripper.py) 형상 표, URDF·SRDF, MuJoCo 모델을 바꾼다([무엇을 바꾸려면 어디를 고치나](#무엇을-바꾸려면-어디를-고치나)).
+4. 팀 그리퍼가 정해지면 [gripper.py](../../src/pbl_task/pbl_task/gripper.py) 형상 표, URDF·SRDF, MuJoCo 모델을 바꾼다([무엇을 바꾸려면 어디를 고치나](#무엇을-바꾸려면-어디를-고치나)).
 5. 교수님께 [6장](#6-미결정-사항과-교수님께-확인할-질문) 질문 확인. 실물 셀에 버퍼 두 개(N 500×250, F 250×250)와 파렛트를 둘 자리가 있는지 확인.
 
 ---
@@ -53,7 +53,7 @@
 
 ### 물체 카탈로그 (13종)
 
-**변경(2026-11-30 팀)**: 치수는 팀 STL 모델([stl/objects/](stl/objects/))을 따른다. PDF 6쪽 치수(괄호)보다 윗면이 작고 높이는 같다.
+**변경(2026-11-30 팀)**: 치수는 팀 STL 모델([stl/objects/](../../stl/objects/))을 따른다. PDF 6쪽 치수(괄호)보다 윗면이 작고 높이는 같다.
 
 | 코드 | 치수 (mm) | 파지 폭 | 기본 세트 수량 |
 |---|---|---|---|
@@ -78,7 +78,7 @@
 ### 라벨과 적재 규칙
 - 라벨 스티커는 35×35 mm다. 라벨은 크기·형상과 무관하게 배정된다.
 - **변경(2026-11-28 팀 확인)**: PDF에는 윗면에 붙인다고 되어 있었지만, **바닥면을 포함해 어느 면에나 붙을 수 있다.** 한 물체에 스티커는 **하나**다. 35 mm보다 좁은 면에는 붙이지 않고, 모서리에 걸쳐 꺾어 붙이지도 않는다(그래서 H1 육각 옆면 30 mm에는 안 붙음, STL 치수. H2 35.8 mm는 붙음). 원통의 굽은 옆면에는 붙을 수 있다고 가정했다(미확인).
-- **실물 스티커 디자인**(사진: [docs/labels/](docs/labels/)): H와 F가 각각 5종이고, 이 중 하나라도 있으면 H 또는 F로 판단한다. 같은 디자인도 인쇄가 조금씩 다르다(일부는 금속 광택 질감).
+- **실물 스티커 디자인**(사진: [docs/labels/](../labels/)): H와 F가 각각 5종이고, 이 중 하나라도 있으면 H 또는 F로 판단한다. 같은 디자인도 인쇄가 조금씩 다르다(일부는 금속 광택 질감).
   - H(중량물): H1 주황 바탕 KG 추, H2 흰 바탕 검은 테두리 "HEAVY 중량물", H3 노랑 바탕 드는 자세 픽토그램 "중량물", H4 노랑·검정 경고 줄무늬 "HEAVY", H5 검정 바탕 노랑 케틀벨 "25 HEAVY"
   - F(취급주의): F1 빨강 바탕 깨진 잔, F2 흰 바탕 빨간 테두리 잔 "FRAGILE", F3 노랑 바탕 검은 잔 "취급주의", F4 빨강 바탕 "파손주의", F5 흰 바탕 검은 테두리 경고 삼각형 + 잔 "HANDLE WITH CARE"
   - **N(일반)은 스티커가 없는 물체다**(팀 확인).
@@ -91,7 +91,7 @@
   - 원통·육각기둥은 세워서만 적재한다. 모든 물체는 수직축 회전만 허용된다.
   - 적재 후 적재함을 10 cm 밀었을 때 넘어지거나 굴러 떨어진 물체는 인정되지 않는다.
   - 높이 150 mm를 넘거나 벽 밖으로 튀어나온 물체는 인정되지 않는다.
-  - **변경(2026-11-28 팀)**: 적재 대상은 벽 있는 적재함이 아니라 **나무 파렛트**(벽 없음)이고 **높이 제한은 없다**. **규격(2026-11-30, [stl/pallet/](stl/pallet/))**: 300×200×40 mm, 상판 두께 6 mm(1.5 mm 홈 6줄로 판재 7장 표시), 폭 22 mm 받침목 3줄, 받침목에 높이 18 mm 포크 구멍. 출력용으로 `print_A_left`·`print_B_right` 둘로 나뉜다. 시뮬레이션은 STL을 그대로 그리고 접촉·MoveIt 충돌은 같은 외곽의 상자 하나로 한다.
+  - **변경(2026-11-28 팀)**: 적재 대상은 벽 있는 적재함이 아니라 **나무 파렛트**(벽 없음)이고 **높이 제한은 없다**. **규격(2026-11-30, [stl/pallet/](../../stl/pallet/))**: 300×200×40 mm, 상판 두께 6 mm(1.5 mm 홈 6줄로 판재 7장 표시), 폭 22 mm 받침목 3줄, 받침목에 높이 18 mm 포크 구멍. 출력용으로 `print_A_left`·`print_B_right` 둘로 나뉜다. 시뮬레이션은 STL을 그대로 그리고 접촉·MoveIt 충돌은 같은 외곽의 상자 하나로 한다.
 
 ### 세트와 진행 방식
 
@@ -124,12 +124,17 @@ ur5e_pbl_ws/
 ├── src/pbl_perception/           depth(CV) 또는 YOLO 박스 + depth → 물체 추정 (ROS 노드 + 오프라인 평가 tools/eval_sim.py)
 ├── src/pbl_task/                 집기 데모: 인식 → 집기 → 적재함에 놓기 (pick_demo, gripper.py에 그리퍼 형상 표)
 │   └── launch/sim_pick.launch.py   시뮬레이터 + MoveIt + 인식 + 집기 데모를 한 번에
-├── docs/                         강의자료 PDF, 과제 안내 PDF
+├── docs/
+│   ├── handover/                 핸드오버: HANDOVER.md(이 문서, 시뮬레이션), HANDOVER_real_robot_2026-12-09.md(실물)
+│   ├── course/                   강의자료 PDF, 과제 안내 PDF
+│   ├── presentation/             발표 그림과 발표 요약
+│   ├── images/                   예전 미리보기 이미지
+│   └── labels/                   실물 스티커 사진
+├── stl/                          팀 CAD: objects/, pallet/, table/Table_Plus.step(이전 테이블, 기둥 없음)
 ├── Table_Plus_Front_D435i.stl    로봇 테이블 CAD 메시, 앞쪽 D435i 기둥 포함 (275 MB, 시뮬레이션 메시의 원본, 레포에는 없음)
-├── Table_Plus.step / .stl        이전 테이블 CAD (기둥 없음, .stl은 264 MB)
+├── Table_Plus.stl                이전 테이블 CAD 메시 (264 MB, 레포에는 없음)
 ├── run.sh                        MuJoCo 단독 실행 스크립트
-├── README.md                     시뮬레이션·인식 상세 사용법
-└── HANDOVER.md                   이 문서
+└── README.md                     시뮬레이션·인식 상세 사용법
 ```
 
 ### 실행
@@ -271,16 +276,16 @@ MUJOCO_GL=egl /home/taehyun/venvs/fr5_mujoco/bin/python src/pbl_perception/tools
 
 | 하고 싶은 일 | 고칠 곳 |
 |---|---|
-| 새 그리퍼 반영 | [gripper.py](src/pbl_task/pbl_task/gripper.py)의 간격·패드 끝 높이·높이별 바깥 폭 표, `ur5e_ag95_moveit_config`의 URDF·SRDF·`controllers.yaml`, [ur5e_ag95.xml](src/pbl_cell/ur5e_ag95.xml)(MuJoCo), `sim_bridge.py`의 `GRIPPER`·`TCP_LINK`·`GRIPPER_LINKS` |
-| 적재 규칙·층 수 | [packing.py](src/pbl_task/pbl_task/packing.py)(`Pallet.candidates`의 규칙, `plan`의 순서). 파렛트 크기는 `scene.py` `PALLET`/`PALLET_TOP`와 `pick_demo`의 `pallet`/`pallet_top` |
-| 물체 치수 | [catalog.py](src/pbl_perception/pbl_perception/catalog.py)(인식·집기·적재·`packing_eval`)와 [scene.py](src/pbl_cell/scene.py)의 `BOX`·`ROUND`·`HEX`(시뮬레이션). 그다음 `pbl_cell/tools/catalog_cards.py`(전시대 카드), `eval_sim.py`(비슷한 크기끼리 헷갈리지 않는지), `packing_eval.py` |
-| 파렛트 모양·위치 | [scene.py](src/pbl_cell/scene.py)의 `PALLET`·`PALLET_HEIGHT`·`PALLET_TOP`과 화면용 메시 `pbl_cell/assets/pallet_300x200.stl`(= `stl/pallet/pallet_full_300x200.stl`), `pick_demo`의 `pallet`·`pallet_top` |
+| 새 그리퍼 반영 | [gripper.py](../../src/pbl_task/pbl_task/gripper.py)의 간격·패드 끝 높이·높이별 바깥 폭 표, `ur5e_ag95_moveit_config`의 URDF·SRDF·`controllers.yaml`, [ur5e_ag95.xml](../../src/pbl_cell/ur5e_ag95.xml)(MuJoCo), `sim_bridge.py`의 `GRIPPER`·`TCP_LINK`·`GRIPPER_LINKS` |
+| 적재 규칙·층 수 | [packing.py](../../src/pbl_task/pbl_task/packing.py)(`Pallet.candidates`의 규칙, `plan`의 순서). 파렛트 크기는 `scene.py` `PALLET`/`PALLET_TOP`와 `pick_demo`의 `pallet`/`pallet_top` |
+| 물체 치수 | [catalog.py](../../src/pbl_perception/pbl_perception/catalog.py)(인식·집기·적재·`packing_eval`)와 [scene.py](../../src/pbl_cell/scene.py)의 `BOX`·`ROUND`·`HEX`(시뮬레이션). 그다음 `pbl_cell/tools/catalog_cards.py`(전시대 카드), `eval_sim.py`(비슷한 크기끼리 헷갈리지 않는지), `packing_eval.py` |
+| 파렛트 모양·위치 | [scene.py](../../src/pbl_cell/scene.py)의 `PALLET`·`PALLET_HEIGHT`·`PALLET_TOP`과 화면용 메시 `pbl_cell/assets/pallet_300x200.stl`(= `stl/pallet/pallet_full_300x200.stl`), `pick_demo`의 `pallet`·`pallet_top` |
 | 라벨 읽기 | `object_estimator`가 `DetectedObject.label`을 채우면 된다. `detector:=boxes`는 `/pbl/detections_2d`의 `label_N/H/F` 박스로 이미 채운다. 색 분류라면 `object_node.py`에서 컬러 영상의 윗면 영역을 보는 함수를 추가한다 |
-| 인식 조정 | [geometry.py](src/pbl_perception/pbl_perception/geometry.py)의 `Params`(ROS 파라미터로도 바꿀 수 있음), [segmentation.py](src/pbl_perception/pbl_perception/segmentation.py)의 `Workspace`와 임계값. 바꾼 뒤 `eval_sim.py`(랜덤 100장면)와 `sim_pick.launch.py layout:=table`(촘촘한 배치)로 확인한다 |
+| 인식 조정 | [geometry.py](../../src/pbl_perception/pbl_perception/geometry.py)의 `Params`(ROS 파라미터로도 바꿀 수 있음), [segmentation.py](../../src/pbl_perception/pbl_perception/segmentation.py)의 `Workspace`와 임계값. 바꾼 뒤 `eval_sim.py`(랜덤 100장면)와 `sim_pick.launch.py layout:=table`(촘촘한 배치)로 확인한다 |
 | 속도 | 런치 인수 `velocity_scaling`(빈 이동), `carry_scaling`(물체 들고 이동), `pick_demo`의 `cartesian_scaling`(하강·상승) |
 | 집기 여유값 | `pick_demo.py` 위쪽 상수 `OPEN_MARGIN`(벌림 여유), `FINGER_CLEARANCE`(이웃과의 간격), `GAP_TOLERANCE`(파지 확인 허용 오차), `APPROACH`(접근 높이) |
 | scan 자세 | `pick_demo.py`의 `SCAN_JOINTS`와 SRDF의 `scan` 자세. 바꾸면 인식 `Workspace`가 화면 안에 들어오는지 확인한다 |
-| 적재함·작업대 위치 | [scene.py](src/pbl_cell/scene.py)(시뮬레이션), `pick_demo.py`의 `BIN`, 인식 `Workspace`. 세 곳이 같아야 한다 |
+| 적재함·작업대 위치 | [scene.py](../../src/pbl_cell/scene.py)(시뮬레이션), `pick_demo.py`의 `BIN`, 인식 `Workspace`. 세 곳이 같아야 한다 |
 
 ### 자주 생기는 문제
 
@@ -383,7 +388,7 @@ MUJOCO_GL=egl /home/taehyun/venvs/fr5_mujoco/bin/python src/pbl_perception/tools
 
 **팀 결정(2026-11-27)**: YOLO로 물체와 라벨을 찾고, depth 카메라로 그 박스 안의 거리를 재서 물체 부분만 골라내 위치를 구한다.
 
-**우선순위 결정(2026-11-28)**: 먼저 **CV 처리만으로** 물체를 인식하고 집는다. YOLO는 라벨 읽기와 교차 검증용으로 뒤에 붙인다. 상세 사용법과 결과는 [README.md "깊이 기반 물체 인식"](README.md#깊이-기반-물체-인식-pbl_perception) 참고.
+**우선순위 결정(2026-11-28)**: 먼저 **CV 처리만으로** 물체를 인식하고 집는다. YOLO는 라벨 읽기와 교차 검증용으로 뒤에 붙인다. 상세 사용법과 결과는 [README.md "깊이 기반 물체 인식"](../../README.md#깊이-기반-물체-인식-pbl_perception) 참고.
 
 - **CV(depth) 방식(구현됨, 기본)**: 2D 박스 없이 depth만으로 찾는다.
   - 작업대보다 높은 점 중 높이가 급하게 변하는 픽셀(옆면·경계)을 빼면 물체 윗면들이 서로 떨어진다.
@@ -534,7 +539,7 @@ MUJOCO_GL=egl /home/taehyun/venvs/fr5_mujoco/bin/python src/pbl_perception/tools
   - **바깥 폭**: AG95 링크는 다 벌리면 중심에서 81 mm(패드 면보다 34 mm 바깥)까지 나간다. 적재함 벽에 걸렸고, 이웃 물체 때문에 잡을 수 없는 경우가 생겼다. **손가락 바깥쪽이 얇고 곧은 평행 구조**가 적재 밀도에 유리하다.
   - **파지력**: 12 N으로는 600 g 물체가 옮기는 중에 빠졌다. 40 N에서는 안정적이었다. 목표 20 N 이상, 여유 있게 30~40 N.
   - **열림 측정**: 구동 관절 각도로 계산한 간격은 부하가 걸리면 최대 8 mm 틀렸다. 손가락 위치(간격)를 직접 재는 엔코더나 센서로 `/gripper/opening`을 발행하면, 집기 확인(물체 폭 ±8 mm)을 그대로 쓸 수 있다.
-  - 새 그리퍼의 형상 표(간격·패드 끝 높이·높이별 바깥 폭)만 [gripper.py](src/pbl_task/pbl_task/gripper.py)에 넣으면 집기 데모가 그대로 동작한다.
+  - 새 그리퍼의 형상 표(간격·패드 끝 높이·높이별 바깥 폭)만 [gripper.py](../../src/pbl_task/pbl_task/gripper.py)에 넣으면 집기 데모가 그대로 동작한다.
 
 ### 4.3 적재 계획기 (점수 영향 가장 큼)
 
@@ -667,7 +672,7 @@ MUJOCO_GL=egl /home/taehyun/venvs/fr5_mujoco/bin/python src/pbl_perception/tools
 
 이미 정한 것: 새 그리퍼 제작(2026-11-27), 인식 방식(YOLO + depth, 작업대 기준 높이로 분리, 6개 클래스), CV(depth) 인식으로 먼저 집기(2026-11-28).
 
-라벨 스티커 디자인은 확인됐다(H·F 각 5종, [docs/labels/](docs/labels/)). 색만으로는 H/F를 가를 수 없다.
+라벨 스티커 디자인은 확인됐다(H·F 각 5종, [docs/labels/](../labels/)). 색만으로는 H/F를 가를 수 없다.
 
 ---
 
@@ -683,11 +688,11 @@ MUJOCO_GL=egl /home/taehyun/venvs/fr5_mujoco/bin/python src/pbl_perception/tools
 | GPU | 3.4 참고. realtime 커널에서는 NVIDIA 드라이버 미동작 |
 
 ## 8. 참고 자료
-- 과제 안내: [docs/IC-PBL_기말팀프로젝트.pdf](docs/IC-PBL_기말팀프로젝트.pdf)
-- RealSense·OpenCV·YOLO11: [docs/협동로봇설계(2026)_11.pdf](<docs/협동로봇설계(2026)_11.pdf>)
-- YOLO 학습·augmentation·yolo_ros 연동: [docs/협동로봇설계(2026)_12.pdf](<docs/협동로봇설계(2026)_12.pdf>)
-- 1차 텀프로젝트 공지(로봇 배정 이력): [docs/협동로봇설계(2026)_1차 텀프로젝트 공지.pdf](<docs/협동로봇설계(2026)_1차 텀프로젝트 공지.pdf>)
-- 시뮬레이션·인식 상세: [README.md](README.md)
+- 과제 안내: [docs/course/IC-PBL_기말팀프로젝트.pdf](../course/IC-PBL_기말팀프로젝트.pdf)
+- RealSense·OpenCV·YOLO11: [docs/course/협동로봇설계(2026)_11.pdf](<../course/협동로봇설계(2026)_11.pdf>)
+- YOLO 학습·augmentation·yolo_ros 연동: [docs/course/협동로봇설계(2026)_12.pdf](<../course/협동로봇설계(2026)_12.pdf>)
+- 1차 텀프로젝트 공지(로봇 배정 이력): [docs/course/협동로봇설계(2026)_1차 텀프로젝트 공지.pdf](<../course/협동로봇설계(2026)_1차 텀프로젝트 공지.pdf>)
+- 시뮬레이션·인식 상세: [README.md](../../README.md)
 
 ## 9. 변경 이력
 

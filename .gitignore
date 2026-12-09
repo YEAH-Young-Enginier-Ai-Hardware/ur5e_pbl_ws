@@ -10,6 +10,6 @@ MUJOCO_LOG.TXT
 
 # Full CAD exports of Table_Plus (250+ MB each, over GitHub's 100 MB limit).
 # The simulation uses the reduced meshes in src/pbl_cell/assets
-# (made by src/pbl_cell/tools/table_meshes.py); Table_Plus.step is kept.
+# (made by src/pbl_cell/tools/table_meshes.py); stl/table/Table_Plus.step is kept.
 Table_Plus.stl
 Table_Plus_Front_D435i.stl
