@@ -62,10 +62,62 @@ AG95 구동부의 링크, 충돌 형상, 연동 관절은 로컬 fr5_mujoco의 A
 180° 돌렸다(`base_link` = `world`). 변경 내용, 실행 방법, 남은 일은
 [핸드오버 문서](docs/HANDOVER_real_robot_2026-12-09.md)에 있다.
 
+### 실행 전 확인
+
+- 로봇: 전원, 브레이크 해제, 펜던트 **Remote Control** 모드. 다른 PC가 로봇을 쓰고 있지 않은지 확인한다(한 번에 한 PC만 제어).
+- 네트워크: 로봇 `192.168.0.2`, PC 유선 192.168.0.x(`ping 192.168.0.2`).
+- 카메라: 두 대 모두 USB 3(`rs-enumerate-devices -s`에서 `3.2`).
+
+### 환경 (터미널마다)
+
 ```bash
-source /opt/ros/humble/setup.bash && source ~/realsense_ws/install/local_setup.bash && source install/local_setup.bash
-ros2 launch ur5e_ag95_moveit_config real.launch.py
+cd ~/ur5e_pbl_ws
+source /opt/ros/humble/setup.bash
+source ~/realsense_ws/install/local_setup.bash   # RealSense apt 버전 문제를 고치기 전까지
+source install/local_setup.bash
+colcon build                                     # 처음 받았거나 pull한 뒤 한 번
 ```
+
+### 실행
+
+```bash
+ros2 launch ur5e_ag95_moveit_config real.launch.py                          # 드라이버 + MoveIt + RViz + 충돌 박스 + 카메라 2대
+ros2 launch ur5e_ag95_moveit_config real.launch.py perception:=true         # + 깊이 인식 노드와 카메라 창
+ros2 launch ur5e_ag95_moveit_config real.launch.py cameras:=false           # 카메라 없이(팔만)
+ros2 launch ur5e_ag95_moveit_config real.launch.py driver:=false            # 드라이버를 이 모델로 따로 띄운 경우
+ros2 launch ur5e_ag95_moveit_config real.launch.py driver:=false rviz:=false  # 로봇 연결 없이 카메라·충돌 박스만
+```
+
+| 인수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `robot_ip` | `192.168.0.2` | 로봇 IP |
+| `driver` | `true` | UR 드라이버를 통합 모델(`urdf/ur5e_ag95_real.urdf.xacro`)로 함께 실행 |
+| `cameras` | `true` | 손목 `263822070496`, 기둥 `243622071580` D435i(`config/real/cameras.yaml`) |
+| `perception` | `false` | 깊이 인식 노드와 카메라 창(`cameras:=true`일 때) |
+| `rviz` | `true` | RViz |
+| `gripper` | `none` | 그리퍼 드라이버 없음. AG95는 열린 상태로 표시 |
+| `kinematics_params_file` | `config/real/ur5e_kinematics.yaml` | 이 로봇의 UR 공장 캘리브레이션 |
+
+### 실행 후 확인
+
+```bash
+ros2 control list_controllers | grep scaled           # scaled_joint_trajectory_controller active
+ros2 topic hz /camera/camera/color/image_raw          # 손목 카메라
+ros2 topic hz /front_camera/camera/color/image_raw    # 기둥 카메라
+ros2 service call /pbl/perception/detect std_srvs/srv/Trigger '{}'   # perception:=true, scan 자세에서 정지 상태
+```
+
+- RViz 카메라 패널은 Reliability Policy를 **Best Effort**로 둔다.
+- 처음 움직일 때는 펜던트 속도 10~20%, RViz Velocity/Accel Scaling 0.1. Goal State `scan`으로 Plan, 경로를 눈으로 확인한 뒤 Execute.
+
+### 문제 해결
+
+| 증상 | 원인과 조치 |
+| --- | --- |
+| `speed_slider_mask ... controlled by another RTDE client` | 다른 PC의 드라이버가 로봇에 붙어 있다. 그쪽을 끈다 |
+| `librealsense2.so.2.58: cannot open` | `~/realsense_ws`를 source하지 않았다 |
+| `Frames didn't arrived within 5 seconds` | 카메라가 USB 2로 연결됐다. USB 3 케이블·포트로 바꾼다 |
+| 남의 노드·토픽이 보임 | `export ROS_LOCALHOST_ONLY=1`(UR 드라이버는 TCP 통신이라 영향 없음) |
 
 ## 작업대에 물체 13종 배치
 
