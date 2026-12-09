@@ -19,7 +19,7 @@ UR5e 모델과 메시 출처는 MuJoCo Menagerie universal_robots_ur5e이며 동
 각 물체 앞에 코드와 치수(mm)를 표시했다. 육각기둥은 대변 거리 × 높이이다.
 전시대는 치수 비교용으로 추가한 것이며 실제 미션 배치는 --batch로 선택한다.
 
-AG95 링크, 충돌 형상, 연동 관절은 로컬 fr5_mujoco의 AG95 모델에서 가져와 UR5e attachment_site에 결합했다. assets/AG95_LICENSE 참조.
+AG95 구동부의 링크, 충돌 형상, 연동 관절은 로컬 fr5_mujoco의 AG95 모델에서 가져와 UR5e attachment_site에 결합했다. assets/AG95_LICENSE 참조.
 
 ## 물체와 파렛트 (팀 STL, 2026-11-30)
 
@@ -55,6 +55,17 @@ AG95 링크, 충돌 형상, 연동 관절은 로컬 fr5_mujoco의 AG95 모델에
 그대로 그리고, 접촉과 MoveIt 충돌은 같은 외곽의 상자 하나로 한다(상판 아래 포크 구멍에는 아무것도 닿지 않고,
 홈은 어떤 물체 모서리보다 좁다).
 
+## 실물 로봇 (UR5e, 2026-12-09)
+
+실물 UR5e 드라이버(`src/ur5e_ros2/`), 실물용 통합 모델, 카메라 2대를 붙였다. 시뮬레이션 로봇은 실물 설치 방향에 맞춰
+180° 돌렸다(`base_link` = `world`). 변경 내용, 실행 방법, 남은 일은
+[핸드오버 문서](docs/HANDOVER_real_robot_2026-12-09.md)에 있다.
+
+```bash
+source /opt/ros/humble/setup.bash && source ~/realsense_ws/install/local_setup.bash && source install/local_setup.bash
+ros2 launch ur5e_ag95_moveit_config real.launch.py
+```
+
 ## 작업대에 물체 13종 배치
 
 `./run.sh --table`로 PDF 작업대(350 mm × 500 mm)에 13종을 모두 올린 장면을 연다.
@@ -80,7 +91,7 @@ MoveIt 2는 MuJoCo에서 받은 관절 상태를 표시하고, 팔 및 그리퍼
 GUI 없이 실행하려면 launch에 `viewer:=false rviz:=false`를 붙인다.
 MuJoCo와 rclpy를 함께 가져올 수 있는 Python 3.10 환경을 사용하며, 필요하면 `MUJOCO_PYTHON`으로 바꿀 수 있다.
 
-## 기본 연습 세트 18개와 손목 장착 D435
+## 기본 연습 세트 18개와 손목 장착 D435i
 
 PDF 9쪽 기본 연습 세트의 종류별 수량과 라벨 배정을 반영했다. 일반(N) 10개,
 중량물(H) 4개, 취급주의(F) 4개이며, 스티커 면은 시드로 선택한다. 18개를
@@ -95,10 +106,11 @@ PDF 9쪽 기본 연습 세트의 종류별 수량과 라벨 배정을 반영했�
 `sim.launch.py`의 기본 장면은 이 18개 배치다. 기존 13종 작업대 배치는
 `layout:=table`로 선택할 수 있다. `seed:=7` 같은 인수로 스티커 면을 바꿀 수 있다.
 
-D435를 AG95 베이스 기준 옆으로 145 mm 떨어진 브라켓에 장착했다. 브라켓과
-카메라 하우징의 충돌 형상은 MuJoCo와 MoveIt 양쪽에 있다. 치수는 시뮬레이션용
-초기값이다. 실물 브라켓을 장착한 뒤에는 손목과 카메라 사이의 변환을
-eye-in-hand 캘리브레이션으로 구한다.
+손목에는 일체형 AG95 베이스·브래킷(`ag95_camera_bracket.stl`)과 D435i
+(`d435i_wrist.stl`) CAD를 사용한다. 플랜지 장착면을 정렬하고 45 mm 체결 홀에
+카메라를 맞췄다. 렌즈는 AG95 베이스 기준 `(0, -103.5, 30.05)` mm의 전면
+중심으로 근사한다. MuJoCo와 MoveIt은 같은 충돌 근사 형상을 사용한다.
+실물 장착 후에는 eye-in-hand 캘리브레이션으로 손목과 카메라 사이의 변환을 구한다.
 
 MoveIt 실행과 `--basic --camera-view`는 작업대를 수직으로 내려다보는
 `scan` 자세에서 시작한다. 카메라의 작업대 기준 초기 높이는 약 0.69 m다.

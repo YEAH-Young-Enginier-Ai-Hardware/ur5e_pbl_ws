@@ -1,0 +1,137 @@
+"""Real UR5e + AG95 cell: ur_robot_driver, MoveIt and the cell's collision boxes.
+
+    ros2 launch ur5e_ag95_moveit_config real.launch.py
+    ros2 launch ur5e_ag95_moveit_config real.launch.py driver:=false   # driver already running with this model
+    ros2 launch ur5e_ag95_moveit_config real.launch.py driver:=false rviz:=false   # cameras etc. only
+
+realsense2_camera must match the installed librealsense2. The apt
+ros-humble-realsense2-camera 4.58 needs librealsense2 2.58 but 2.56 is
+installed, so source ~/realsense_ws (4.56) before this workspace until
+both apt packages are upgraded together.
+
+The driver gets the combined model (urdf/ur5e_ag95_real.urdf.xacro: UR description
+with the robot's own calibration, AG95, wrist D435i, table) so a single
+robot_state_publisher publishes the whole TF tree. MoveIt uses the same model and
+the same planning groups, TCP (ag95_grasp_link) and 'scan' pose as the simulation.
+"""
+import subprocess
+from pathlib import Path
+
+import yaml
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
+from launch.conditions import IfCondition
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+
+PACKAGE = 'ur5e_ag95_moveit_config'
+XACRO = 'ur5e_ag95_real.urdf.xacro'
+
+
+def start(context):
+    root = Path(get_package_share_directory(PACKAGE))
+    config = root/'config'
+    ur = Path(get_package_share_directory('ur_moveit_config'))
+    arg = lambda name: LaunchConfiguration(name).perform(context)
+    kinematics_file = arg('kinematics_params_file') or str(config/'real/ur5e_kinematics.yaml')
+
+    def load(path):
+        return yaml.safe_load(Path(path).read_text())
+
+    urdf = subprocess.run(
+        ['xacro', str(root/'urdf'/XACRO), 'ur_type:=ur5e', 'name:=ur5e',
+         f'kinematics_params:={kinematics_file}', f'robot_ip:={arg("robot_ip")}'],
+        check=True, capture_output=True, text=True).stdout
+    desc = {'robot_description': urdf}
+    semantic = {'robot_description_semantic': (config/'real/robot.srdf').read_text()}
+    kin = {'robot_description_kinematics': {'ur_manipulator': {
+        'kinematics_solver': 'kdl_kinematics_plugin/KDLKinematicsPlugin',
+        'kinematics_solver_timeout': 0.08}}}
+    ompl = load(Path(get_package_share_directory('moveit_configs_utils'))/'default_configs/ompl_planning.yaml')
+    ompl.update(load(ur/'config/ompl_planning.yaml'))
+    planning = {'planning_pipelines': ['ompl'], 'default_planning_pipeline': 'ompl', 'ompl': ompl}
+    common = [desc, semantic, kin, planning, {'robot_description_planning': load(config/'limits.yaml')}]
+
+    actions = []
+    if arg('driver').lower() == 'true':
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(
+                Path(get_package_share_directory('ur_robot_driver'))/'launch/ur_control.launch.py')),
+            launch_arguments={
+                'ur_type': 'ur5e',
+                'robot_ip': arg('robot_ip'),
+                'description_package': PACKAGE,
+                'description_file': XACRO,
+                'kinematics_params_file': kinematics_file,
+                'launch_rviz': 'false',
+            }.items()))
+
+    if arg('cameras').lower() == 'true':
+        cameras = load(config/'real/cameras.yaml')['cameras']
+        for cam in cameras.values():
+            # Node name 'camera' under the namespace gives /<namespace>/camera/... topics
+            # (as in the simulation); camera_name sets the TF frame prefix.
+            actions.append(Node(
+                package='realsense2_camera', executable='realsense2_camera_node',
+                namespace=cam['namespace'], name='camera', output='screen',
+                parameters=[{
+                    'camera_name': cam['camera_name'],
+                    'serial_no': cam['serial'],
+                    'rgb_camera.color_profile': cam['color_profile'],
+                    'depth_module.depth_profile': cam['depth_profile'],
+                    'align_depth.enable': True,
+                    'enable_gyro': False, 'enable_accel': False,
+                    'pointcloud.enable': False,
+                }]))
+        actions.append(ExecuteProcess(
+            cmd=['python3', str(root/'scripts/camera_tf.py'), '--config', str(config/'real/cameras.yaml')],
+            output='screen'))
+        if arg('perception').lower() == 'true':
+            actions.append(Node(package='pbl_perception', executable='object_estimator', output='screen',
+                                parameters=[{'sim_depth_noise': False, 'detector': 'depth',
+                                             'debug_image': True}]))
+            actions.append(Node(package='rqt_image_view', executable='rqt_image_view',
+                                arguments=['/pbl/perception/debug_image']))
+
+    gripper = arg('gripper')
+    scene_cmd = ['python3', str(root/'scripts/real_scene.py'), '--scene', str(config/'real/scene.yaml')]
+    if gripper == 'none':
+        scene_cmd.append('--gripper-placeholder')
+    actions.append(ExecuteProcess(cmd=scene_cmd, output='screen'))
+
+    actions += [
+        Node(package='moveit_ros_move_group', executable='move_group', output='screen', parameters=common + [{
+            'moveit_controller_manager': 'moveit_simple_controller_manager/MoveItSimpleControllerManager',
+            'moveit_simple_controller_manager': load(config/'real/controllers.yaml'),
+            # Real hardware: tight start check, little slack on execution time.
+            'trajectory_execution.allowed_start_tolerance': 0.01,
+            'trajectory_execution.allowed_goal_duration_margin': 0.5,
+            'trajectory_execution.allowed_execution_duration_scaling': 1.2,
+            'publish_planning_scene': True,
+            'publish_geometry_updates': True,
+            'publish_state_updates': True,
+            'publish_transforms_updates': True,
+            'publish_robot_description_semantic': True}]),
+        Node(package='rviz2', executable='rviz2', arguments=['-d', str(config/'sim.rviz')],
+             parameters=common, condition=IfCondition(LaunchConfiguration('rviz'))),
+    ]
+    return actions
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument('robot_ip', default_value='192.168.0.2'),
+        DeclareLaunchArgument('driver', default_value='true',
+                              description='start ur_robot_driver with the combined model'),
+        DeclareLaunchArgument('kinematics_params_file', default_value='',
+                              description='UR calibration (default: config/real/ur5e_kinematics.yaml)'),
+        DeclareLaunchArgument('gripper', default_value='none', choices=('none',),
+                              description='none: no gripper driver yet, the AG95 is shown open'),
+        DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('cameras', default_value='true',
+                              description='wrist and mast D435i (config/real/cameras.yaml)'),
+        DeclareLaunchArgument('perception', default_value='false',
+                              description='with cameras: depth object estimator and its camera window'),
+        OpaqueFunction(function=start)])

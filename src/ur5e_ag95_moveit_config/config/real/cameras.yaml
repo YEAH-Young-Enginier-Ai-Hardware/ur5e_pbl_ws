@@ -1,0 +1,24 @@
+# Real D435i cameras. Topics and frames match the simulation (rgbd.py), so
+# perception and pick_demo run unchanged:
+#   wrist: /camera/camera/...        camera_color_optical_frame
+#   front: /front_camera/camera/...  front_camera_color_optical_frame
+# optical_pose: pose of the COLOR OPTICAL frame in `parent` (xyz m, quaternion x y z w).
+# These are the nominal CAD/simulation poses; replace them with hand-eye
+# (wrist) / extrinsic (front) calibration results.
+cameras:
+  wrist:
+    serial: '263822070496'
+    namespace: camera
+    camera_name: camera
+    color_profile: 640x360x15
+    depth_profile: 640x360x15
+    parent: d435_mount
+    optical_pose: {xyz: [0.0, 0.0, 0.0], quat_xyzw: [0.0, 0.0, 0.0, 1.0]}
+  front:
+    serial: '243622071580'
+    namespace: front_camera
+    camera_name: front_camera
+    color_profile: 1280x720x15
+    depth_profile: 1280x720x15
+    parent: world
+    optical_pose: {xyz: [1.084, 0.0, 0.501], quat_xyzw: [0.653281482, 0.653281482, -0.27059805, -0.27059805]}

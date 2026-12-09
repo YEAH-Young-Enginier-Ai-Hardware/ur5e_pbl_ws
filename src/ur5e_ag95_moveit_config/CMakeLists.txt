@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.8)
 project(ur5e_ag95_moveit_config)
 find_package(ament_cmake REQUIRED)
-install(DIRECTORY config launch scripts DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY config launch scripts urdf DESTINATION share/${PROJECT_NAME})
 ament_package()

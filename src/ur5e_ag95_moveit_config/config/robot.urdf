@@ -23,7 +23,8 @@
   <joint name="base_mount" type="fixed">
     <parent link="world" />
     <child link="base" />
-    <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 -3.141592653589793" />
+    <!-- Turned like the real cell: UR base_link coincides with world (2026-12-09). -->
+    <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
   </joint>
   <link name="shoulder_link">
     <visual>
@@ -393,19 +394,29 @@
   </joint>
   <link name="ag95_ag95_base_link">
     <visual>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
+      <origin xyz=".0004 .0015 .0034" rpy="3.141592653589793 0 -1.570796326794897" />
       <geometry>
-        <mesh filename="package://pbl_cell/assets/mesh_007_base_link.stl" scale="0.001 0.001 0.001" />
+        <mesh filename="package://pbl_cell/assets/ag95_camera_bracket.stl" scale="0.001 0.001 0.001" />
       </geometry>
       <material name="ag95_ag95_base_link_color">
         <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
       </material>
     </visual>
-    <collision>
-      <origin xyz="0.0 0.0 0.0" rpy="0.0 0.0 0.0" />
-      <geometry>
-        <mesh filename="package://pbl_cell/assets/mesh_008_base_link.stl" scale="0.001 0.001 0.001" />
-      </geometry>
+    <collision name="ag95_base_flange">
+      <origin xyz="0 0 .00095" />
+      <geometry><cylinder radius=".0335" length=".0081" /></geometry>
+    </collision>
+    <collision name="ag95_base_ears">
+      <origin xyz="0 0 .00735" />
+      <geometry><box size=".100 .031 .0147" /></geometry>
+    </collision>
+    <collision name="ag95_bracket_neck">
+      <origin xyz="0 -.0555 .0025" />
+      <geometry><box size=".039 .069 .005" /></geometry>
+    </collision>
+    <collision name="ag95_camera_plate">
+      <origin xyz="0 -.1015 .0025" />
+      <geometry><box size=".100 .034 .005" /></geometry>
     </collision>
   </link>
   <joint name="ag95_ag95_base_link_mount" type="fixed">
@@ -635,36 +646,17 @@
     <origin xyz="0.0 0.0 0.19" rpy="1.5707963267948966 -1.5707963267948966 0.0" />
   </joint>
   <link name="d435_mount">
-    <visual name="d435_bracket_riser">
-      <origin xyz="-.111 0 -.042"/>
-      <geometry><box size=".022 .026 .044"/></geometry>
-      <material name="d435_bracket_riser"><color rgba=".25 .27 .29 1"/></material>
-    </visual>
-    <collision name="d435_bracket_riser">
-      <origin xyz="-.111 0 -.042"/>
-      <geometry><box size=".022 .026 .044"/></geometry>
-    </collision>
-    <visual name="d435_bracket">
-      <origin xyz="-.069 0 -.021"/>
-      <geometry><box size=".158 .026 .006"/></geometry>
-      <material name="d435_bracket"><color rgba=".25 .27 .29 1"/></material>
-    </visual>
-    <collision name="d435_bracket">
-      <origin xyz="-.069 0 -.021"/>
-      <geometry><box size=".158 .026 .006"/></geometry>
-    </collision>
-    <visual name="d435_housing">
-      <origin xyz="0 0 -.014"/>
-      <geometry><box size=".025 .090 .025"/></geometry>
+    <visual name="d435i_wrist">
+      <geometry><mesh filename="package://pbl_cell/assets/d435i_wrist.stl" scale="0.001 0.001 0.001" /></geometry>
       <material name="d435_housing"><color rgba=".18 .20 .22 1"/></material>
     </visual>
     <collision name="d435_housing">
-      <origin xyz="0 0 -.014"/>
-      <geometry><box size=".025 .090 .025"/></geometry>
+      <origin xyz="0 0 -.012525"/>
+      <geometry><box size=".090 .025 .02505"/></geometry>
     </collision>
   </link>
   <joint name="d435_mount_joint" type="fixed">
-    <origin xyz=".145 0 .062"/>
+    <origin xyz="0 -.1035 .03005" rpy="0 0 3.141592653589793"/>
     <parent link="ag95_ag95_base_link"/>
     <child link="d435_mount"/>
   </joint>

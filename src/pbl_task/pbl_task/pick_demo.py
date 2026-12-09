@@ -78,7 +78,7 @@ from .packing import Item, Pallet, place_item, plan
 
 ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
               'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
-SCAN_JOINTS = [0.418139130, -1.88829226, -0.438400814, 0.755896749, -1.57079633, 1.98893546]
+SCAN_JOINTS = [-2.772574489, -1.941409139, -0.471920462, 0.842533276, -1.570796330, 3.510610822]
 GROUP, TCP, WORLD = 'ur_manipulator', 'ag95_grasp_link', 'world'
 SUCCESS = 1
 
