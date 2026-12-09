@@ -93,8 +93,9 @@ PLAN_ATTEMPTS = 3
 RISE_LIMIT = .30       # recovery rises straight up to at most this TCP height (m)
 MAX_ATTEMPTS = 2       # failed attempts before an object is left alone
 # Pallet from scene.py (PALLET, PALLET_TOP): the team's 300 x 200 x 40 mm pallet,
-# deck X -0.15..0.15, Y 0.385..0.585, top at Z 0.025; parameters `pallet`, `pallet_top`.
-PALLET = (-.150, .150, .385, .585)
+# deck X -0.18..0.02, Y 0.30..0.60 (left table, turned 90 deg), top at Z 0.025;
+# parameters `pallet`, `pallet_top`.
+PALLET = (-.180, .020, .300, .600)
 PALLET_TOP = .025
 BUFFER_TALLEST = .110  # tallest object that may stand in a buffer (m)
 
@@ -222,8 +223,9 @@ class PickDemo(Node):
         self.feed_wait = float(self.declare_parameter('feed_wait', 8.).value)
         self.total_objects = int(self.declare_parameter('total_objects', 0).value)
         # Buffers (world X min, X max, Y min, Y max), surface at Z 0, see pbl_cell/scene.py.
-        n_buffer = self.declare_parameter('n_buffer', [-.375, .125, -.55, -.30]).value
-        f_buffer = self.declare_parameter('f_buffer', [.125, .375, -.55, -.30]).value
+        # On the left table next to the pallet since 2026-12-09 (scene.py BUFFERS).
+        n_buffer = self.declare_parameter('n_buffer', [.050, .330, .300, .550]).value
+        f_buffer = self.declare_parameter('f_buffer', [.330, .490, .300, .440]).value
         self.disturbed = set()    # pallet objects already reported as moved
         self.timing = Counter()   # seconds per step kind (first word of the step name), for the summary
         # 2026-12-03: 0.3 / 0.15 / 0.08 took 37 min for 18 objects (carry 745 s, the short
@@ -257,11 +259,10 @@ class PickDemo(Node):
         # Both buffers share one height map (one layer), so the gripper's
         # fingers keep clear of objects in the neighbouring buffer too, at
         # the real height of each part (the AG95 links only spread wide high up).
-        # The N buffer's far end (X < -0.25, a 135 deg swing from the table) is not used:
-        # carries there failed to plan again and again holding H3, H1, B5 (2026-12-02/03),
-        # even through the scan pose. With N stacked straight onto the pallet about 6.5
-        # of 10 N wait here; X -0.25..0.125 holds all 10 (0.12 over on average, offline).
-        n_reach = float(self.declare_parameter('n_buffer_x_min_used', -.25).value)
+        # Optional cut of the N buffer's low-X end. With the old buffers (beside the robot,
+        # -Y) X < -0.25 was a 135 deg swing whose carries kept failing to plan (2026-12-02/03),
+        # so -0.25 was used. The left-table buffers (2026-12-09) are all in reach: no cut.
+        n_reach = float(self.declare_parameter('n_buffer_x_min_used', -1.).value)
         self.areas = {'N': (max(n_buffer[0], n_reach),) + tuple(n_buffer[1:]), 'F': tuple(f_buffer)}
         corners = list(n_buffer) + list(f_buffer)
         self.buffers = Pallet(min(corners[0:2] + corners[4:6]), max(corners[0:2] + corners[4:6]),
@@ -1300,10 +1301,10 @@ class PickDemo(Node):
         self.status(f'loading {obj.code} ({item.label}) from {AREA_NAMES[buffer]}')
         for attempt in range(MAX_ATTEMPTS):
             try:
-                # The buffers are on the far side from the pallet (a 200+ deg swing of
-                # the base). Going straight across, OMPL often finds no path in time;
-                # through the scan pose (above the table) it is two easy moves, the
-                # same way objects travel while sorting.
+                # Through the scan pose (above the table), the same way objects travel
+                # while sorting. Needed when the buffers were across from the pallet
+                # (a 200+ deg swing); since 2026-12-09 they are beside it on the left
+                # table, so this detour could go (not yet tested without it).
                 self.move_to(SCAN_JOINTS, f'towards {AREA_NAMES[buffer]}')
                 self.aim(grasp)
                 self.pick(grasp)

@@ -1,6 +1,8 @@
 # Fixed collision boxes of the cell (world frame, m): full box size and centre.
 # Dumped from the simulation scene (pbl_cell/scene.py, the box geoms of worldbody).
 # Change scene.py first, then update this list to match the real cell.
+# 2026-12-09: left profile table (same size as Table_Plus) instead of the side
+# table; pallet turned 90 deg into its robot-side corner; buffers beside it.
 boxes:
 - name: floor
   size: [4.0, 4.0, 0.08]
@@ -20,38 +22,14 @@ boxes:
   size: [0.35, 0.5, 0.015]
   position: [0.475, 0.0, -0.0075]
 - name: buffer_n
-  size: [0.5, 0.25, 0.05]
-  position: [-0.125, -0.425, -0.025]
+  size: [0.28, 0.25, 0.015]
+  position: [0.19, 0.425, -0.0075]
 - name: buffer_f
-  size: [0.25, 0.25, 0.05]
-  position: [0.25, -0.425, -0.025]
-- name: side_table_top
-  size: [0.72, 0.53, 0.03]
-  position: [0.135, 0.565, -0.03]
-- name: side_table_leg_-1_-1
-  size: [0.04, 0.04, 0.71]
-  position: [-0.18, 0.345, -0.4]
-- name: side_table_spacer_-1_-1
-  size: [0.04, 0.04, 0.045]
-  position: [-0.18, 0.345, -0.7775]
-- name: side_table_leg_-1_1
-  size: [0.04, 0.04, 0.71]
-  position: [-0.18, 0.785, -0.4]
-- name: side_table_spacer_-1_1
-  size: [0.04, 0.04, 0.045]
-  position: [-0.18, 0.785, -0.7775]
-- name: side_table_leg_1_-1
-  size: [0.04, 0.04, 0.71]
-  position: [0.45, 0.345, -0.4]
-- name: side_table_spacer_1_-1
-  size: [0.04, 0.04, 0.045]
-  position: [0.45, 0.345, -0.7775]
-- name: side_table_leg_1_1
-  size: [0.04, 0.04, 0.71]
-  position: [0.45, 0.785, -0.4]
-- name: side_table_spacer_1_1
-  size: [0.04, 0.04, 0.045]
-  position: [0.45, 0.785, -0.7775]
+  size: [0.16, 0.14, 0.015]
+  position: [0.41, 0.37, -0.0075]
+- name: left_table_deck
+  size: [1.198, 0.6, 0.03]
+  position: [0.415, 0.6, -0.03]
 - name: pallet_deck
-  size: [0.3, 0.2, 0.04]
-  position: [0.0, 0.485, 0.005]
+  size: [0.2, 0.3, 0.04]
+  position: [-0.08, 0.45, 0.005]

@@ -54,7 +54,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--trials', type=int, default=100)
     parser.add_argument('--seed', type=int, default=0)
-    parser.add_argument('--pallet', type=float, nargs=4, default=(-.15, .15, .385, .585),
+    parser.add_argument('--pallet', type=float, nargs=4, default=(-.18, .02, .30, .60),
                         metavar=('X_MIN', 'X_MAX', 'Y_MIN', 'Y_MAX'))
     parser.add_argument('--layers', type=int, default=3)
     parser.add_argument('--max-gap', type=float, default=.115, help='gripper opening (m); AG95 0.095')

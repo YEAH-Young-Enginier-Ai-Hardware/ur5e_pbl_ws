@@ -66,12 +66,14 @@ BASIC_POOL = tuple(code for code, labels in BASIC_LABELS.items() for _ in labels
 BASIC_LABEL_POOL = ''.join(BASIC_LABELS.values())
 # Minimum clearance between objects in the random layout (m); tests may lower it.
 RANDOM_MIN_GAP = .015
-# Buffers beside the robot (world X min, X max, Y min, Y max; surface at Z 0).
-# PDF p. 5 has one 250 x 250 buffer at X -125..125, Y -300..-550 mm. The team
-# uses two (2026-11-28): N waits in a larger one (it holds every N until the
-# end), F (and unreadable '?') in a second 250 x 250 beside it. All of it is in
-# reach for straight-down grasps (MoveIt IK, X -0.40..0.40, Y -0.30..-0.55).
-BUFFERS = {'N': (-.375, .125, -.55, -.30), 'F': (.125, .375, -.55, -.30)}
+# Buffers (world X min, X max, Y min, Y max; surface at Z 0, a 15 mm board on
+# the deck like the staging board). Since 2026-12-09 they stand on the left
+# table (+Y) next to the pallet; before that N X -0.375..0.125 and F
+# X 0.125..0.375 at Y -0.55..-0.30, beside the robot where the real cell has
+# no table. Straight-down grasps reach 0.63 m from the base at any heading
+# (IK at Z 0..0.27), so every object centre (>= 25 mm inside an edge) is in
+# reach: N 280 x 250, F 160 x 140 (F and '?' only; F mostly goes straight on top).
+BUFFERS = {'N': (.050, .330, .300, .550), 'F': (.330, .490, .300, .440)}
 # Feed layout: objects waiting for their turn lie on the floor out of every
 # camera's view; the simulator brings one onto the table each time one leaves.
 # 14 waiting objects at most: X -1.0..0.95, inside the 4 x 4 m floor (at 0.25 m
@@ -80,11 +82,13 @@ FEED_PARK = (-1.0, -1.2, .15)  # first X, Y, spacing along X (m)
 # Loading target (team, 2026-11-30, stl/pallet/pallet_full_300x200.stl): a
 # printed pallet, 300 x 200 x 40 mm, no walls, no height limit. 6 mm deck
 # (1.5 mm grooves mark seven boards) on three 22 mm stringers with fork
-# notches. It stands on the side table where the bin was, centred at
-# (0, 0.485), long side along X: deck X -0.15..0.15, Y 0.385..0.585 (world X
-# min, X max, Y min, Y max), top at Z 0.025. pick_demo's `pallet` /
-# `pallet_top` parameters must match.
-PALLET = (-.150, .150, .385, .585)
+# notches. Since 2026-12-09 it stands in the robot-side corner of the left
+# table, turned 90 deg (long side along Y): deck X -0.18..0.02, Y 0.30..0.60
+# (world X min, X max, Y min, Y max), top at Z 0.025; before that X -0.15..0.15,
+# Y 0.385..0.585 on the small side table. pick_demo's `pallet` / `pallet_top`
+# parameters must match.
+PALLET = (-.180, .020, .300, .600)
+PALLET_YAW = math.pi / 2   # the STL's long side is its X axis
 PALLET_HEIGHT = .040
 PALLET_TOP = -.015 + PALLET_HEIGHT
 FLOOR_TOP = -.800
@@ -373,27 +377,21 @@ def build(batch, seed, feed_set='all'):
     # The CAD deck is 15 mm lower than the plate. Keep the working surface at Z=0.
     slab('staging',(.475,0,-.0075),(.175,.25,.0075),'.65 .62 .53 1')
     for label, (x0, x1, y0, y1) in BUFFERS.items():
-        slab(f'buffer_{label.lower()}', ((x0 + x1) / 2, (y0 + y1) / 2, -.025), ((x1 - x0) / 2, (y1 - y0) / 2, .025),
+        slab(f'buffer_{label.lower()}', ((x0 + x1) / 2, (y0 + y1) / 2, deck_top_z / 2),
+             ((x1 - x0) / 2, (y1 - y0) / 2, -deck_top_z / 2),
              '.44 .53 .51 1' if label == 'N' else '.58 .45 .42 1')
-    # Viewed from the marked short end, +Y is the left side of Table_Plus.
-    # Keep the 740 mm table and use foot spacers to align its top with the CAD deck.
-    width, depth, height = .530, .720, .740
-    table_x, table_y = .135, deck_left_y + width / 2
-    floor_z, top_thickness, leg_size = -.800, .030, .040
-    tabletop_z = deck_top_z
-    leg_base_z = tabletop_z - height
-    spacer_height = leg_base_z - floor_z
-    leg_height = height - top_thickness
-    slab('side_table_top', (table_x, table_y, tabletop_z - top_thickness / 2),
-         (depth / 2, width / 2, top_thickness / 2), '.67 .69 .71 1')
-    for i in (-1, 1):
-        for j in (-1, 1):
-            x = table_x + i * (depth / 2 - .045)
-            y = table_y + j * (width / 2 - .045)
-            slab(f'side_table_leg_{i}_{j}', (x, y, leg_base_z + leg_height / 2),
-                 (leg_size / 2, leg_size / 2, leg_height / 2), '.34 .37 .40 1')
-            slab(f'side_table_spacer_{i}_{j}', (x, y, floor_z + spacer_height / 2),
-                 (leg_size / 2, leg_size / 2, spacer_height / 2), '.24 .26 .29 1')
+    # Viewed from the marked short end, +Y is the left side of Table_Plus. Since
+    # 2026-12-09 a second profile table identical to Table_Plus (without the camera
+    # mast and plate) stands there, long sides touching and ends aligned (team CAD),
+    # same deck height. It replaces the 530 x 720 mm side table. Drawn with the older
+    # Table_Plus_frame.stl (the same frame without the mast, world coordinates)
+    # shifted by one deck width; contacts and MoveIt use its deck box, as for Table_Plus.
+    left_shift = 2 * deck_left_y   # 600 mm deck: Y 0.30..0.90
+    add(assets, 'mesh', name='Table_Plus_frame', file='Table_Plus_frame.stl', inertia='shell')
+    add(world, 'geom', name='left_table_frame', type='mesh', mesh='Table_Plus_frame', pos=vec((0, left_shift, 0)),
+        rgba='.52 .55 .58 1', contype='0', conaffinity='0')
+    slab('left_table_deck', (.415, left_shift, deck_top_z - deck_thickness / 2),
+         (.599, deck_left_y, deck_thickness / 2), '0 0 0 0')
 
     # Pallet: the team STL is drawn as it is (inside a body, so MoveIt does not
     # get it); contacts and MoveIt use one solid box of its outline. Nothing
@@ -403,7 +401,8 @@ def build(batch, seed, feed_set='all'):
     slab('pallet_deck', ((px0 + px1) / 2, (py0 + py1) / 2, PALLET_TOP - PALLET_HEIGHT / 2),
          ((px1 - px0) / 2, (py1 - py0) / 2, PALLET_HEIGHT / 2), '0 0 0 0')
     add(assets, 'mesh', name='pallet', file='pallet_300x200.stl', scale='.001 .001 .001', inertia='shell')
-    boards = add(world, 'body', name='pallet_boards', pos=vec(((px0 + px1) / 2, (py0 + py1) / 2, PALLET_TOP - PALLET_HEIGHT)))
+    boards = add(world, 'body', name='pallet_boards', pos=vec(((px0 + px1) / 2, (py0 + py1) / 2, PALLET_TOP - PALLET_HEIGHT)),
+                 quat=vec((math.cos(PALLET_YAW / 2), 0, 0, math.sin(PALLET_YAW / 2))))
     add(boards, 'geom', name='pallet_mesh', type='mesh', mesh='pallet', contype='0', conaffinity='0', mass='0',
         rgba='.76 .60 .40 1')
     add(world,'camera',name='overhead',pos='.475 0 .75',quat='1 0 0 0',fovy='58')

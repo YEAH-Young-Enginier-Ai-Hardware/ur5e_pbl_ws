@@ -293,6 +293,14 @@
       </geometry>
       <material name="Table_Plus_ur5e_plate"><color rgba=".29 .33 .36 1"/></material>
     </visual>
+    <!-- Left table (2026-12-09): the same profile table without the mast, one deck width (0.6 m) to +Y. -->
+    <visual name="left_table_frame">
+      <origin xyz="0 0.6 0"/>
+      <geometry>
+        <mesh filename="package://pbl_cell/assets/Table_Plus_frame.stl"/>
+      </geometry>
+      <material name="Table_Plus_frame"><color rgba=".52 .55 .58 1"/></material>
+    </visual>
   </link>
   <joint name="table_plus_mount" type="fixed">
     <parent link="world"/>
