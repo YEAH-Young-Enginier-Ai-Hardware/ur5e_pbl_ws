@@ -81,8 +81,9 @@ colcon build                                     # 처음 받았거나 pull한 �
 ### 실행
 
 ```bash
-ros2 launch ur5e_ag95_moveit_config real.launch.py                          # 드라이버 + MoveIt + RViz + 충돌 박스 + 카메라 2대
+ros2 launch ur5e_ag95_moveit_config real.launch.py                          # 드라이버 + MoveIt + RViz + 충돌 박스 + 카메라 2대(+ 영상 창)
 ros2 launch ur5e_ag95_moveit_config real.launch.py perception:=true         # + 깊이 인식 노드와 카메라 창
+ros2 launch ur5e_ag95_moveit_config real.launch.py gripper:=dh             # + 실물 AG95 그리퍼
 ros2 launch ur5e_ag95_moveit_config real.launch.py cameras:=false           # 카메라 없이(팔만)
 ros2 launch ur5e_ag95_moveit_config real.launch.py driver:=false            # 드라이버를 이 모델로 따로 띄운 경우
 ros2 launch ur5e_ag95_moveit_config real.launch.py driver:=false rviz:=false  # 로봇 연결 없이 카메라·충돌 박스만
@@ -93,9 +94,12 @@ ros2 launch ur5e_ag95_moveit_config real.launch.py driver:=false rviz:=false  # 
 | `robot_ip` | `192.168.0.2` | 로봇 IP |
 | `driver` | `true` | UR 드라이버를 통합 모델(`urdf/ur5e_ag95_real.urdf.xacro`)로 함께 실행 |
 | `cameras` | `true` | 손목 `263822070496`, 기둥 `243622071580` D435i(`config/real/cameras.yaml`) |
-| `perception` | `false` | 깊이 인식 노드와 카메라 창(`cameras:=true`일 때) |
+| `camera_view` | `true` | 카메라 창: 카메라마다 컬러 영상 창 1개씩(`perception:=true`이면 인식 결과 창 1개) |
+| `perception` | `false` | 깊이 인식 노드(`cameras:=true`일 때) |
 | `rviz` | `true` | RViz |
-| `gripper` | `none` | 그리퍼 드라이버 없음. AG95는 열린 상태로 표시 |
+| `gripper` | `none` | `dh`: 실물 AG95(DH 드라이버 + 브리지), `mock`: DH 드라이버 모의 하드웨어, `none`: 그리퍼 없음(열린 상태로 표시) |
+| `gripper_port` | `/dev/robot/dh_ag95_gripper` | AG95 USB-RS485 장치(udev 고정 이름) |
+| `gripper_force` | `0.25` | 파지력, 레지스터 20 + 80 × 값 (%). 0.25 = 40 % |
 | `kinematics_params_file` | `config/real/ur5e_kinematics.yaml` | 이 로봇의 UR 공장 캘리브레이션 |
 
 ### 실행 후 확인
@@ -117,6 +121,7 @@ ros2 service call /pbl/perception/detect std_srvs/srv/Trigger '{}'   # perceptio
 | `speed_slider_mask ... controlled by another RTDE client` | 다른 PC의 드라이버가 로봇에 붙어 있다. 그쪽을 끈다 |
 | `librealsense2.so.2.58: cannot open` | `~/realsense_ws`를 source하지 않았다 |
 | `Frames didn't arrived within 5 seconds` | 카메라가 USB 2로 연결됐다. USB 3 케이블·포트로 바꾼다 |
+| 그리퍼 `/dev/robot/dh_ag95_gripper` 없음 | USB 어댑터 연결, udev 규칙, `dialout` 그룹(`src/ur5e_ros2/docs/` 가이드 "그리퍼 장치 고정") |
 | 남의 노드·토픽이 보임 | `export ROS_LOCALHOST_ONLY=1`(UR 드라이버는 TCP 통신이라 영향 없음) |
 
 ## 작업대에 물체 13종 배치

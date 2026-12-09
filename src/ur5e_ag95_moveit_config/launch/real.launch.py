@@ -88,23 +88,51 @@ def start(context):
         actions.append(ExecuteProcess(
             cmd=['python3', str(root/'scripts/camera_tf.py'), '--config', str(config/'real/cameras.yaml')],
             output='screen'))
+        camera_view = arg('camera_view').lower() == 'true'
         if arg('perception').lower() == 'true':
             actions.append(Node(package='pbl_perception', executable='object_estimator', output='screen',
                                 parameters=[{'sim_depth_noise': False, 'detector': 'depth',
-                                             'debug_image': True}]))
-            actions.append(Node(package='rqt_image_view', executable='rqt_image_view',
-                                arguments=['/pbl/perception/debug_image']))
+                                             'debug_image': camera_view}]))
+            if camera_view:
+                # One window: both cameras live with the detections drawn on them.
+                actions.append(Node(package='rqt_image_view', executable='rqt_image_view',
+                                    arguments=['/pbl/perception/debug_image']))
+        elif camera_view:
+            # One window per camera, colour stream.
+            for cam in cameras.values():
+                actions.append(Node(package='rqt_image_view', executable='rqt_image_view',
+                                    name=f'{cam["camera_name"]}_view',
+                                    arguments=[f'/{cam["namespace"]}/camera/color/image_raw']))
 
     gripper = arg('gripper')
     scene_cmd = ['python3', str(root/'scripts/real_scene.py'), '--scene', str(config/'real/scene.yaml')]
+    controllers = load(config/'real/controllers.yaml')
     if gripper == 'none':
         scene_cmd.append('--gripper-placeholder')
+    else:
+        # DH driver in /gripper (its own controller manager and standalone TF, kept out
+        # of the cell's TF tree) + the bridge to the simulation's gripper interface.
+        actions.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(str(
+                Path(get_package_share_directory('dh_gripper_driver'))/'launch/dh_ag95_control.launch.py')),
+            launch_arguments={
+                'namespace': 'gripper',
+                'com_port': arg('gripper_port'),
+                'use_mock_hardware': 'true' if gripper == 'mock' else 'false',
+                'force_multiplier': arg('gripper_force'),
+                'gui': 'false',
+            }.items()))
+        actions.append(ExecuteProcess(cmd=['python3', str(root/'scripts/ag95_bridge.py')], output='screen'))
+        controllers['controller_names'].append('gripper_controller')
+        controllers['gripper_controller'] = {
+            'action_ns': 'follow_joint_trajectory', 'default': True, 'type': 'FollowJointTrajectory',
+            'joints': ['ag95_left_outer_knuckle_joint']}
     actions.append(ExecuteProcess(cmd=scene_cmd, output='screen'))
 
     actions += [
         Node(package='moveit_ros_move_group', executable='move_group', output='screen', parameters=common + [{
             'moveit_controller_manager': 'moveit_simple_controller_manager/MoveItSimpleControllerManager',
-            'moveit_simple_controller_manager': load(config/'real/controllers.yaml'),
+            'moveit_simple_controller_manager': controllers,
             # Real hardware: tight start check, little slack on execution time.
             'trajectory_execution.allowed_start_tolerance': 0.01,
             'trajectory_execution.allowed_goal_duration_margin': 0.5,
@@ -127,11 +155,20 @@ def generate_launch_description():
                               description='start ur_robot_driver with the combined model'),
         DeclareLaunchArgument('kinematics_params_file', default_value='',
                               description='UR calibration (default: config/real/ur5e_kinematics.yaml)'),
-        DeclareLaunchArgument('gripper', default_value='none', choices=('none',),
-                              description='none: no gripper driver yet, the AG95 is shown open'),
+        DeclareLaunchArgument('gripper', default_value='none', choices=('none', 'dh', 'mock'),
+                              description='dh: real AG95 (DH driver + bridge); mock: the DH driver with mock '
+                                          'hardware; none: no gripper, the AG95 is shown open'),
+        DeclareLaunchArgument('gripper_port', default_value='/dev/robot/dh_ag95_gripper',
+                              description='AG95 USB-RS485 device (udev name, see src/ur5e_ros2/docs)'),
+        DeclareLaunchArgument('gripper_force', default_value='0.25',
+                              description='AG95 force: register 20 + 80 * value (%); 0.25 = 40 %, the '
+                                          'simulation holds 0.6 kg with about 40 N'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('cameras', default_value='true',
                               description='wrist and mast D435i (config/real/cameras.yaml)'),
+        DeclareLaunchArgument('camera_view', default_value='true',
+                              description='with cameras: image windows (one per camera, or the perception '
+                                          'window with perception:=true)'),
         DeclareLaunchArgument('perception', default_value='false',
                               description='with cameras: depth object estimator and its camera window'),
         OpaqueFunction(function=start)])

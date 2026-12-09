@@ -49,6 +49,13 @@ def generate_launch_description():
     )
     declared_arguments.append(
         DeclareLaunchArgument(
+            "force_multiplier",
+            default_value="0.5",
+            description="Gripping force: register 20 + 80 * value (%), value 0..1.",
+        )
+    )
+    declared_arguments.append(
+        DeclareLaunchArgument(
             "gui",
             default_value="true",
             description="Start RViz2 automatically with this launch file.",
@@ -62,6 +69,7 @@ def generate_launch_description():
     use_mock_hardware = LaunchConfiguration("use_mock_hardware")
     mock_sensor_commands = LaunchConfiguration("mock_sensor_commands")
     gui = LaunchConfiguration("gui")
+    force_multiplier = LaunchConfiguration("force_multiplier")
 
     # Get URDF via xacro
     robot_description_content = Command(
@@ -87,6 +95,9 @@ def generate_launch_description():
             " ",
             "mock_sensor_commands:=",
             mock_sensor_commands,
+            " ",
+            "force_multiplier:=",
+            force_multiplier,
         ]
     )
     robot_description = {"robot_description": robot_description_content}

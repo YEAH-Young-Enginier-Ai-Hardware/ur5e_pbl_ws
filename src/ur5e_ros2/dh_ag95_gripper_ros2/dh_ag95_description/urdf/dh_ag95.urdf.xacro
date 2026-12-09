@@ -6,6 +6,7 @@
     <xacro:arg name="com_port" default="/dev/ttyUSB0"/>
     <xacro:arg name="use_mock_hardware" default="false"/>
     <xacro:arg name="mock_sensor_commands" default="false"/>
+    <xacro:arg name="force_multiplier" default="0.5"/>
 
     <!-- import main macro -->
     <xacro:include filename="$(find dh_ag95_description)/urdf/dh_ag95_macro.xacro" />
@@ -25,6 +26,7 @@
         com_port="$(arg com_port)"
         use_mock_hardware="$(arg use_mock_hardware)"
         mock_sensor_commands="$(arg mock_sensor_commands)"
+        force_multiplier="$(arg force_multiplier)"
     />
 
     <link name="world" />

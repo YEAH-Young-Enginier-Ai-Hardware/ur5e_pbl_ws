@@ -29,6 +29,14 @@
     {
       "file": "Universal_Robots_ROS2_Driver/ur_robot_driver/launch/ur_control.launch.py",
       "change": "headless_mode default false -> true"
+    },
+    {
+      "file": "dh_ag95_gripper_ros2/dh_gripper_driver/src/hardware_interface.cpp",
+      "change": "read gripper_speed_multiplier / gripper_force_multiplier values (upstream used count(), always full force) (ur5e_pbl_ws, 2026-12-09)"
+    },
+    {
+      "file": "dh_ag95_gripper_ros2: dh_ag95.ros2_control.xacro, dh_ag95.urdf.xacro, dh_ag95_control.launch.py",
+      "change": "force_multiplier argument (default 0.5 as before) (ur5e_pbl_ws, 2026-12-09)"
     }
   ]
 }

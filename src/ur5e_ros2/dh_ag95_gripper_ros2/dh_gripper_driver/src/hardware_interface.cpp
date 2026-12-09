@@ -218,14 +218,15 @@ std::vector<hardware_interface::CommandInterface> DHGripperHardwareInterface::ex
 
   command_interfaces.emplace_back(
       hardware_interface::CommandInterface(info_.joints[0].name, "set_gripper_max_velocity", &gripper_speed_));
+  // Upstream used count() here (always 1.0, i.e. full speed/force); read the values.
   gripper_speed_ = info_.hardware_parameters.count("gripper_speed_multiplier") ?
-                       info_.hardware_parameters.count("gripper_speed_multiplier") :
+                       stod(info_.hardware_parameters["gripper_speed_multiplier"]) :
                        1.0;
 
   command_interfaces.emplace_back(
       hardware_interface::CommandInterface(info_.joints[0].name, "set_gripper_max_effort", &gripper_force_));
   gripper_force_ = info_.hardware_parameters.count("gripper_force_multiplier") ?
-                       info_.hardware_parameters.count("gripper_force_multiplier") :
+                       stod(info_.hardware_parameters["gripper_force_multiplier"]) :
                        1.0;
 
   command_interfaces.emplace_back(

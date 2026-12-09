@@ -129,6 +129,22 @@ ros2 launch ur5e_ag95_moveit_config real.launch.py cameras:=false     # 카메�
 - 바뀐 파일: `scene.py`(`BUFFERS`, `PALLET`, `PALLET_YAW`, 왼쪽 테이블), `pick_demo.py`(기본값), `packing_eval.py`(기본 파렛트),
   `robot.urdf`, `ag95_cell.xacro`, `config/real/scene.yaml`(충돌 박스 9개로 재생성), README.
 
+## 7-2. AG95 그리퍼 연결 (2026-12-09 추가)
+
+- `real.launch.py gripper:=dh`로 DH 드라이버(`/gripper` 네임스페이스, 자체 controller manager)와 브리지(`scripts/ag95_bridge.py`)를 함께 띄운다.
+  `gripper:=mock`은 같은 구성에 DH 모의 하드웨어를 쓴다(장치 없이 시험).
+- 브리지는 `pick_demo`·MoveIt이 쓰는 시뮬레이션 인터페이스를 그대로 제공한다:
+  `/gripper_controller/follow_joint_trajectory`(`ag95_left_outer_knuckle_joint`, 0~0.93 rad), `/joint_states`, `/gripper/opening`(m).
+- **각도 의미가 다르다**: 시뮬레이션 각도는 링크 기구학(간격과 비선형, `pbl_task.gripper` 표), DH 각도는 위치 레지스터 0~1000을 0~0.93 rad로 바꾼 것(간격과 선형, 1000 = 95 mm 열림).
+  브리지가 간격을 거쳐 양방향으로 변환한다. 목표에 닿거나 손가락이 멈추면(물체에 막힘) 목표 완료로 본다.
+- **DH 드라이버 버그 수정**: `gripper_force_multiplier`·`gripper_speed_multiplier`를 `count()`로 읽어 항상 1.0(최대 힘 100 %)이었다. 값을 읽게 고치고
+  `force_multiplier` 인수를 추가했다(`UPSTREAMS.json` 기록). `real.launch.py` 기본 `gripper_force:=0.25`(레지스터 40 %). 실물로 600 g H 물체와 F 물체에 맞춰 조정한다.
+- 모의 하드웨어 시험: 모델 0 / 0.465 / 0.93 / 0.2 rad → 간격 95.0 / 52.2 / 1.7 / 78.2 mm, 상태가 같은 모델 각도로 돌아옴, MoveIt에 `gripper_controller` 등록.
+- **실물 연결 전에 할 일(sudo)**: USB-RS485 어댑터 연결 → `udevadm info --name=/dev/ttyUSB0 --attribute-walk | grep serial` →
+  `/etc/udev/rules.d/99-dh-ag95-gripper.rules`에 serial로 `/dev/robot/dh_ag95_gripper` 규칙 → `sudo udevadm control --reload-rules`, USB 재연결 →
+  `sudo usermod -aG dialout $USER` 후 다시 로그인. 드라이버는 시작할 때 손가락을 움직일 수 있으니 주변을 비운다.
+- 실물에서 확인할 것: 명령 간격과 실제 간격(캘리퍼스) 비교 → 필요하면 `STROKE`·`gripper.py` 표 수정, 파지력.
+
 ## 8. 검증 기록
 
 - 실물 캘리브레이션 모델과 시뮬레이션 모델의 `ag95_grasp_link` FK 비교(무작위 200자세): 평균 2.4 mm, 최대 4.3 mm. `scan`: 1 mm 이하.
