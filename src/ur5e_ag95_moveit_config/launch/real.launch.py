@@ -83,6 +83,9 @@ def start(context):
                     'depth_module.depth_profile': cam['depth_profile'],
                     'align_depth.enable': True,
                     'enable_gyro': False, 'enable_accel': False,
+                    # The node opens both IR streams by default (848x480 at 30 fps); next to
+                    # 15 fps depth they never deliver and spam "Frames didn't arrive". Unused.
+                    'enable_infra1': False, 'enable_infra2': False,
                     'pointcloud.enable': False,
                 }]))
         actions.append(ExecuteProcess(
@@ -92,7 +95,9 @@ def start(context):
         if arg('perception').lower() == 'true':
             actions.append(Node(package='pbl_perception', executable='object_estimator', output='screen',
                                 parameters=[{'sim_depth_noise': False, 'detector': 'depth',
-                                             'debug_image': camera_view}]))
+                                             'debug_image': camera_view,
+                                             # The real deck carries no 15 mm staging board.
+                                             'table_z': float(arg('table_z'))}]))
             if camera_view:
                 # One window: both cameras live with the detections drawn on them.
                 actions.append(Node(package='rqt_image_view', executable='rqt_image_view',
@@ -171,6 +176,10 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_view', default_value='true',
                               description='with cameras: one image window (all cameras, colour + depth; '
                                           'with perception:=true the perception window)'),
+        DeclareLaunchArgument('table_z', default_value='-0.015',
+                              description='with perception: world Z of the surface the objects stand on (m). '
+                                          'Real deck -0.015 (measured -0.0166 at the scan pose, 2026-12-11); '
+                                          'the simulation has a staging board at 0'),
         DeclareLaunchArgument('perception', default_value='false',
                               description='with cameras: depth object estimator and its camera window'),
         OpaqueFunction(function=start)])

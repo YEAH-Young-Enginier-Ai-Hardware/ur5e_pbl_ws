@@ -265,8 +265,11 @@ class ObjectEstimator(Node):
         last = self.last
         if last is None:
             title = 'camera (live) - no detection yet, call /pbl/perception/detect'
-            right = debug_view.placeholder(colour.shape, ['depth processing',
-                                                         'shown after the first /pbl/perception/detect'])
+            # Until the first detection: the live depth, so a missing or wrong depth stream shows.
+            frame = self.frames[-1]
+            right = debug_view.live_height_panel(frame['depth'], intrinsics, rotation, translation,
+                                                 self.params.table_z,
+                                                 'depth (live) - processing shown after /pbl/perception/detect')
             estimates = []
         else:
             estimates = last['estimates']

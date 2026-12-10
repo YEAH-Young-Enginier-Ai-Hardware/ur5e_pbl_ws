@@ -183,6 +183,23 @@ def front_panel(colour_bgr, stickers, zoom_centre, size, status=''):
     return np.hstack((left, right))
 
 
+def live_height_panel(depth, intrinsics, rotation, translation, table_z, title=''):
+    """Live depth as height above table_z (same colours as cv_panel); grey where depth is missing."""
+    fx, fy, cx, cy = intrinsics
+    rows, cols = depth.shape
+    u, v = np.meshgrid(np.arange(cols), np.arange(rows))
+    camera = np.stack(((u - cx) * depth / fx, (v - cy) * depth / fy, depth), axis=-1)
+    height = (camera @ np.asarray(rotation).T + np.asarray(translation))[..., 2] - table_z
+    valid = depth > 0
+    scale = np.clip(height / HEIGHT_RANGE, 0, 1)
+    image = cv2.applyColorMap((scale * 255).astype(np.uint8), cv2.COLORMAP_VIRIDIS)
+    image[~valid] = (60, 60, 60)
+    banner(image, [title or 'depth (live)',
+                   f'colour: height above table 0-{HEIGHT_RANGE * 1000:.0f} mm  grey: no depth  '
+                   f'valid {valid.mean() * 100:.0f}%'])
+    return image
+
+
 def placeholder(shape, lines):
     image = np.full(shape, 40, np.uint8)
     for i, line in enumerate(lines):

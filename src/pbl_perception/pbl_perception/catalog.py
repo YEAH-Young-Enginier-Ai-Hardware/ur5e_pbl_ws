@@ -63,7 +63,11 @@ PROFILE_ANGLES = np.radians(np.arange(180.))
 # points): a B5's 94 mm diagonal measures 88-91 mm. Templates are therefore
 # rounded with this radius (the shape shrunk by it, then grown back by a
 # circle). Without it B5 read as B2 (90 mm diagonal) in 7 of 25 cases.
-CORNER_RADIUS = .005
+# 10 mm since 2026-12-11: the real D435i rounds the corners more than the
+# simulation; with 5 mm a real B6 (60 x 60 x 110) matched C3 (72 x 110). Sim,
+# 100 scenes: 100 % at default noise for 5 and 10 mm; noise x3, 1 frame:
+# codes 89.5 % (5 mm) -> 90.5 % (10 mm).
+CORNER_RADIUS = .010
 
 
 def width_profile(code, angles=PROFILE_ANGLES, corner=None):

@@ -13,3 +13,6 @@ MUJOCO_LOG.TXT
 # (made by src/pbl_cell/tools/table_meshes.py); stl/table/Table_Plus.step is kept.
 Table_Plus.stl
 Table_Plus_Front_D435i.stl
+
+# Captured real-camera snapshots (src/pbl_perception/tools/real_snapshot.py)
+data/
