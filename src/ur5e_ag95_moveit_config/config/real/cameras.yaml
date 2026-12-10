@@ -13,7 +13,10 @@ cameras:
     color_profile: 640x360x15
     depth_profile: 640x360x15
     parent: d435_mount
-    optical_pose: {xyz: [0.0, 0.0, 0.0], quat_xyzw: [0.0, 0.0, 0.0, 1.0]}
+    # The real wrist D435i is mounted turned 180 deg about its optical axis relative to
+    # the CAD/simulation model (2026-12-11: a cylinder farthest from the robot showed up
+    # nearest in RViz). Quaternion (0, 0, 1, 0) = 180 deg about the optical Z axis.
+    optical_pose: {xyz: [0.0, 0.0, 0.0], quat_xyzw: [0.0, 0.0, 1.0, 0.0]}
   front:
     serial: '243622071580'
     namespace: front_camera

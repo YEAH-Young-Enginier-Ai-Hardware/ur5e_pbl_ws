@@ -86,6 +86,12 @@ def start(context):
                     # The node opens both IR streams by default (848x480 at 30 fps); next to
                     # 15 fps depth they never deliver and spam "Frames didn't arrive". Unused.
                     'enable_infra1': False, 'enable_infra2': False,
+                    # Set every start: the camera keeps option values across node restarts
+                    # (a manual 20000 us exposure left over from a test made black tops read
+                    # 16 mm low, 2026-12-11).
+                    'depth_module.enable_auto_exposure': True,
+                    'depth_module.emitter_enabled': 1,
+                    'depth_module.laser_power': 150.0,
                     'pointcloud.enable': False,
                 }]))
         actions.append(ExecuteProcess(

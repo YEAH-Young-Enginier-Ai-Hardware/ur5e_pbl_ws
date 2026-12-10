@@ -206,7 +206,11 @@ class Stored:
 
 class PickDemo(Node):
     def __init__(self):
-        super().__init__('pbl_pick_demo')
+        super().__init__(getattr(self, 'NODE_NAME', 'pbl_pick_demo'))
+        # Surface the objects (and the buffers) stand on. Simulation: the 15 mm staging
+        # board at 0. Real cell: the bare deck, -0.015 (pass table_z:=-0.015).
+        global TABLE_Z
+        TABLE_Z = float(self.declare_parameter('table_z', TABLE_Z).value)
         self.max_picks = int(self.declare_parameter('max_picks', 30).value)
         self.place_mode = self.declare_parameter('place', 'pallet').value
         if self.place_mode == 'bin':   # older name

@@ -9,7 +9,7 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        ('share/' + package_name + '/launch', ['launch/sim_pick.launch.py']),
+        ('share/' + package_name + '/launch', ['launch/sim_pick.launch.py', 'launch/real_pick.launch.py']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -20,6 +20,7 @@ setup(
     entry_points={
         'console_scripts': [
             'pick_demo = pbl_task.pick_demo:main',
+            'real_pick = pbl_task.real_pick:main',
         ],
     },
 )

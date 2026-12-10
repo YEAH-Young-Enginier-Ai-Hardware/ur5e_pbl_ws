@@ -114,6 +114,24 @@ ros2 service call /pbl/perception/detect std_srvs/srv/Trigger '{}'   # perceptio
 - RViz 카메라 패널은 Reliability Policy를 **Best Effort**로 둔다.
 - 처음 움직일 때는 펜던트 속도 10~20%, RViz Velocity/Accel Scaling 0.1. Goal State `scan`으로 Plan, 경로를 눈으로 확인한 뒤 Execute.
 
+### 목표 물체 집기 (`real_pick`)
+
+`real.launch.py perception:=true`(집기는 `gripper:=dh`도)를 띄운 상태에서, 로봇이 `scan` 자세로 가서 인식한 뒤
+목표 물체 하나로 간다. 시뮬레이션에서 검증한 `pick_demo`의 동작(파지 계획, 집기, 제자리 놓기, 실패 복구)을 그대로 쓴다.
+기본 속도는 15 %(직선 이동 10 %)다. 펜던트 비상정지에 손을 두고 실행한다.
+
+```bash
+ros2 launch pbl_task real_pick.launch.py target:=B6               # 접근: 물체 위 10 cm까지 가서 3초 뒤 복귀 (그리퍼 불필요)
+ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=pick    # 집기: 내려가 잡고 간격 확인, 들어 올려 3초 뒤 제자리에 놓음
+```
+
+`target`을 비우면 잡을 수 있는 물체 중 가장 높은 것을 고른다. 인식된 물체에 목표가 없으면 움직이지 않고 끝난다.
+실물 상판에는 작업대 판이 없어서 `table_z:=-0.015`가 기본이다(`pick_demo`도 같은 파라미터를 받는다, 시뮬레이션 기본 0).
+
+손목 D435i는 실물에서 CAD보다 광축 기준 180° 돌아가 장착되어 있다(`config/real/cameras.yaml`의 `optical_pose`, 2026-12-11).
+카메라 노드는 시작할 때마다 자동 노출·레이저 150을 다시 설정한다. 장치는 노드를 다시 띄워도 이전 설정을 유지하고,
+남아 있던 수동 노출(20000 µs) 때문에 검은 물체 윗면이 16 mm 낮게 측정된 적이 있다.
+
 ### 문제 해결
 
 | 증상 | 원인과 조치 |

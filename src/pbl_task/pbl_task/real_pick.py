@@ -1,0 +1,134 @@
+"""Real cell: detect from the scan pose and go for one target object.
+
+    mode:=approach  move the gripper above the target (APPROACH m over the grasp pose),
+                    hold there, return to the scan pose. No descent and no gripper needed:
+                    checks that the detection lines up with the robot.
+    mode:=pick      open, descend, close, check the finger gap, lift, hold, put it back
+                    where it was, return to the scan pose (needs the gripper, gripper:=dh).
+
+    target:=B6      catalog code to go for; empty: the first object that can be grasped
+                    (tallest first).
+
+It reuses PickDemo's motions (scan, plan_grasp, pick, place 'back', recover), so the
+real robot runs exactly the steps tested in the simulation. Needs real.launch.py with
+perception:=true (and gripper:=dh for mode pick) running.
+"""
+import math
+import time
+
+import numpy as np
+import rclpy
+from rclpy.time import Time
+
+from . import pick_demo as pd
+from .pick_demo import APPROACH, SCAN_JOINTS, Failure, PickDemo, tool_pose
+
+
+class RealPick(PickDemo):
+    NODE_NAME = 'pbl_real_pick'
+
+    def __init__(self):
+        super().__init__()
+        self.mode = self.declare_parameter('mode', 'approach').value
+        self.target = str(self.declare_parameter('target', '').value).upper()
+        self.hold_seconds = float(self.declare_parameter('hold', 3.).value)
+        if self.mode not in ('approach', 'pick'):
+            raise ValueError(f"mode must be 'approach' or 'pick', not {self.mode!r}")
+        self.label_camera = self.wrist_camera = None   # no sticker reading here
+
+    def wait_for_servers(self):
+        if self.mode == 'pick':
+            return super().wait_for_servers()
+        # approach: the gripper action is not needed
+        hand, self.hand = self.hand, None
+        try:
+            checks = [(c.srv_name, c.service_is_ready) for c in (self.detect, self.ik, self.cartesian, self.scene)]
+            checks += [(c._action_name, c.server_is_ready) for c in (self.move, self.execute)]
+            checks.append(('/joint_states', lambda: all(n in self.joints for n in pd.ARM_JOINTS)))
+            started = time.monotonic()
+            while True:
+                missing = [name for name, ready in checks if not ready()]
+                if not missing:
+                    return
+                if time.monotonic() - started > self.startup_timeout:
+                    raise RuntimeError('not available: ' + ', '.join(missing))
+                rclpy.spin_once(self, timeout_sec=.1)
+        finally:
+            self.hand = hand
+
+    def tcp_position(self):
+        t = self.tf.lookup_transform(pd.WORLD, pd.TCP, Time()).transform.translation
+        return np.array([t.x, t.y, t.z])
+
+    def run(self):
+        self.wait_for_servers()
+        self.get_logger().info(f'real pick: mode {self.mode}, target {self.target or "any"}, '
+                               f'table_z {pd.TABLE_Z:+.3f} m, speed {self.speed}')
+        objects = self.scan()
+        for o in objects:
+            self.get_logger().info(f'  seen {o.code} {"accepted" if o.accepted else "REJECTED " + o.reason} at '
+                                   f'({o.pose.position.x:.3f}, {o.pose.position.y:.3f}), height {o.height * 1000:.0f} mm')
+        candidates = [o for o in objects if o.accepted and (not self.target or o.code == self.target)]
+        if not candidates:
+            self.get_logger().error(f'no accepted {self.target or "object"} in view')
+            return False
+        grasp, reasons = None, []
+        for obj in sorted(candidates, key=lambda o: -o.height):
+            grasp, reason = self.plan_grasp(obj, objects)
+            if grasp is not None:
+                break
+            reasons.append(f'{obj.code}: {reason}')
+        if grasp is None:
+            self.get_logger().error('no graspable target: ' + '; '.join(reasons))
+            return False
+        obj = grasp.obj
+        x, y = obj.pose.position.x, obj.pose.position.y
+        self.get_logger().info(f'target {obj.code} at ({x:.3f}, {y:.3f}), closing yaw {math.degrees(grasp.yaw):+.0f} deg, '
+                               f'grasp TCP height {grasp.tcp_z:.3f} m, finger opening {obj.grasp_width * 1000:.0f} mm')
+        try:
+            if self.mode == 'approach':
+                above = tool_pose(x, y, grasp.tcp_z + APPROACH, grasp.yaw)
+                try:
+                    self.straight(above, True, f'move above {obj.code}', self.speed, max_duration=20.)
+                except Failure as error:
+                    self.get_logger().info(f'{error}; planning instead')
+                    self.move_to(grasp.above_joints, f'move above {obj.code}')
+                self.pause(.5)
+                tcp = self.tcp_position()
+                want = np.array([x, y, grasp.tcp_z + APPROACH])
+                self.get_logger().info(f'above {obj.code}: TCP {np.round(tcp, 3).tolist()} m, target '
+                                       f'{np.round(want, 3).tolist()} m, error {np.round((tcp - want) * 1000, 1).tolist()} mm. '
+                                       f'Check by eye that the gripper is centred over the object and its fingers '
+                                       f'close across the narrow side; holding {self.hold_seconds:.0f} s')
+                self.pause(self.hold_seconds)
+            else:
+                self.pick(grasp)
+                self.get_logger().info(f'lifted {obj.code}; holding {self.hold_seconds:.0f} s')
+                self.pause(self.hold_seconds)
+                self.place(grasp, 'back')
+        except Failure as error:
+            self.get_logger().error(f'{obj.code}: {error}')
+            if self.mode == 'pick':
+                self.recover(grasp)
+            else:
+                self.move_to(SCAN_JOINTS, 'return to scan pose')
+            return False
+        self.move_to(SCAN_JOINTS, 'return to scan pose')
+        self.get_logger().info(f'done: {self.mode} {obj.code}')
+        return True
+
+
+def main():
+    rclpy.init()
+    node = RealPick()
+    try:
+        node.run()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()
