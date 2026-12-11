@@ -22,6 +22,8 @@ Output
                           front_view is true): the fixed mast camera with the
                           sticker detections, whole and zoomed on the inspection
                           area, and the pick demo's /pbl/labels/status line.
+                          Top right: the pick demo's /pbl/refill signal for the
+                          operator (green REFILL OK / red WAIT), once it publishes.
                           See debug_view.py.
 Service
   /pbl/perception/detect  std_srvs/Trigger. Hold the camera still (e.g. at the
@@ -39,10 +41,10 @@ import rclpy
 from geometry_msgs.msg import Point
 from pbl_interfaces.msg import DetectedObject, DetectedObjectArray
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
-from std_msgs.msg import ColorRGBA, Header, String
+from std_msgs.msg import Bool, ColorRGBA, Header, String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
@@ -138,6 +140,9 @@ class ObjectEstimator(Node):
         self.create_service(Trigger, '/pbl/perception/detect', self.on_detect)
         if self.debug_image:
             self.debug_pub = self.create_publisher(Image, '/pbl/perception/debug_image', 2)
+            self.refill = None   # pick demo's refill signal (None: not running)
+            self.create_subscription(Bool, '/pbl/refill', lambda message: setattr(self, 'refill', message.data),
+                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
             self.create_subscription(Image, colour_topic, self.on_colour, qos_profile_sensor_data)
         if self.front_view:
             keep = lambda key: lambda message: self.front.__setitem__(key, message)
@@ -286,6 +291,8 @@ class ObjectEstimator(Node):
         both = np.hstack((left, right))
         if self.front_view:
             both = np.vstack((both, self.front_row((left.shape[1], left.shape[0]))))
+        if self.refill is not None:
+            debug_view.refill_badge(both, self.refill)
         both = np.ascontiguousarray(both)
         self.debug_pub.publish(Image(header=image.header, height=both.shape[0], width=both.shape[1],
                                      encoding='bgr8', step=both.shape[1] * 3, data=both.tobytes()))

@@ -38,6 +38,14 @@ flow:=sort (default, needs read_labels) runs in two phases:
            of the pallet first (packing.plan).
 flow:=direct puts every object onto the pallet as it comes.
 
+Refill signal (/pbl/refill, std_msgs/Bool, latched; team rule 2026-12-11, docs/PROJECT_RULES.md):
+  True   "REFILL OK": an object picked from the table has just been carried over
+         the pallet or a buffer. The operator puts one new object anywhere on the
+         table now, while the robot is at the far side.
+  False  "WAIT": the robot is heading back to the table (scan pose, putting an
+         object back) or has not left it yet. Hands off the table.
+  The table stays free for at least refill_window seconds after each True.
+
 Pallet (packing.py): the team's 300 x 200 mm deck without walls, no height
 limit, up to three layers (max_layers). A height map gives each object the lowest free spot that keeps the
 rules (H and '?' on the deck, nothing on F or '?', 80 % support, room for the
@@ -65,8 +73,9 @@ from pbl_interfaces.msg import DetectedObjectArray
 from pbl_perception.catalog import CATALOG
 from rclpy.action import ActionClient
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64, String
+from std_msgs.msg import Bool, Float64, String
 from rclpy.time import Time
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformListener
@@ -216,6 +225,7 @@ class PickDemo(Node):
         if self.place_mode == 'bin':   # older name
             self.place_mode = 'pallet'
         pallet = self.declare_parameter('pallet', list(PALLET)).value
+        self.pallet_area = tuple(float(v) for v in pallet)   # x_min, x_max, y_min, y_max
         pallet_top = float(self.declare_parameter('pallet_top', PALLET_TOP).value)
         max_layers = int(self.declare_parameter('max_layers', 3).value)
         self.wrist_labels = bool(self.declare_parameter('wrist_labels', True).value)
@@ -245,7 +255,7 @@ class PickDemo(Node):
         self.inspection_centre = np.array(self.declare_parameter('inspection_centre', [.84, 0., .30]).value)
         # Views in front of the fixed camera: the bottom, then each quarter turn of the wrist
         # brings another side up (4: up to 270 deg of wrist_3; fewer spares the wrist cables).
-        self.inspect_views = max(1, min(4, int(self.declare_parameter('inspect_views', 4).value)))
+        self.inspect_views = max(0, min(4, int(self.declare_parameter('inspect_views', 4).value)))   # 0: no inspection
         self.wrist_speed = float(self.declare_parameter('wrist_speed', 3.).value)   # rad/s, inspection turns
         arm_action = self.declare_parameter('arm_action', '/arm_controller/follow_joint_trajectory').value
         self.joints = {}
@@ -289,6 +299,14 @@ class PickDemo(Node):
         self.known = []      # [x, y, label] read by inspection of objects that were put back
         # One line per step of the label reading, shown in the camera window.
         self.label_status = self.create_publisher(String, '/pbl/labels/status', 10)
+        # Refill signal for the operator (see the module docstring). Latched, so a window
+        # started later still shows the current state.
+        self.refill_window = float(self.declare_parameter('refill_window', 3.).value)
+        self.refill_pub = self.create_publisher(
+            Bool, '/pbl/refill', QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.refill_since = None     # monotonic time of the last REFILL OK while it holds
+        self.refill_pending = False  # the held object came off the table and has not been signalled yet
+        self.refill_pub.publish(Bool(data=False))
 
     # ---- plumbing -------------------------------------------------------
     def on_joints(self, message):
@@ -376,6 +394,8 @@ class PickDemo(Node):
         return [solution[name] for name in ARM_JOINTS]
 
     def move_to(self, joints, what, scaling=None, attempts=PLAN_ATTEMPTS, planning_time=10.):
+        if list(joints) == SCAN_JOINTS:   # the scan pose is above the table
+            self.refill_off()
         goal = MoveGroup.Goal()
         request = goal.request
         request.group_name = GROUP
@@ -544,6 +564,26 @@ class PickDemo(Node):
 
     def status(self, line):
         self.label_status.publish(String(data=line))
+
+    # ---- refill signal --------------------------------------------------
+    def refill_on(self, code):
+        """The object taken from the table is over the pallet or a buffer: the operator may refill."""
+        self.refill_pending = False
+        self.refill_since = time.monotonic()
+        self.refill_pub.publish(Bool(data=True))
+        self.get_logger().info(f'REFILL OK: {code} has left the table, put one new object on it')
+        self.status(f'REFILL OK ({code} left the table)')
+
+    def refill_off(self, why='going back to the table'):
+        """Before the arm heads for the table: keep it free refill_window s after REFILL OK, then WAIT."""
+        if self.refill_since is None:
+            return
+        left = self.refill_window - (time.monotonic() - self.refill_since)
+        if left > 0:
+            self.pause(left)
+        self.refill_since = None
+        self.refill_pub.publish(Bool(data=False))
+        self.get_logger().info(f'REFILL WAIT: {why}, hands off the table')
 
     def prelabel(self, obj):
         for x, y, label, *_ in self.prelabels + self.known:
@@ -948,6 +988,8 @@ class PickDemo(Node):
 
     def put_down(self, grasp, spot, yaws, floor, where=None):
         obj = grasp.obj
+        if where == 'back':
+            self.refill_off(f'putting {obj.code} back on the table')
         # The object's bottom sits grasp.tcp_z below the TCP (it stood on the table at Z 0).
         place_z = floor + .003 + grasp.tcp_z - TABLE_Z
         above_z = max(place_z + APPROACH, self.carry_height(grasp, where))
@@ -1013,6 +1055,8 @@ class PickDemo(Node):
         gap = self.settled_opening()
         if abs(gap - obj.grasp_width) > GAP_TOLERANCE:
             raise Failure(f'{obj.code} was lost while carrying it (finger gap {1000 * gap:.0f} mm)')
+        if self.refill_pending and where in ('pallet', 'N', 'F'):
+            self.refill_on(obj.code)
         # Collision-checked down to 2 cm above the spot: the gripper body or the wrist camera
         # bracket must not touch the stacks beside it (finger clearance alone does not cover
         # them). The last 2 cm are not: there the held object comes within 3 mm of what it
@@ -1203,6 +1247,7 @@ class PickDemo(Node):
             label, how = '-', 'labels off'
             try:
                 self.pick(grasp)
+                self.refill_pending = True   # off the table: REFILL OK once it is carried away
                 if self.label_camera is not None:
                     label, how, grasp = self.read_label(grasp, objects)
                     self.status(f'{obj.code}: label {label} ({how})')
@@ -1231,6 +1276,7 @@ class PickDemo(Node):
                     self.get_logger().info(f'{obj.code} (F): straight onto the top layer of the pallet')
                 x, y, yaw, spot = self.place(grasp, where, label if label != '-' else None, upper=upper, min_layer=top)
             except Failure as error:
+                self.refill_pending = False
                 self.skip(obj, str(error))
                 if label not in ('-', None):   # put back where it was: no need to inspect it again
                     self.known.append((obj.pose.position.x, obj.pose.position.y, label))
@@ -1247,6 +1293,7 @@ class PickDemo(Node):
                 done.append(f'{obj.code}:{label}')
             self.get_logger().info(f'placed {obj.code} ({label}) in {AREA_NAMES.get(where, "its old spot")} '
                                    f'at ({x:.3f}, {y:.3f}) in {time.monotonic() - started:.1f} s')
+        self.refill_off('sorting is over')
         return done
 
     def stored_at(self, grasp, label, x, y, yaw, name):

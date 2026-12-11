@@ -63,6 +63,16 @@ def banner(image, lines):
         text(image, line, (6, 18 + 18 * i))
 
 
+def refill_badge(image, refill):
+    """Operator's refill signal in the top-right corner: True REFILL OK (green), False WAIT (red)."""
+    line, colour = ('REFILL OK - put 1 object on the table', (40, 170, 40)) if refill else \
+        ('WAIT - hands off the table', (40, 40, 200))
+    (width, height), _ = cv2.getTextSize(line, FONT, .8, 2)
+    x0 = image.shape[1] - width - 24
+    cv2.rectangle(image, (x0, 0), (image.shape[1], height + 24), colour, -1)
+    cv2.putText(image, line, (x0 + 12, height + 12), FONT, .8, (255, 255, 255), 2, cv2.LINE_AA)
+
+
 def camera_panel(colour_bgr, estimates, intrinsics, rotation, translation, workspace=None,
                  table_z=0., title=''):
     """Colour image with the estimates drawn through the current camera pose."""

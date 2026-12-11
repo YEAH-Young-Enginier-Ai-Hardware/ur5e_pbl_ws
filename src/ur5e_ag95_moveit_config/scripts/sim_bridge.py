@@ -2,7 +2,8 @@
 
 Layout feed: plays the operator too. Each time an object leaves the staging
 table and comes to rest elsewhere (bin, buffer), the next waiting object is
-put on a free spot of the table, until the 18-object set is used up.
+put on a free spot of the table, until the 18-object set is used up. While the
+pick demo publishes /pbl/refill, it refills only on REFILL OK (True).
 """
 import argparse
 import math
@@ -20,10 +21,11 @@ from moveit_msgs.msg import AttachedCollisionObject, CollisionObject, PlanningSc
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.task import Future
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
-from std_msgs.msg import Float64, String
+from std_msgs.msg import Bool, Float64, String
 from trajectory_msgs.msg import JointTrajectoryPoint
 
 sys.path.insert(0,get_package_share_directory('pbl_cell'))
@@ -109,6 +111,12 @@ class Bridge(Node):
             self.arrivals=random.Random(f'{seed}:arrivals')
             self.feed_due=None
             self.feed_pub=self.create_publisher(String,'/pbl/sim/feed',10)
+            # The pick demo's refill signal (team rule 2026-12-11): refill only while it says
+            # REFILL OK. None (no pick demo running): the old rule, once an object is at rest
+            # off the table.
+            self.refill=None
+            self.create_subscription(Bool,'/pbl/refill',lambda m:setattr(self,'refill',m.data),
+                                     QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL))
             self.create_timer(.5,self.feed_step)
             self.get_logger().info(f'feed: {len(initial)} objects on the table, {len(self.queue)} waiting')
 
@@ -249,8 +257,10 @@ class Bridge(Node):
             dof=self.model.jnt_dofadr[self.model.joint(name+'_free').id]
             if name not in held and np.linalg.norm(self.data.qvel[dof:dof+3])<.01:
                 outside+=1  # at rest in the bin, a buffer or on the floor
+            elif name in held and self.refill:
+                outside+=1  # carried over the pallet or a buffer: REFILL OK
         active=len(self.objects)-len(self.parked)
-        if active-outside>=self.in_play:
+        if self.refill is False or active-outside>=self.in_play:
             self.feed_due=None
             return
         now=time.monotonic()

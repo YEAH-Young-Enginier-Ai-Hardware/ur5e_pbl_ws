@@ -433,7 +433,8 @@ def build(batch, seed, feed_set='all'):
         quat = (math.cos(yaw / 2), 0, 0, math.sin(yaw / 2))
         body = add(world, 'body', name=name, pos=vec((x,y,z)), quat=vec(quat))
         add(body, 'freejoint', name=name+'_free')
-        shape = dict(name=name+'_shape', mass='.6' if label=='H' else '.25',
+        # No weights inside, H included (team rule 2026-12-11): every object 250 g.
+        shape = dict(name=name+'_shape', mass='.25',
                      material='pla_'+pla_colour(seed, name))
         if kind=='B':
             add(body,'geom',**shape,type='box',size=vec(v/2 for v in dims))
