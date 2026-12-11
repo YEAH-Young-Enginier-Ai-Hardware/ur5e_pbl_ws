@@ -16,7 +16,13 @@ cameras:
     # The real wrist D435i is mounted turned 180 deg about its optical axis relative to
     # the CAD/simulation model (2026-12-11: a cylinder farthest from the robot showed up
     # nearest in RViz). Quaternion (0, 0, 1, 0) = 180 deg about the optical Z axis.
-    optical_pose: {xyz: [0.0, 0.0, 0.0], quat_xyzw: [0.0, 0.0, 1.0, 0.0]}
+    # Temporary hand-measured correction until the hand-eye result (2026-12-11): hovering
+    # over a detected object, the real object was 30 mm to the robot's left (world +Y) and
+    # 10 mm towards the robot (world -X) of the gripper; after correcting that, 10 mm more
+    # to the left. In this frame at the scan pose that is x +40 mm (the long side of the
+    # camera: the colour lens sits off the housing centre, where the CAD model put it) and
+    # y -10 mm.
+    optical_pose: {xyz: [0.040, -0.010, 0.0], quat_xyzw: [0.0, 0.0, 1.0, 0.0]}
   front:
     serial: '243622071580'
     namespace: front_camera

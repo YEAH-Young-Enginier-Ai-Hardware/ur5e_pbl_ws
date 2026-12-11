@@ -5,6 +5,11 @@
                     checks that the detection lines up with the robot.
     mode:=pick      open, descend, close, check the finger gap, lift, hold, put it back
                     where it was, return to the scan pose (needs the gripper, gripper:=dh).
+    mode:=hover     move down until the finger tips are `clearance` (default 0.02 m) above
+                    the object's top, centred on the detected position, and STAY there
+                    (the node ends, the arm does not return). For measuring by hand how far
+                    the gripper centre is from the real object centre (camera calibration).
+                    The next run starts from the scan pose again. No gripper needed.
 
     target:=B6      catalog code to go for; empty: the first object that can be grasped
                     (tallest first).
@@ -20,6 +25,7 @@ import numpy as np
 import rclpy
 from rclpy.time import Time
 
+from . import gripper
 from . import pick_demo as pd
 from .pick_demo import APPROACH, SCAN_JOINTS, Failure, PickDemo, tool_pose
 
@@ -32,8 +38,9 @@ class RealPick(PickDemo):
         self.mode = self.declare_parameter('mode', 'approach').value
         self.target = str(self.declare_parameter('target', '').value).upper()
         self.hold_seconds = float(self.declare_parameter('hold', 3.).value)
-        if self.mode not in ('approach', 'pick'):
-            raise ValueError(f"mode must be 'approach' or 'pick', not {self.mode!r}")
+        self.clearance = float(self.declare_parameter('clearance', .02).value)
+        if self.mode not in ('approach', 'pick', 'hover'):
+            raise ValueError(f"mode must be 'approach', 'pick' or 'hover', not {self.mode!r}")
         self.label_camera = self.wrist_camera = None   # no sticker reading here
 
     def wait_for_servers(self):
@@ -86,6 +93,28 @@ class RealPick(PickDemo):
         self.get_logger().info(f'target {obj.code} at ({x:.3f}, {y:.3f}), closing yaw {math.degrees(grasp.yaw):+.0f} deg, '
                                f'grasp TCP height {grasp.tcp_z:.3f} m, finger opening {obj.grasp_width * 1000:.0f} mm')
         try:
+            if self.mode == 'hover':
+                top = obj.pose.position.z
+                # lowest finger point below the TCP over the whole stroke (open or closed)
+                lowest = float(max(gripper._TIP))
+                hover_z = top + self.clearance + lowest
+                above = tool_pose(x, y, max(hover_z, grasp.tcp_z) + APPROACH, grasp.yaw)
+                try:
+                    self.straight(above, True, f'move above {obj.code}', self.speed, max_duration=20.)
+                except Failure as error:
+                    self.get_logger().info(f'{error}; planning instead')
+                    self.move_to(grasp.above_joints, f'move above {obj.code}')
+                self.straight(tool_pose(x, y, hover_z, grasp.yaw), False, f'lower over {obj.code}')
+                self.pause(.5)
+                tcp = self.tcp_position()
+                self.get_logger().info(
+                    f'STAYING over {obj.code}: finger tips about {self.clearance * 1000:.0f} mm above its top.\n'
+                    f'  detected object centre (world) x {x:.3f} m, y {y:+.3f} m, top {top:.3f} m\n'
+                    f'  gripper TCP now          x {tcp[0]:.3f} m, y {tcp[1]:+.3f} m, z {tcp[2]:.3f} m\n'
+                    f'  fingers close along yaw {math.degrees(grasp.yaw):+.0f} deg (world X = away from the robot base)\n'
+                    f'  Measure how far the real object centre is from the gripper centre: along world X '
+                    f'(+ = away from the robot) and world Y (+ = robot\'s left, towards the pallet table).')
+                return True
             if self.mode == 'approach':
                 above = tool_pose(x, y, grasp.tcp_z + APPROACH, grasp.yaw)
                 try:
