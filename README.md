@@ -127,6 +127,9 @@ ros2 launch pbl_task real_pick.launch.py target:=B6                 # 접근: �
 ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=hover     # 손가락 끝을 윗면 2 cm 위에 두고 정지 (위치 오차 측정)
 ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=pick      # 집기: 내려가 잡고 간격 확인, 들어 올려 3초 뒤 제자리에 놓음
 ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=inspect views:=2   # 잡고 고정 카메라 앞에서 라벨 검사 동작 후 제자리
+ros2 launch pbl_task real_pick.launch.py mode:=pallet_check         # 파렛트 중심·네 모서리 위 5 cm에 차례로 멈춤 (파렛트 위치 확인)
+ros2 launch pbl_task real_pick.launch.py mode:=load count:=1 target:=B6 labels:="B6=H" reset_pallet:=true   # 파렛트 적재
+ros2 launch pbl_task real_pick.launch.py mode:=unwind               # 손목이 꼬인 자세에서 scan 자세로 단계별 복귀
 ```
 
 | 인수 | 기본값 | 설명 |
@@ -138,6 +141,14 @@ ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=inspect views:=2   # �
 | `view_hold` | `2.0` | `inspect`: 방향마다 멈추는 초. 스티커 학습 사진 촬영 때 늘린다 |
 | `wrist_speed` | `0.8` | `inspect`: 손목 회전 속도 (rad/s). 시뮬레이션 값 3.0은 실물 손목이 못 따라가 중단됐다 |
 | `velocity_scaling` / `cartesian_scaling` | `0.15` / `0.1` | 이동 속도 비율 |
+| `count` | `1` | `load`: 이번 실행에서 적재할 개수 (0이면 아무것도 안 함) |
+| `labels` / `label` | (빈 값) / N | `load`: 코드별 라벨(`"B6=H,C3=F"`), 나머지는 `label`. 스티커 검출기가 있고 `views` ≥ 1이면 검사 결과를 쓴다 |
+| `reset_pallet` | `false` | `load`: 저장된 파렛트 상태(`data/real/pallet_state.json`)를 비운다. 실물 파렛트를 비운 뒤 쓴다 |
+
+`load`는 H → N → ? → F, 같은 라벨은 높은 것부터 집어 패킹 규칙에 맞는 자리에 놓고, 놓은 물체를 MoveIt 장면에 등록하며
+파렛트 상태를 저장해 다음 실행에서 이어서 쌓는다. 모든 모드는 시작할 때 `scan` 자세로 가고, 한 번에 못 가면 `unwind`
+단계(팔 세우기 → 손목 → 베이스 → scan)로 간다. **알려진 문제(2026-12-11):** 파렛트가 베이스 바로 옆이라 파렛트 위 IK 해가
+손목이 뒤집힌 팔 배치로 나와, 운반 계획이 실패(MoveIt 99999)하거나 크게 휘돌다 물체를 놓친다(C3). 수정 예정.
 
 `inspect`는 스티커 검출기가 `/front_camera/detections_2d`(`vision_msgs/Detection2DArray`, `class_id` `label_H`/`label_F`,
 점수 0.9 이상이면 판정 신뢰)로 결과를 내보내면 H/F/?/N을 판정하고, 없으면 각 방향에서 멈추기만 한다.

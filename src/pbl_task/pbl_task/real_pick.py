@@ -11,6 +11,21 @@
                     sticker detector publishing on `label_topic` the label is read (H, F,
                     ? or N); without one each view is just held for `view_hold` s (e.g.
                     for taking training images). Needs the gripper (gripper:=dh).
+    mode:=load      load `count` objects onto the pallet, one after the other: scan, pick
+                    (H first, then N, ?, F; tallest first), read the label if a sticker
+                    detector runs (views > 0), otherwise take it from `labels`
+                    ("B6=H,C3=F") or `label` (default N), and put it where the packing
+                    planner says (pallet rules: H on the deck, nothing on F). Each placed
+                    object is added to MoveIt's scene, and the pallet is saved to
+                    `pallet_state` so the next run goes on stacking (reset_pallet:=true
+                    after emptying the real pallet).
+    mode:=unwind    bring the arm back to the scan pose from a wound-up configuration (e.g. a
+                    flipped wrist left by a placement next to the base, which MoveIt then
+                    cannot plan back from in one go): rise, raise the arm upright, set the
+                    wrist joints to the scan values, then the scan pose. load uses the same
+                    steps when its return to the scan pose fails.
+    mode:=pallet_check  hold the gripper 5 cm above the pallet's four corners and centre,
+                    to check by eye that the real pallet stands where the planner thinks.
     mode:=hover     move down until the finger tips are `clearance` (default 0.02 m) above
                     the object's top, centred on the detected position, and STAY there
                     (the node ends, the arm does not return). For measuring by hand how far
@@ -31,7 +46,20 @@ import numpy as np
 import rclpy
 from rclpy.time import Time
 
+import json
+import os
+from dataclasses import asdict
+
+from geometry_msgs.msg import Pose
+from rcl_interfaces.msg import ParameterDescriptor
+from moveit_msgs.msg import CollisionObject, PlanningScene
+from moveit_msgs.srv import ApplyPlanningScene
+from shape_msgs.msg import SolidPrimitive
+
+from pbl_perception.catalog import CATALOG
+
 from . import gripper
+from .packing import Placement
 from . import pick_demo as pd
 from .pick_demo import APPROACH, SCAN_JOINTS, Failure, PickDemo, tool_pose
 
@@ -47,11 +75,26 @@ class RealPick(PickDemo):
         self.clearance = float(self.declare_parameter('clearance', .02).value)
         self.view_hold = float(self.declare_parameter('view_hold', 2.).value)
         self.label_topic = self.declare_parameter('label_topic', '/front_camera/detections_2d').value
-        if self.mode not in ('approach', 'pick', 'hover', 'inspect'):
-            raise ValueError(f"mode must be 'approach', 'pick', 'hover' or 'inspect', not {self.mode!r}")
+        self.count = int(self.declare_parameter('count', 1).value)
+        # 'N' passed through a launch file is YAML for false: accept any type and map it back.
+        raw = self.declare_parameter('label', 'N', ParameterDescriptor(dynamic_typing=True)).value
+        self.default_label = 'N' if raw in (False, None, '') else str(raw).upper()
+        self.code_labels = {}
+        for pair in str(self.declare_parameter('labels', '').value).replace(' ', '').split(','):
+            if '=' in pair:
+                code, lab = pair.split('=', 1)
+                self.code_labels[code.upper()] = lab.upper()
+        self.state_path = os.path.expanduser(str(self.declare_parameter(
+            'pallet_state', os.path.expanduser('~/ur5e_pbl_ws/data/real/pallet_state.json')).value))
+        self.reset_pallet = bool(self.declare_parameter('reset_pallet', False).value)
+        modes = ('approach', 'pick', 'hover', 'inspect', 'load', 'pallet_check', 'unwind')
+        if self.mode not in modes:
+            raise ValueError(f"mode must be one of {modes}, not {self.mode!r}")
+        self.apply_scene = self.create_client(ApplyPlanningScene, '/apply_planning_scene')
+        self.scene_ids = []
         self.label_camera = self.wrist_camera = None   # no sticker reading before the pick
         self.inspect_camera = None
-        if self.mode == 'inspect':
+        if self.mode in ('inspect', 'load'):
             from .labels import LabelCamera
             self.inspect_camera = LabelCamera(self, self.tf, detections=self.label_topic)
 
@@ -69,30 +112,222 @@ class RealPick(PickDemo):
             self.label_camera = None
 
     def wait_for_servers(self):
-        if self.mode in ('pick', 'inspect'):
+        if self.mode in ('pick', 'inspect', 'load'):
             return super().wait_for_servers()
         # approach: the gripper action is not needed
         hand, self.hand = self.hand, None
         try:
-            checks = [(c.srv_name, c.service_is_ready) for c in (self.detect, self.ik, self.cartesian, self.scene)]
+            services = (self.ik, self.cartesian, self.scene) if self.mode == 'unwind' else \
+                (self.detect, self.ik, self.cartesian, self.scene)   # unwind needs no perception
+            checks = [(c.srv_name, c.service_is_ready) for c in services]
             checks += [(c._action_name, c.server_is_ready) for c in (self.move, self.execute)]
             checks.append(('/joint_states', lambda: all(n in self.joints for n in pd.ARM_JOINTS)))
-            started = time.monotonic()
+            started = logged = time.monotonic()
             while True:
                 missing = [name for name, ready in checks if not ready()]
                 if not missing:
                     return
                 if time.monotonic() - started > self.startup_timeout:
-                    raise RuntimeError('not available: ' + ', '.join(missing))
+                    raise RuntimeError('not available: ' + ', '.join(missing) +
+                                       ' (is real.launch.py running, with perception:=true?)')
+                if time.monotonic() - logged > 5.:
+                    self.get_logger().info(f'waiting {time.monotonic() - started:.0f} s for: ' + ', '.join(missing) +
+                                           ' (real.launch.py running?)')
+                    logged = time.monotonic()
                 rclpy.spin_once(self, timeout_sec=.1)
         finally:
             self.hand = hand
+
+    # The simulation checks placed objects against the simulator's scene; on the real cell
+    # they are added to MoveIt only after placing, so that check reported every new one moved.
+    def report_disturbed(self, placed):
+        return
+
+    def go_to_scan(self, what='return to scan pose'):
+        """move_to(scan); if MoveIt cannot plan it in one go, unwind step by step."""
+        try:
+            self.move_to(SCAN_JOINTS, what)
+        except Failure as error:
+            self.get_logger().warning(f'{error}; unwinding step by step')
+            self.unwind()
+
+    def unwind(self):
+        """Rise, raise the arm upright, turn the wrists to the scan values, then the scan pose.
+
+        Each step is a short joint-space plan MoveIt finds easily; the one big move from a
+        flipped wrist next to the base to the scan pose kept passing the forearm through the
+        gripper (real cell, 2026-12-11).
+        """
+        try:
+            self.rise()
+        except Exception as error:   # noqa: BLE001 - already high is fine
+            self.get_logger().info(f'rise skipped: {error}')
+        q = self.arm()
+        upright = [q[0], -math.pi / 2, 0., q[3], q[4], q[5]]
+        wrists = [q[0], -math.pi / 2, 0.] + list(SCAN_JOINTS[3:])
+        turned = [SCAN_JOINTS[0], -math.pi / 2, 0.] + list(SCAN_JOINTS[3:])
+        for joints, what in ((upright, 'unwind: arm upright'), (wrists, 'unwind: wrists to the scan values'),
+                             (turned, 'unwind: base to the scan heading'), (list(SCAN_JOINTS), 'unwind: scan pose')):
+            self.move_to(joints, what)
+        self.get_logger().info('unwound: at the scan pose')
 
     def recover(self, grasp):
         # After an aborted motion the arm is still slowing down; a plan sent at once fails
         # MoveIt's start check (0.01 rad) again and again. Let it come to rest first.
         self.pause(1.5)
         return super().recover(grasp)
+
+    # ---- pallet state and MoveIt scene ---------------------------------------
+    def scene_object(self, name, shape, placement, height, remove=False):
+        obj = CollisionObject(id=name, operation=CollisionObject.REMOVE if remove else CollisionObject.ADD)
+        obj.header.frame_id = pd.WORLD
+        if not remove:
+            x0, y0, x1, y1 = placement.box
+            pose = Pose()
+            pose.position.x, pose.position.y = (x0 + x1) / 2, (y0 + y1) / 2
+            pose.position.z = placement.base + height / 2
+            pose.orientation.w = 1.
+            if shape == 'box':
+                prim = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[x1 - x0, y1 - y0, height])
+            else:   # cylinder; a hexagon as its circumscribed cylinder (as in the simulation)
+                prim = SolidPrimitive(type=SolidPrimitive.CYLINDER,
+                                      dimensions=[height, max(x1 - x0, y1 - y0) / 2])
+            obj.primitives, obj.primitive_poses = [prim], [pose]
+        return obj
+
+    def apply_objects(self, objects):
+        if not objects:
+            return
+        if not self.apply_scene.wait_for_service(timeout_sec=5.):
+            self.get_logger().warning('/apply_planning_scene not available: pallet objects not in MoveIt')
+            return
+        scene = PlanningScene(is_diff=True)
+        scene.robot_state.is_diff = True
+        scene.world.collision_objects = objects
+        self.wait(self.apply_scene.call_async(ApplyPlanningScene.Request(scene=scene)), 5., 'apply scene')
+
+    def load_pallet(self):
+        entries = []
+        if os.path.exists(self.state_path):
+            with open(self.state_path) as f:
+                entries = json.load(f).get('placed', [])
+        if self.reset_pallet:
+            self.apply_objects([self.scene_object(e['scene_id'], e['shape'], None, 0, remove=True)
+                                for e in entries if e.get('scene_id')])
+            entries = []
+            self.save_pallet([])
+            self.get_logger().info('pallet reset: empty')
+        objects = []
+        for e in entries:
+            placement = Placement(**{k: (tuple(v) if k == 'box' else v) for k, v in e['placement'].items()})
+            self.pallet.add(e['name'], e['label'], placement, e['height'], e['shape'])
+            objects.append(self.scene_object(e['scene_id'], e['shape'], placement, e['height']))
+        self.apply_objects(objects)
+        self.saved = entries
+        if entries:
+            self.get_logger().info(f'pallet from {self.state_path}: ' +
+                                   ', '.join(f'{e["name"]}:{e["label"]} (layer {e["placement"]["layer"]})' for e in entries))
+
+    def save_pallet(self, entries):
+        os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
+        with open(self.state_path, 'w') as f:
+            json.dump({'pallet': list(self.pallet_area), 'placed': entries}, f, indent=1)
+
+    def label_for(self, code):
+        return self.code_labels.get(code, self.default_label)
+
+    # ---- modes -----------------------------------------------------------------
+    def pallet_check(self):
+        x0, x1, y0, y1 = self.pallet_area
+        top = self.pallet.top
+        inset = .01
+        points = [((x0 + x1) / 2, (y0 + y1) / 2, 'centre'), (x0 + inset, y0 + inset, 'corner X-min Y-min'),
+                  (x1 - inset, y0 + inset, 'corner X-max Y-min'), (x1 - inset, y1 - inset, 'corner X-max Y-max'),
+                  (x0 + inset, y1 - inset, 'corner X-min Y-max')]
+        z = top + .05 + float(max(gripper._TIP))   # finger tips 5 cm above the deck
+        self.move_to(SCAN_JOINTS, 'go to scan pose')
+        checked = []
+        for x, y, what in points:
+            reached = None
+            for yaw in (math.pi / 2, 0.):   # the pallet is next to the base: the planner may need either
+                above = tool_pose(x, y, z + APPROACH, yaw)
+                try:
+                    try:
+                        self.straight(above, True, f'above pallet {what}', self.speed, max_duration=20.)
+                    except Failure:
+                        joints = self.solve_ik(above, True, self.seed_towards(x, y))
+                        if joints is None:
+                            raise Failure('no IK solution')
+                        self.move_to(joints, f'above pallet {what}', attempts=1)
+                    reached = yaw
+                    break
+                except Failure as error:
+                    self.get_logger().info(f'above pallet {what} with yaw {math.degrees(yaw):.0f} deg: {error}')
+            if reached is None:
+                self.get_logger().warning(f'pallet {what}: not reachable from here; skipped')
+                continue
+            self.straight(tool_pose(x, y, z, reached), False, f'lower over pallet {what}')
+            self.get_logger().info(f'pallet {what}: gripper centre at ({x:.3f}, {y:.3f}), finger tips about 50 mm '
+                                   f'over the deck (Z {top:.3f}). Check it is over the real pallet {what}.')
+            checked.append(what)
+            self.pause(self.hold_seconds)
+            self.straight(tool_pose(x, y, z + APPROACH, reached), False, 'rise')
+        self.get_logger().info(f'pallet check: {len(checked)}/{len(points)} points shown')
+        self.go_to_scan()
+        return True
+
+    def load(self):
+        self.load_pallet()
+        order = {'H': 0, 'N': 1, '?': 2, 'F': 3}
+        loaded = []
+        for k in range(self.count):
+            objects = self.scan()
+            candidates = [o for o in objects if o.accepted and (not self.target or o.code == self.target)]
+            candidates.sort(key=lambda o: (order.get(self.label_for(o.code), 1), -o.height))
+            grasp, reasons = None, []
+            for obj in candidates:
+                g, reason = self.plan_grasp(obj, objects)
+                if g is None:
+                    reasons.append(f'{obj.code}: {reason}')
+                    continue
+                if self.spot(g, 'pallet', label=self.label_for(obj.code)) is None:
+                    reasons.append(f'{obj.code}: no room left on the pallet for label {self.label_for(obj.code)}')
+                    continue
+                grasp = g
+                break
+            if grasp is None:
+                self.get_logger().info('nothing more to load' + (': ' + '; '.join(reasons) if reasons else ''))
+                break
+            obj = grasp.obj
+            label = self.label_for(obj.code)
+            self.get_logger().info(f'[{k + 1}/{self.count}] {obj.code} (label {label}) at '
+                                   f'({obj.pose.position.x:.3f}, {obj.pose.position.y:.3f})')
+            try:
+                self.pick(grasp)
+                if self.inspect_camera is not None and self.inspect_views > 0 and \
+                        self.count_publishers(self.label_topic) > 0:
+                    seen = self.inspect_held(grasp)
+                    label = {'H': 'H', 'F': 'F', '?': '?'}.get(seen, 'N')
+                    self.get_logger().info(f'{obj.code}: label read {label}')
+                x, y, yaw, found = self.place(grasp, 'pallet', label)
+            except Failure as error:
+                self.get_logger().error(f'{obj.code}: {error}')
+                self.recover(grasp)
+                break
+            placed = self.pallet.placed[-1]
+            scene_id = f'pallet_{placed.name.replace("#", "_")}'
+            self.apply_objects([self.scene_object(scene_id, placed.shape, found, placed.height)])
+            self.saved.append(dict(name=placed.name, label=label, height=placed.height, shape=placed.shape,
+                                   scene_id=scene_id, placement=asdict(found)))
+            self.save_pallet(self.saved)
+            loaded.append(f'{obj.code}:{label} layer {found.layer} at ({x:.3f}, {y:.3f})')
+            self.get_logger().info(f'placed {obj.code} ({label}) on the pallet, layer {found.layer}, '
+                                   f'at ({x:.3f}, {y:.3f}), base Z {found.base:.3f}')
+        self.go_to_scan()
+        self.get_logger().info(f'loaded this run: {len(loaded)}\n  ' + '\n  '.join(loaded) +
+                               f'\n  on the pallet now: {len(self.pallet.placed)} '
+                               f'(state saved to {self.state_path})')
+        return True
 
     def tcp_position(self):
         t = self.tf.lookup_transform(pd.WORLD, pd.TCP, Time()).transform.translation
@@ -102,6 +337,14 @@ class RealPick(PickDemo):
         self.wait_for_servers()
         self.get_logger().info(f'real pick: mode {self.mode}, target {self.target or "any"}, '
                                f'table_z {pd.TABLE_Z:+.3f} m, speed {self.speed}')
+        if self.mode == 'unwind':
+            self.unwind()
+            return True
+        self.go_to_scan('go to scan pose')   # unwinds first if the arm was left wound up
+        if self.mode == 'pallet_check':
+            return self.pallet_check()
+        if self.mode == 'load':
+            return self.load()
         objects = self.scan()
         for o in objects:
             self.get_logger().info(f'  seen {o.code} {"accepted" if o.accepted else "REJECTED " + o.reason} at '

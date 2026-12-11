@@ -4,6 +4,9 @@
     ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=pick      # grasp, lift, put back (gripper:=dh)
     ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=hover     # stop 2 cm over it and stay (measure)
     ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=inspect   # grasp, show 4 views to the mast camera, put back
+    ros2 launch pbl_task real_pick.launch.py mode:=pallet_check         # gripper over the pallet corners (check its place)
+    ros2 launch pbl_task real_pick.launch.py mode:=unwind               # back to the scan pose from a wound-up arm
+    ros2 launch pbl_task real_pick.launch.py mode:=load count:=3 labels:="B6=H,C3=F"   # load onto the pallet
 
 Slow by default: velocity 0.15, straight moves 0.1. Keep a hand on the e-stop.
 """
@@ -17,7 +20,12 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     arg = LaunchConfiguration
     return LaunchDescription([
-        DeclareLaunchArgument('mode', default_value='approach', choices=('approach', 'pick', 'hover', 'inspect')),
+        DeclareLaunchArgument('mode', default_value='approach', choices=('approach', 'pick', 'hover', 'inspect', 'load', 'pallet_check', 'unwind')),
+        DeclareLaunchArgument('count', default_value='1', description='mode load: objects to load this run'),
+        DeclareLaunchArgument('label', default_value='', description='mode load: label of objects not in labels (empty: N)'),
+        DeclareLaunchArgument('labels', default_value='', description='mode load: per code, e.g. "B6=H,C3=F"'),
+        DeclareLaunchArgument('reset_pallet', default_value='false',
+                              description='mode load: forget the saved pallet (after emptying the real one)'),
         DeclareLaunchArgument('wrist_speed', default_value='0.8',
                               description='mode inspect: wrist_3 speed for the view turns (rad/s)'),
         DeclareLaunchArgument('views', default_value='4',
@@ -39,6 +47,10 @@ def generate_launch_description():
             'view_hold': ParameterValue(arg('view_hold'), value_type=float),
             'inspect_views': ParameterValue(arg('views'), value_type=int),
             'wrist_speed': ParameterValue(arg('wrist_speed'), value_type=float),
+            'count': ParameterValue(arg('count'), value_type=int),
+            'label': ParameterValue(arg('label'), value_type=str),
+            'labels': ParameterValue(arg('labels'), value_type=str),
+            'reset_pallet': ParameterValue(arg('reset_pallet'), value_type=bool),
             'table_z': ParameterValue(arg('table_z'), value_type=float),
             'velocity_scaling': ParameterValue(arg('velocity_scaling'), value_type=float),
             'carry_scaling': ParameterValue(arg('cartesian_scaling'), value_type=float),

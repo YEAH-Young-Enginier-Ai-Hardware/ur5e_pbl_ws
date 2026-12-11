@@ -181,8 +181,23 @@ ros2 launch ur5e_ag95_moveit_config real.launch.py cameras:=false     # 카메�
 | 검사 4방향 뒤 손목 270° 복귀에서 `controller error -4`, 이어서 복구 실패로 물체를 쥔 채 정지 | 시뮬레이션용 손목 회전 속도(3 rad/s)를 실물 손목이 못 따라가 경로 오차 0.2 rad 초과. 중단 직후 감속 중에 복구를 계획해 MoveIt 시작 자세 검사(0.01 rad)에 계속 걸림 | 실물 `wrist_speed` 0.8 rad/s, 복구 전 1.5초 대기, `views`로 회전 수 제한. `views:=2`로 정상 복귀 확인 |
 | `real_pick` 종료 시 move_group·rviz Segmentation fault | MoveIt 종료 과정의 알려진 현상 | 동작에는 영향 없음 |
 
+### 실물 적재 (`real_pick mode:=load`, 2026-12-11 추가)
+
+- `load`(파렛트 적재, 상태 저장·이어서 쌓기·놓은 물체 MoveIt 등록), `pallet_check`(파렛트 위치 확인), `unwind`(꼬인 팔 단계별 복귀) 추가.
+  시뮬레이션: 적재 3개 + 재실행 1개 이어서, 라벨 입력 반영, 장면 등록, 파렛트 5/5 지점, 실물과 같은 꼬인 자세에서 unwind 성공.
+- 실물: `pallet_check` 5/5, **B6(H) 1층 적재 성공**. 그러나
+  - 놓은 뒤 손목이 뒤집힌 자세(wrist_1 ≈ 280°, wrist_2 ≈ −270°)라 `scan`으로 한 번에 못 돌아옴(MoveIt −2, 팔뚝-그리퍼 충돌 경로) → `unwind`로 복구.
+  - C3 운반: 한 번은 크게 휘도는 계획 경로 중 놓침(간격 67 → 2 mm), 한 번은 운반 계획 실패(MoveIt 99999, 시간 안에 경로 없음).
+  - 원인: 파렛트가 베이스 바로 옆(X −0.18~0.02)이라 파렛트 위 IK 해가 `scan`과 다른 팔 배치(관절 ~3 rad 차이)로 나옴. 들고 있는 물체가 MoveIt에 attach되지 않아 매달린 부분(C3 약 7 cm)을 계획이 모름.
+  - 수정 예정: 파렛트 쪽 IK를 `scan`과 같은 팔 배치로 제한, 잡은 물체 attach/detach, 도달 불가 자리 사전 제외, 필요하면 파지력 상향.
+- 실행 중 발견: 같은 PC의 다른 시뮬레이션(Gazebo SLAM, av_sim)이 도메인 0에서 `/controller_manager`·`/joint_states`·`/tf`를 써서
+  UR 컨트롤러가 안 뜨고 로봇이 안 잡힘 → 실물 쪽 모든 터미널에서 `export ROS_DOMAIN_ID=42`.
+- launch 인수 `label:=N`이 YAML에서 false로 바뀌어 노드가 시작하자마자 종료 → 기본값 빈 값, 노드가 false를 N으로 받음.
+- 그리퍼 측정 간격이 일정하게 5 mm 작음(B6 55/60, C3 67/72 mm) → `gripper.py` 간격 표 실측 갱신 필요.
+
 ### 남은 문제
 
+- **파렛트 적재 팔 배치**(위 항목) — 최우선.
 - **H3 방향(닫힘 yaw)이 판정마다 0°와 ±30°를 오감** → 30° 틀리면 대각(80 mm)을 잡아 간격 검사에서 실패할 수 있다. H3를 집기 전에 고친다.
 - 실물 MoveIt 장면에 인식된 물체와 **들고 있는 물체가 등록되지 않는다**(attach 없음, `MoveIt does not show the object attached` 경고). 경로 계획이 물체 부피를 모른다.
 - 4방향 검사(손목 270°)는 속도 수정 후 아직 실물에서 안 돌렸다. 손목 카메라·그리퍼 케이블 여유를 확인하고 진행한다.
