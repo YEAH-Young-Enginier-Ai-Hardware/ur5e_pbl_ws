@@ -26,7 +26,9 @@
 | CAD 기본값 | B1 | 570.20 | 47.46 | 25.25 | 85.95 |
 | 새 hand-eye | B5 | 366.06 | −22.66 | 29.45 | 90.15 |
 
-![같은 B5 캡처에서 카메라 YAML 미적용과 새 hand-eye의 검출 위치와 50 mm 호버 목표 비교](b5-cad-vs-handeye-hover-preview.png)
+아래 그림은 같은 촬영 관절 자세에서 두 50 mm 호버 목표까지 MoveIt으로 각각 계획한 TCP 궤적이다. 회색은 YAML 미적용(39개 경유점), 주황색은 새 hand-eye(47개 경유점), 초록점은 공통 시작 자세다. 이 프리뷰의 두 경로는 계획만 했다. [검출 위치와 목표 높이 비교 그림](b5-cad-vs-handeye-hover-preview.png)
+
+![같은 촬영 자세에서 계획한 카메라 YAML 미적용과 새 hand-eye의 TCP 호버 궤적](b5-cad-vs-handeye-planning-preview.png)
 
 새 hand-eye의 `d435_mount` 기준 `optical_pose`는 아래 값으로 비교했다.
 
