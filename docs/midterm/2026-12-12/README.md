@@ -1,0 +1,61 @@
+# 중간 발표용 실물 검증 기록
+
+2026년 12월 11~12일, UR5e + AG95 + 손목 D435i, ROS 2 Humble, MoveIt, RViz에서 수행했다. 카메라 비교의 main 기준은 `d54d6fc`이다.
+
+## B5 호버 정밀도 검증
+
+같은 B5 배치에서 main 카메라 설정과 새 hand-eye를 각각 적용해 손가락 끝을 B5 윗면 약 50 mm 위에 정지시키는 시험을 두 차례 실행했다. 현재 관절에서 직접 계획했고, 두 시험 모두 닫힘 방향 +65.12°를 사용했다. main 시험 후 수직으로 50 mm 이격한 뒤 이전 촬영 자세로 돌아가 후보 설정으로 다시 촬영했다. 두 경로는 RViz에서 검토하고, MoveIt의 경유점 검증을 통과한 뒤 실행했다.
+
+| 설정 | 정지 TCP `world` X (mm) | Y (mm) | Z (mm) | 손가락 끝 간격 추정 (mm) | `wrist_3` 누적 회전 |
+|---|---:|---:|---:|---:|---:|
+| main | 370.39 | −17.89 | 86.54 | 50.8 | 22.50° |
+| 새 hand-eye | 365.92 | −22.02 | 90.53 | 49.2 | 22.06° |
+
+후보 − main의 정지 TCP 차이는 **X −4.47 mm, Y −4.13 mm**이며 수평 거리는 6.08 mm다. 손가락 끝 간격은 검출 윗면 Z와 팁 오프셋 10.7 mm를 사용해 추정했다. main은 육안상 B5 중심과 거의 맞았으며, 실물 B5 중심 대비 오차는 두 설정 모두 mm 단위 계측값이 없다. 어느 설정이 더 정확한지는 실물 기준점을 계측해야 판단할 수 있다. 새 hand-eye의 일부 프레임은 현장에서 B5로 확인한 같은 물체를 B2로 분류했다.
+
+아래 그림은 동일 촬영 자세에서 두 설정의 목표를 처음 비교한 MoveIt 계획이다. 표의 후보 결과는 복귀 후 새 캡처에서 다시 계획해 실행한 값이다.
+
+![B5 호버의 main과 hand-eye 초기 계획 비교](b5-hover-planning-preview.png)
+
+### 카메라 보정 미적용 비교
+
+같은 D435i 프레임에 카메라 YAML 보정 미적용(CAD 기본값)과 새 hand-eye를 각각 적용했다. 윗면 중심의 추정치는 다음과 같다.
+
+| 광학 좌표 설정 | 검출 코드 | `world` X (mm) | Y (mm) | Z (mm) |
+|---|---|---:|---:|---:|
+| CAD 기본값 | B1 | 570.20 | 47.46 | 25.25 |
+| 새 hand-eye | B5 | 366.06 | −22.66 | 29.45 |
+
+새 hand-eye의 `d435_mount` 기준 `optical_pose`는 아래 값으로 비교했다.
+
+```yaml
+xyz: [0.0351177369, 0.0018734061, -0.0018798673]
+quat_xyzw: [0.0001534636, 0.0111834050, -0.9999361288, 0.0016267086]
+```
+
+## D435i 스티커 모델 실시간 추론
+
+손목 D435i의 640×360 RGB 영상 토픽을 구독해 팀원이 인수인계한 `best.pt`를 CPU로 실행했다. 화면에 클래스·신뢰도·검출 박스를 표시하고, 오분류가 발생한 프레임의 원본 이미지와 검출 결과를 저장했다. 고정 카메라는 시험 당시 토픽 발행자가 0개였다. [팀 모델 인수인계](https://github.com/YEAH-Young-Enginier-Ai-Hardware/ur5e_pbl_ws/blob/docs/sticker-vision-handoff/docs/sticker-vision/README.md)
+
+- 신뢰도 기준 0.25에서 보정판과 배선에 `heavy` 박스가 나타났다. 기준을 0.50으로 올려 저장 영상 4장을 재실행하니 해당 박스가 모두 제외됐다.
+- 실제 스티커가 있는 같은 배치의 4프레임에서 노란 **취급주의 2개가 `heavy`로 반복 분류**됐다. 신뢰도는 흰 원통 0.599~0.601, 검은 원통 0.656~0.662였다. 주황색 중량물 스티커는 `heavy` 0.683~0.686이었다.
+- 흰색 `HANDLE WITH CARE` 스티커에는 신뢰도 0.25에서 `caution`과 `heavy`가 약 0.39로 겹쳐 출력됐다. 노란 취급주의의 분류는 그대로였다.
+
+![취급주의 스티커를 heavy로 분류한 실제 손목 카메라 영상](sticker-confusion.jpg)
+
+### 추론 재현
+
+인수인계 ZIP의 `best.pt` 경로를 지정한다. CPU의 PyTorch·Ultralytics·OpenCV 환경이 필요하다. 저장 프레임 재현에는 ROS가 필요 없고, 실시간 창은 ROS 2 Humble 환경에서 실행한다.
+
+```bash
+python3 src/pbl_perception/tools/sticker_camera_view.py \
+  --weights /path/to/best.pt --conf 0.50 \
+  docs/midterm/2026-12-12/sticker-repro-frame.jpg
+
+source /opt/ros/humble/setup.bash
+ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=77 \
+  python3 src/pbl_perception/tools/sticker_camera_view.py \
+  --weights /path/to/best.pt --show wrist
+```
+
+실시간 창에서 `c`는 취급주의 점검 프레임, `h`는 중량물 점검 프레임을 저장하고 `q`로 종료한다. 원본·박스 이미지·신뢰도 로그의 기본 저장 위치는 `data/real/sticker_handoff_check`이다.
