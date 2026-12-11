@@ -2,7 +2,7 @@
 
 > **실물 UR5e 손목 카메라 Hand-Eye 캘리브레이션 검증**
 >
-> 같은 B5 배치에서 카메라 보정 설정별 검출 위치와 50 mm 호버 결과를 비교했다. [검증 조건, RViz 경로, 실물 결과](docs/midterm/2026-12-12/README.md)를 확인할 수 있다.
+> 같은 B5 영상에서 카메라 YAML 미적용과 직접 구한 hand-eye 보정의 검출 위치 및 호버 경로를 비교했다. [RViz 비교 화면과 hand-eye 실물 호버 결과](docs/midterm/2026-12-12/README.md)를 확인할 수 있다.
 
 MuJoCo Python 3.17.0에서 실행을 검증했다. ROS 없이 독립 실행한다.
 
