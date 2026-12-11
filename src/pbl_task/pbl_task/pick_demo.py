@@ -243,6 +243,10 @@ class PickDemo(Node):
         self.read_labels = bool(self.declare_parameter('read_labels', True).value)
         # Object centre while it is shown to the fixed camera, tilted (see README).
         self.inspection_centre = np.array(self.declare_parameter('inspection_centre', [.84, 0., .30]).value)
+        # Views in front of the fixed camera: the bottom, then each quarter turn of the wrist
+        # brings another side up (4: up to 270 deg of wrist_3; fewer spares the wrist cables).
+        self.inspect_views = max(1, min(4, int(self.declare_parameter('inspect_views', 4).value)))
+        self.wrist_speed = float(self.declare_parameter('wrist_speed', 3.).value)   # rad/s, inspection turns
         arm_action = self.declare_parameter('arm_action', '/arm_controller/follow_joint_trajectory').value
         self.joints = {}
         self.opening = None  # measured pad gap (m), if the gripper publishes it
@@ -568,13 +572,16 @@ class PickDemo(Node):
             raise Failure(f'{what}: controller error {result.error_code}')
         self.pause(.15)
 
-    def turn_wrist(self, angle, speed=3.):
+    def turn_wrist(self, angle, speed=None):
         """Turn the last wrist joint only, sent straight to the arm controller (no planning).
 
         3 rad/s: 2 before 2026-12-03, 5 tried that day. A knocked neighbour and a lost object
         seen at 5 turned out to have other causes (the way back from inspection, a long
         straight carry); 3 keeps a margin for the held, tilted object.
         """
+        # Simulation 3 rad/s. The real wrist lags behind such a fast direct trajectory: a
+        # 270 deg turn back at 2.4 rad/s mean broke the 0.2 rad path tolerance (2026-12-11).
+        speed = speed or self.wrist_speed
         target = self.arm()
         target[5] += angle
         self.direct_joints(target, abs(angle) / speed + .4, 'turn wrist')
@@ -627,12 +634,12 @@ class PickDemo(Node):
             # another side up. At 90 and 270 deg that side is under a pad, but the
             # pads (near the object's bottom) cover only part of it: a sticker
             # higher up still shows.
-            for view in range(4):
+            for view in range(self.inspect_views):
                 if view:
                     self.turn_wrist(step)
                     turned += step
                 labels.append(self.look_at_held(grasp))
-                self.status(f'{grasp.obj.code} view {view + 1}/4: {labels[-1] or "no sticker"}')
+                self.status(f'{grasp.obj.code} view {view + 1}/{self.inspect_views}: {labels[-1] or "no sticker"}')
                 if labels[-1] in ('H', 'F'):
                     break
         finally:

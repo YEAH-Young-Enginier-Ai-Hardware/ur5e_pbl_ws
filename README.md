@@ -121,14 +121,31 @@ ros2 service call /pbl/perception/detect std_srvs/srv/Trigger '{}'   # perceptio
 기본 속도는 15 %(직선 이동 10 %)다. 펜던트 비상정지에 손을 두고 실행한다.
 
 ```bash
-ros2 launch pbl_task real_pick.launch.py target:=B6               # 접근: 물체 위 10 cm까지 가서 3초 뒤 복귀 (그리퍼 불필요)
-ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=pick    # 집기: 내려가 잡고 간격 확인, 들어 올려 3초 뒤 제자리에 놓음
+ros2 launch pbl_task real_pick.launch.py target:=B6                 # 접근: 물체 위 10 cm까지 가서 3초 뒤 복귀 (그리퍼 불필요)
+ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=hover     # 손가락 끝을 윗면 2 cm 위에 두고 정지 (위치 오차 측정)
+ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=pick      # 집기: 내려가 잡고 간격 확인, 들어 올려 3초 뒤 제자리에 놓음
+ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=inspect views:=2   # 잡고 고정 카메라 앞에서 라벨 검사 동작 후 제자리
 ```
+
+| 인수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `mode` | `approach` | `approach` / `hover` / `pick` / `inspect` |
+| `target` | (빈 값) | 카탈로그 코드. 비우면 잡을 수 있는 가장 높은 물체 |
+| `clearance` | `0.02` | `hover`: 손가락 끝과 윗면 사이 거리 (m). 다음 실행은 `scan` 자세로 돌아가 시작한다 |
+| `views` | `4` | `inspect`: 보여 줄 방향 수. 방향마다 손목을 90° 더 돌린다(4 = 최대 270°, 케이블 여유 확인) |
+| `view_hold` | `2.0` | `inspect`: 방향마다 멈추는 초. 스티커 학습 사진 촬영 때 늘린다 |
+| `wrist_speed` | `0.8` | `inspect`: 손목 회전 속도 (rad/s). 시뮬레이션 값 3.0은 실물 손목이 못 따라가 중단됐다 |
+| `velocity_scaling` / `cartesian_scaling` | `0.15` / `0.1` | 이동 속도 비율 |
+
+`inspect`는 스티커 검출기가 `/front_camera/detections_2d`(`vision_msgs/Detection2DArray`, `class_id` `label_H`/`label_F`,
+점수 0.9 이상이면 판정 신뢰)로 결과를 내보내면 H/F/?/N을 판정하고, 없으면 각 방향에서 멈추기만 한다.
 
 `target`을 비우면 잡을 수 있는 물체 중 가장 높은 것을 고른다. 인식된 물체에 목표가 없으면 움직이지 않고 끝난다.
 실물 상판에는 작업대 판이 없어서 `table_z:=-0.015`가 기본이다(`pick_demo`도 같은 파라미터를 받는다, 시뮬레이션 기본 0).
 
 손목 D435i는 실물에서 CAD보다 광축 기준 180° 돌아가 장착되어 있다(`config/real/cameras.yaml`의 `optical_pose`, 2026-12-11).
+위치는 hover로 잰 임시 보정값(x +40, y −10 mm)이다. 컬러 렌즈가 몸체 중앙이 아니라 긴 변 쪽에 있어 생긴 오차로,
+hand-eye 캘리브레이션 결과가 나오면 그 값으로 바꾼다.
 카메라 노드는 시작할 때마다 자동 노출·레이저 150을 다시 설정한다. 장치는 노드를 다시 띄워도 이전 설정을 유지하고,
 남아 있던 수동 노출(20000 µs) 때문에 검은 물체 윗면이 16 mm 낮게 측정된 적이 있다.
 
@@ -137,6 +154,11 @@ ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=pick    # 집기: 내�
 | 증상 | 원인과 조치 |
 | --- | --- |
 | `speed_slider_mask ... controlled by another RTDE client` | 다른 PC의 드라이버가 로봇에 붙어 있다. 그쪽을 끈다 |
+| Plan은 되는데 Execute가 20초 뒤 실패 | 펜던트가 Local 모드라 제어 프로그램이 안 돈다. 오른쪽 위 아이콘으로 Remote Control, 필요하면 `ros2 service call /io_and_status_controller/resend_robot_program std_srvs/srv/Trigger` |
+| 그리퍼 로그 `IOException ... No such file or directory` | udev 규칙(`/dev/robot/dh_ag95_gripper`)이 없거나 `dialout` 그룹이 아니다(재로그인 필요) |
+| `serial number 263822070496 is NOT found` | 손목 카메라 연결 끊김. dmesg에는 ASIC 시리얼이 찍힌다: 손목 261643061543, 고정 253243061791 |
+| 깊이에서 물체가 납작하게 나옴 | 카메라 설정이 장치에 남았거나 적외선 스트림이 열림. `real.launch.py`를 다시 띄운다(실행 중에 프리셋을 바꾸면 깊이가 멈춘다) |
+| 검사 중 `turn wrist: controller error -4` | 손목 회전이 너무 빠르다. `wrist_speed`를 낮춘다(기본 0.8) |
 | `librealsense2.so.2.58: cannot open` | `~/realsense_ws`를 source하지 않았다 |
 | `Frames didn't arrived within 5 seconds` | 카메라가 USB 2로 연결됐다. USB 3 케이블·포트로 바꾼다 |
 | 그리퍼 `/dev/robot/dh_ag95_gripper` 없음 | USB 어댑터 연결, udev 규칙, `dialout` 그룹(`src/ur5e_ros2/docs/` 가이드 "그리퍼 장치 고정") |

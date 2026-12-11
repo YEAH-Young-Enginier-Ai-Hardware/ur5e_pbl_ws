@@ -5,6 +5,12 @@
                     checks that the detection lines up with the robot.
     mode:=pick      open, descend, close, check the finger gap, lift, hold, put it back
                     where it was, return to the scan pose (needs the gripper, gripper:=dh).
+    mode:=inspect   pick, then show it to the fixed (mast) camera like the simulation:
+                    tilted at the inspection point, bottom first, the wrist turned a
+                    quarter at a time (4 views), back, put it down where it was. With a
+                    sticker detector publishing on `label_topic` the label is read (H, F,
+                    ? or N); without one each view is just held for `view_hold` s (e.g.
+                    for taking training images). Needs the gripper (gripper:=dh).
     mode:=hover     move down until the finger tips are `clearance` (default 0.02 m) above
                     the object's top, centred on the detected position, and STAY there
                     (the node ends, the arm does not return). For measuring by hand how far
@@ -39,12 +45,31 @@ class RealPick(PickDemo):
         self.target = str(self.declare_parameter('target', '').value).upper()
         self.hold_seconds = float(self.declare_parameter('hold', 3.).value)
         self.clearance = float(self.declare_parameter('clearance', .02).value)
-        if self.mode not in ('approach', 'pick', 'hover'):
-            raise ValueError(f"mode must be 'approach', 'pick' or 'hover', not {self.mode!r}")
-        self.label_camera = self.wrist_camera = None   # no sticker reading here
+        self.view_hold = float(self.declare_parameter('view_hold', 2.).value)
+        self.label_topic = self.declare_parameter('label_topic', '/front_camera/detections_2d').value
+        if self.mode not in ('approach', 'pick', 'hover', 'inspect'):
+            raise ValueError(f"mode must be 'approach', 'pick', 'hover' or 'inspect', not {self.mode!r}")
+        self.label_camera = self.wrist_camera = None   # no sticker reading before the pick
+        self.inspect_camera = None
+        if self.mode == 'inspect':
+            from .labels import LabelCamera
+            self.inspect_camera = LabelCamera(self, self.tf, detections=self.label_topic)
+
+    def look_at_held(self, grasp):
+        """One inspection view: read the sticker if a detector runs, otherwise just hold."""
+        if self.count_publishers(self.label_topic) == 0:
+            self.get_logger().info(f'view held {self.view_hold:.1f} s (no sticker detector on {self.label_topic})')
+            self.pause(self.view_hold)
+            return None
+        self.label_camera = self.inspect_camera
+        try:
+            self.pause(self.view_hold)
+            return super().look_at_held(grasp)
+        finally:
+            self.label_camera = None
 
     def wait_for_servers(self):
-        if self.mode == 'pick':
+        if self.mode in ('pick', 'inspect'):
             return super().wait_for_servers()
         # approach: the gripper action is not needed
         hand, self.hand = self.hand, None
@@ -62,6 +87,12 @@ class RealPick(PickDemo):
                 rclpy.spin_once(self, timeout_sec=.1)
         finally:
             self.hand = hand
+
+    def recover(self, grasp):
+        # After an aborted motion the arm is still slowing down; a plan sent at once fails
+        # MoveIt's start check (0.01 rad) again and again. Let it come to rest first.
+        self.pause(1.5)
+        return super().recover(grasp)
 
     def tcp_position(self):
         t = self.tf.lookup_transform(pd.WORLD, pd.TCP, Time()).transform.translation
@@ -130,6 +161,13 @@ class RealPick(PickDemo):
                                        f'Check by eye that the gripper is centred over the object and its fingers '
                                        f'close across the narrow side; holding {self.hold_seconds:.0f} s')
                 self.pause(self.hold_seconds)
+            elif self.mode == 'inspect':
+                self.pick(grasp)
+                label = self.inspect_held(grasp)
+                reading = (self.count_publishers(self.label_topic) > 0)
+                self.get_logger().info(f'{obj.code} inspected: ' + (
+                    f'label {label or "N (no sticker seen)"}' if reading else 'views shown, no detector to read them'))
+                self.place(grasp, 'back')
             else:
                 self.pick(grasp)
                 self.get_logger().info(f'lifted {obj.code}; holding {self.hold_seconds:.0f} s')
@@ -137,7 +175,7 @@ class RealPick(PickDemo):
                 self.place(grasp, 'back')
         except Failure as error:
             self.get_logger().error(f'{obj.code}: {error}')
-            if self.mode == 'pick':
+            if self.mode in ('pick', 'inspect'):
                 self.recover(grasp)
             else:
                 self.move_to(SCAN_JOINTS, 'return to scan pose')

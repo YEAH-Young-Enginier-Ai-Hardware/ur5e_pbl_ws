@@ -3,6 +3,7 @@
     ros2 launch pbl_task real_pick.launch.py target:=B6                 # go above it and back (no gripper)
     ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=pick      # grasp, lift, put back (gripper:=dh)
     ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=hover     # stop 2 cm over it and stay (measure)
+    ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=inspect   # grasp, show 4 views to the mast camera, put back
 
 Slow by default: velocity 0.15, straight moves 0.1. Keep a hand on the e-stop.
 """
@@ -16,7 +17,13 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     arg = LaunchConfiguration
     return LaunchDescription([
-        DeclareLaunchArgument('mode', default_value='approach', choices=('approach', 'pick', 'hover')),
+        DeclareLaunchArgument('mode', default_value='approach', choices=('approach', 'pick', 'hover', 'inspect')),
+        DeclareLaunchArgument('wrist_speed', default_value='0.8',
+                              description='mode inspect: wrist_3 speed for the view turns (rad/s)'),
+        DeclareLaunchArgument('views', default_value='4',
+                              description='mode inspect: views 1-4 (each extra view turns wrist_3 90 deg more)'),
+        DeclareLaunchArgument('view_hold', default_value='2.0',
+                              description='mode inspect: seconds per view in front of the mast camera'),
         DeclareLaunchArgument('clearance', default_value='0.02',
                               description='mode hover: finger tips this far above the object top (m)'),
         DeclareLaunchArgument('target', default_value='', description='catalog code, e.g. B6; empty: any'),
@@ -29,6 +36,9 @@ def generate_launch_description():
             'target': ParameterValue(arg('target'), value_type=str),
             'hold': ParameterValue(arg('hold'), value_type=float),
             'clearance': ParameterValue(arg('clearance'), value_type=float),
+            'view_hold': ParameterValue(arg('view_hold'), value_type=float),
+            'inspect_views': ParameterValue(arg('views'), value_type=int),
+            'wrist_speed': ParameterValue(arg('wrist_speed'), value_type=float),
             'table_z': ParameterValue(arg('table_z'), value_type=float),
             'velocity_scaling': ParameterValue(arg('velocity_scaling'), value_type=float),
             'carry_scaling': ParameterValue(arg('cartesian_scaling'), value_type=float),
