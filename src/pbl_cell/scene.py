@@ -406,10 +406,6 @@ def build(batch, seed, feed_set='all'):
     add(boards, 'geom', name='pallet_mesh', type='mesh', mesh='pallet', contype='0', conaffinity='0', mass='0',
         rgba='.76 .60 .40 1')
     add(world,'camera',name='overhead',pos='.475 0 .75',quat='1 0 0 0',fovy='58')
-    # N/H/F have the same appearance apart from the printed character.
-    for s in 'NHF':
-        add(assets,'texture',type='2d',name=s,file=s+'.png')
-        add(assets,'material',name=s,texture=s)
     # Objects are 3D-printed PLA, either white or black, with a soft satin sheen.
     for colour, rgba in PLA_COLOURS.items():
         add(assets,'material',name='pla_'+colour,rgba=rgba,specular='.3',shininess='.35',reflectance='0')
@@ -448,50 +444,22 @@ def build(batch, seed, feed_set='all'):
             add(body,'geom',**shape,type='mesh',mesh=name)
         for key in keys:
             key.set('qpos',key.get('qpos')+' '+vec((x,y,z)+quat))
-        # A thin, one-sided visual mesh; cylinder side decals follow the curvature.
-        if batch in ('random', 'feed'):
-            # Mission rules (team, 2026-11-28): N carries no sticker; H and F carry
-            # one of the five real designs each, on any face it fits flat, the
-            # bottom included, turned by a random multiple of 90 degrees.
-            if label=='N':
-                continue
-            pick=random.Random(f'{seed}:{name}:sticker')
-            design=pick.choice(sticker_designs(label))
-            face=pick.choice(sticker_faces(code))
-            if face[0]=='curved':
-                face=('curved',pick.uniform(-math.pi,math.pi),face[2])
-            vertices,uv,faces=sticker_vertices(face,h,pick.randrange(4))
-            if assets.find(f"material[@name='{design}']") is None:
-                add(assets,'texture',type='2d',name=design,file=f'labels/{design}.png')
-                add(assets,'material',name=design,texture=design)
-            sticker=name+'_sticker'
-            add(assets,'mesh',name=sticker,vertex=vec(vertices),texcoord=vec(uv),face=vec(faces),inertia='shell')
-            add(body,'geom',name=sticker,type='mesh',mesh=sticker,material=design,contype='0',conaffinity='0',mass='0')
+        # N carries no sticker. H and F use the real designs in every layout.
+        if label == 'N':
             continue
-        # The older layouts keep their sticker on a random face (top, bottom or one side).
-        face=rng.choice(['top','bottom','side'])
-        vertices,uv,faces=[],[],[]
-        n=12
-        for k in range(n+1):
-            u=k/n
-            a=(u-.5)*.035
-            for j in (0,1):
-                b=(j-.5)*.035
-                if face=='top': p=(a,b,h/2+.0001)
-                elif face=='bottom': p=(-a,b,-h/2-.0001)
-                elif kind=='C':
-                    r=dims[0]/2
-                    p=((r+.0001)*math.cos(a/r),(r+.0001)*math.sin(a/r),b)
-                else:
-                    p=(-a,(dims[1] if kind=='B' else dims[0])/2+.0001,b)
-                vertices.extend(p)
-                uv.extend((u,1-j))
-            if k<n:
-                t=2*k
-                faces.extend((t,t+2,t+1,t+1,t+2,t+3))
-        sticker=name+'_sticker'
-        add(assets,'mesh',name=sticker,vertex=vec(vertices),texcoord=vec(uv),face=vec(faces),inertia='shell')
-        add(body,'geom',name=sticker,type='mesh',mesh=sticker,material=label,contype='0',conaffinity='0',mass='0')
+        pick = random.Random(f'{seed}:{name}:sticker')
+        design = pick.choice(sticker_designs(label))
+        face = pick.choice(sticker_faces(code))
+        if face[0] == 'curved':
+            face = ('curved', pick.uniform(-math.pi, math.pi), face[2])
+        vertices, uv, faces = sticker_vertices(face, h, pick.randrange(4))
+        if assets.find(f"material[@name='{design}']") is None:
+            add(assets, 'texture', type='2d', name=design, file=f'labels/{design}.png')
+            add(assets, 'material', name=design, texture=design)
+        sticker = name + '_sticker'
+        add(assets, 'mesh', name=sticker, vertex=vec(vertices), texcoord=vec(uv), face=vec(faces), inertia='shell')
+        add(body, 'geom', name=sticker, type='mesh', mesh=sticker, material=design,
+            contype='0', conaffinity='0', mass='0')
     return tree
 
 
