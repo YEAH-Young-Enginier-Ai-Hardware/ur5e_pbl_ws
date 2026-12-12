@@ -3,8 +3,7 @@
 #   wrist: /camera/camera/...        camera_color_optical_frame
 #   front: /front_camera/camera/...  front_camera_color_optical_frame
 # optical_pose: pose of the COLOR OPTICAL frame in `parent` (xyz m, quaternion x y z w).
-# These are the nominal CAD/simulation poses; replace them with hand-eye
-# (wrist) / extrinsic (front) calibration results.
+# The wrist pose uses the measured hand-eye calibration. The front pose is nominal CAD.
 cameras:
   wrist:
     serial: '263822070496'
@@ -13,16 +12,8 @@ cameras:
     color_profile: 640x360x15
     depth_profile: 640x360x15
     parent: d435_mount
-    # The real wrist D435i is mounted turned 180 deg about its optical axis relative to
-    # the CAD/simulation model (2026-12-11: a cylinder farthest from the robot showed up
-    # nearest in RViz). Quaternion (0, 0, 1, 0) = 180 deg about the optical Z axis.
-    # Temporary hand-measured correction until the hand-eye result (2026-12-11): hovering
-    # over a detected object, the real object was 30 mm to the robot's left (world +Y) and
-    # 10 mm towards the robot (world -X) of the gripper; after correcting that, 10 mm more
-    # to the left. In this frame at the scan pose that is x +40 mm (the long side of the
-    # camera: the colour lens sits off the housing centre, where the CAD model put it) and
-    # y -10 mm.
-    optical_pose: {xyz: [0.040, -0.010, 0.0], quat_xyzw: [0.0, 0.0, 1.0, 0.0]}
+    # Hand-eye validation: docs/midterm/2026-12-12/README.md
+    optical_pose: {xyz: [0.0351177369, 0.0018734061, -0.0018798673], quat_xyzw: [0.0001534636, 0.0111834050, -0.9999361288, 0.0016267086]}
   front:
     serial: '243622071580'
     namespace: front_camera
