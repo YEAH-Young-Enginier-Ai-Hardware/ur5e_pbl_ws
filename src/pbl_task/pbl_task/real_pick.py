@@ -34,6 +34,12 @@
 
     target:=B6      catalog code to go for; empty: the first object that can be grasped
                     (tallest first).
+    refine:=true    (default) in every mode that goes for an object: after the scan, move
+                    the wrist camera straight over the target (`refine_height`, 0.30 m above
+                    its top), detect again and plan the grasp from that closer view. The
+                    log shows how far the estimate moved. refine:=false grasps from the
+                    scan detection alone.
+    full_open:=true (default) open the gripper fully before the grasp and on release.
 
 It reuses PickDemo's motions (scan, plan_grasp, pick, place 'back', recover), so the
 real robot runs exactly the steps tested in the simulation. Needs real.launch.py with
@@ -63,6 +69,8 @@ from .packing import Placement
 from . import pick_demo as pd
 from .pick_demo import APPROACH, SCAN_JOINTS, Failure, PickDemo, tool_pose
 
+WRIST_CAMERA = 'camera_color_optical_frame'
+
 
 class RealPick(PickDemo):
     NODE_NAME = 'pbl_real_pick'
@@ -76,6 +84,11 @@ class RealPick(PickDemo):
         # Approach and release with the gripper fully open (not object width + margin).
         # In load mode the pallet layout spaces items by this opening, so fewer fit.
         self.full_open = bool(self.declare_parameter('full_open', True).value)
+        # Second look before the grasp: the wrist camera straight over the target, closer
+        # than from the scan pose, and the grasp planned from that detection.
+        self.refine = bool(self.declare_parameter('refine', True).value)
+        self.refine_height = float(self.declare_parameter('refine_height', .30).value)
+        self.refine_match = float(self.declare_parameter('refine_match', .05).value)
         self.view_hold = float(self.declare_parameter('view_hold', 2.).value)
         self.label_topic = self.declare_parameter('label_topic', '/front_camera/detections_2d').value
         self.count = int(self.declare_parameter('count', 1).value)
@@ -117,6 +130,76 @@ class RealPick(PickDemo):
     def open_gap(self, width):
         # Also used for the neighbour check, so a fully open grasp is checked fully open.
         return gripper.MAX_GAP if self.full_open else super().open_gap(width)
+
+    def refine_grasp(self, grasp, objects):
+        """Detect the target again from close above it and plan the grasp from that view.
+
+        From the scan pose the target is 0.4-0.6 m away and seen at an angle, so small
+        errors in the camera pose move the estimate by several mm. Here the wrist camera
+        looks straight down at it from refine_height above its top. The new estimate must
+        lie within refine_match of the scan one; neighbours the close view does not show
+        keep their scan estimates.
+        """
+        obj = grasp.obj
+        top = np.array([obj.pose.position.x, obj.pose.position.y, obj.pose.position.z])
+        try:
+            camera = self.tf.lookup_transform(pd.TCP, WRIST_CAMERA, Time())
+        except Exception as error:   # tf2 raises several unrelated exception types
+            raise Failure(f'no TF from {pd.TCP} to {WRIST_CAMERA}: {error}')
+        offset = np.array([camera.transform.translation.x, camera.transform.translation.y,
+                           camera.transform.translation.z])
+        q = camera.transform.rotation
+        axis = np.array([2 * (q.x * q.z + q.y * q.w), 2 * (q.y * q.z - q.x * q.w), 1 - 2 * (q.x * q.x + q.y * q.y)])
+        pose = joints = None
+        # The camera sits beside the TCP: try the closing yaw first, then quarter turns.
+        for k in range(4):
+            yaw = grasp.yaw + k * math.pi / 2
+            rotation = pd.down(yaw)
+            view = rotation @ axis   # optical axis in the world
+            if view[2] > -.5:
+                raise Failure(f'the wrist camera does not look down with the gripper down (axis {np.round(view, 2)})')
+            # Optical axis through the top centre, refine_height above it (back along the view).
+            camera_at = top - view * (self.refine_height / -view[2])
+            pose = pd.pose_of(rotation, camera_at - rotation @ offset)
+            joints = self.solve_ik(pose, True)
+            if joints is not None:
+                break
+        if joints is None:
+            raise Failure(f'no reachable pose with the wrist camera {self.refine_height * 1000:.0f} mm above {obj.code}')
+        what = f'look at {obj.code} from close'
+        try:
+            self.straight(pose, True, what, self.speed, max_duration=20.)
+        except Failure as error:
+            self.get_logger().info(f'{error}; planning instead')
+            self.move_to(joints, what)
+        seen = self.detect_here(settle=1.)
+
+        def distance(o):
+            return math.hypot(o.pose.position.x - top[0], o.pose.position.y - top[1])
+
+        near = [o for o in seen if distance(o) <= self.refine_match]
+        accepted = [o for o in near if o.accepted]
+        if not accepted:
+            found = '; '.join(f'{o.code} {o.reason}' for o in near) or 'nothing there'
+            raise Failure(f'{obj.code} not confirmed from close above within {self.refine_match * 1000:.0f} mm '
+                          f'of the scan estimate ({found})')
+        new = min([o for o in accepted if o.code == obj.code] or accepted, key=distance)
+        if new.code != obj.code:
+            self.get_logger().warning(f'from close above {obj.code} reads as {new.code}; using {new.code}')
+        old_yaw = 2 * math.atan2(obj.pose.orientation.z, obj.pose.orientation.w)
+        new_yaw = 2 * math.atan2(new.pose.orientation.z, new.pose.orientation.w)
+        turn = math.degrees(math.atan2(math.sin(new_yaw - old_yaw), math.cos(new_yaw - old_yaw)))
+        shift = (np.array([new.pose.position.x, new.pose.position.y, new.pose.position.z]) - top) * 1000
+        self.get_logger().info(f'{new.code} from close above: moved {np.round(shift, 1).tolist()} mm (x, y, top z), '
+                               f'yaw {turn:+.1f} deg, height {new.height * 1000:.0f} mm '
+                               f'(scan {obj.height * 1000:.0f} mm)')
+        others = [o for o in objects if o is not obj and
+                  all(math.hypot(o.pose.position.x - s.pose.position.x, o.pose.position.y - s.pose.position.y)
+                      > self.refine_match for s in seen)]
+        refined, reason = self.plan_grasp(new, seen + others)
+        if refined is None:
+            raise Failure(f'{new.code} from close above: {reason}')
+        return refined
 
     def wait_for_servers(self):
         if self.mode in ('pick', 'inspect', 'load'):
@@ -310,6 +393,12 @@ class RealPick(PickDemo):
             self.get_logger().info(f'[{k + 1}/{self.count}] {obj.code} (label {label}) at '
                                    f'({obj.pose.position.x:.3f}, {obj.pose.position.y:.3f})')
             try:
+                if self.refine:
+                    grasp = self.refine_grasp(grasp, objects)
+                    obj = grasp.obj
+                    label = self.label_for(obj.code)
+                    if self.spot(grasp, 'pallet', label=label) is None:
+                        raise Failure(f'no room left on the pallet for label {label} (after the close look)')
                 self.pick(grasp)
                 if self.inspect_camera is not None and self.inspect_views > 0 and \
                         self.count_publishers(self.label_topic) > 0:
@@ -374,6 +463,12 @@ class RealPick(PickDemo):
         self.get_logger().info(f'target {obj.code} at ({x:.3f}, {y:.3f}), closing yaw {math.degrees(grasp.yaw):+.0f} deg, '
                                f'grasp TCP height {grasp.tcp_z:.3f} m, finger opening {obj.grasp_width * 1000:.0f} mm')
         try:
+            if self.refine:
+                grasp = self.refine_grasp(grasp, objects)
+                obj = grasp.obj
+                x, y = obj.pose.position.x, obj.pose.position.y
+                self.get_logger().info(f'target {obj.code} from close above at ({x:.3f}, {y:.3f}), closing yaw '
+                                       f'{math.degrees(grasp.yaw):+.0f} deg, grasp TCP height {grasp.tcp_z:.3f} m')
             if self.mode == 'hover':
                 top = obj.pose.position.z
                 # lowest finger point below the TCP over the whole stroke (open or closed)

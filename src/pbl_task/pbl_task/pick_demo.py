@@ -513,6 +513,15 @@ class PickDemo(Node):
                     raise
                 self.get_logger().info(f'{error}; retrying')
                 self.pause(2.)
+        objects = self.detect_here(settle, deadline)
+        if self.label_camera is not None:
+            self.read_staging_labels(objects)
+        return objects
+
+    def detect_here(self, settle=1., deadline=None):
+        """Detect from the wrist camera where it is now (the arm must stay still)."""
+        if deadline is None:
+            deadline = time.monotonic()
         self.pause(settle)  # the perception node fuses frames taken at one camera pose
         while True:
             count = self.object_count
@@ -527,10 +536,7 @@ class PickDemo(Node):
         while self.object_count == count and time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=.05)
         self.get_logger().info(response.message)
-        objects = list(self.objects.objects)
-        if self.label_camera is not None:
-            self.read_staging_labels(objects)
-        return objects
+        return list(self.objects.objects)
 
     # ---- labels ---------------------------------------------------------
     def read_staging_labels(self, objects):
