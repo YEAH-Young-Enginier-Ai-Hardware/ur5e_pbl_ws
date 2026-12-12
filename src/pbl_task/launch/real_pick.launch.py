@@ -34,6 +34,9 @@ def generate_launch_description():
                               description='mode inspect: seconds per view in front of the mast camera'),
         DeclareLaunchArgument('clearance', default_value='0.02',
                               description='mode hover: finger tips this far above the object top (m)'),
+        DeclareLaunchArgument('full_open', default_value='true',
+                              description='open the gripper fully before a pick and on release '
+                                          '(false: object width + 8 mm each side, which packs the pallet tighter)'),
         DeclareLaunchArgument('target', default_value='', description='catalog code, e.g. B6; empty: any'),
         DeclareLaunchArgument('hold', default_value='3.0', description='seconds above / holding the object'),
         DeclareLaunchArgument('velocity_scaling', default_value='0.15'),
@@ -44,6 +47,7 @@ def generate_launch_description():
             'target': ParameterValue(arg('target'), value_type=str),
             'hold': ParameterValue(arg('hold'), value_type=float),
             'clearance': ParameterValue(arg('clearance'), value_type=float),
+            'full_open': ParameterValue(arg('full_open'), value_type=bool),
             'view_hold': ParameterValue(arg('view_hold'), value_type=float),
             'inspect_views': ParameterValue(arg('views'), value_type=int),
             'wrist_speed': ParameterValue(arg('wrist_speed'), value_type=float),

@@ -794,14 +794,17 @@ class PickDemo(Node):
                 return False
         return True
 
+    def open_gap(self, width):
+        """Finger opening (m) to approach and release an object this wide."""
+        return min(width + 2 * OPEN_MARGIN, gripper.MAX_GAP)
+
     def plan_grasp(self, obj, objects):
         """Closing direction, opening and IK for one object, or a reason it is not possible."""
         width = obj.grasp_width
         if width + 2 * MIN_MARGIN > gripper.MAX_GAP:
             return None, (f'needs {1000 * (width + 2 * MIN_MARGIN):.0f} mm opening, '
                           f'gripper opens {1000 * gripper.MAX_GAP:.0f} mm (new gripper needed)')
-        gap = min(width + 2 * OPEN_MARGIN, gripper.MAX_GAP)
-        open_angle = gripper.angle_for_gap(gap)
+        open_angle = gripper.angle_for_gap(self.open_gap(width))
         grip_angle = gripper.angle_for_gap(width)
         top = obj.pose.position.z
         tip_z = max(TABLE_Z + TIP_CLEARANCE, top - .003 - gripper.PAD_LENGTH)

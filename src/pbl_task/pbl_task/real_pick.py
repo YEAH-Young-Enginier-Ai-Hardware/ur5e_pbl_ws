@@ -73,6 +73,9 @@ class RealPick(PickDemo):
         self.target = str(self.declare_parameter('target', '').value).upper()
         self.hold_seconds = float(self.declare_parameter('hold', 3.).value)
         self.clearance = float(self.declare_parameter('clearance', .02).value)
+        # Approach and release with the gripper fully open (not object width + margin).
+        # In load mode the pallet layout spaces items by this opening, so fewer fit.
+        self.full_open = bool(self.declare_parameter('full_open', True).value)
         self.view_hold = float(self.declare_parameter('view_hold', 2.).value)
         self.label_topic = self.declare_parameter('label_topic', '/front_camera/detections_2d').value
         self.count = int(self.declare_parameter('count', 1).value)
@@ -110,6 +113,10 @@ class RealPick(PickDemo):
             return super().look_at_held(grasp)
         finally:
             self.label_camera = None
+
+    def open_gap(self, width):
+        # Also used for the neighbour check, so a fully open grasp is checked fully open.
+        return gripper.MAX_GAP if self.full_open else super().open_gap(width)
 
     def wait_for_servers(self):
         if self.mode in ('pick', 'inspect', 'load'):
