@@ -40,6 +40,7 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import Point
 from pbl_interfaces.msg import DetectedObject, DetectedObjectArray
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
@@ -400,7 +401,7 @@ def main():
     node = ObjectEstimator()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()

@@ -14,6 +14,7 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>trajectory_msgs</exec_depend>
+  <exec_depend>pbl_cell</exec_depend>
   <exec_depend>pbl_interfaces</exec_depend>
   <exec_depend>pbl_perception</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
@@ -23,6 +24,7 @@
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>ur5e_ag95_moveit_config</exec_depend>
+  <test_depend>python3-pytest</test_depend>
 
   <export>
     <build_type>ament_python</build_type>

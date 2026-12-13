@@ -59,6 +59,38 @@
     <joint name="wrist_2_joint" value="-1.570796330" />
     <joint name="wrist_3_joint" value="3.510610822" />
   </group_state>
+  <group_state name="scan_high" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-2.523204959" />
+    <joint name="shoulder_lift_joint" value="-1.647358890" />
+    <joint name="elbow_joint" value="-0.631307127" />
+    <joint name="wrist_1_joint" value="0.845682340" />
+    <joint name="wrist_2_joint" value="-1.473365243" />
+    <joint name="wrist_3_joint" value="3.753250789" />
+  </group_state>
+  <group_state name="vertical" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-0.246155" />
+    <joint name="shoulder_lift_joint" value="-1.173898" />
+    <joint name="elbow_joint" value="0.359791" />
+    <joint name="wrist_1_joint" value="-0.756798" />
+    <joint name="wrist_2_joint" value="-1.570867" />
+    <joint name="wrist_3_joint" value="-0.246196" />
+  </group_state>
+  <group_state name="vertical_compact" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-0.245430254" />
+    <joint name="shoulder_lift_joint" value="-1.356717949" />
+    <joint name="elbow_joint" value="0.860299116" />
+    <joint name="wrist_1_joint" value="-1.074377494" />
+    <joint name="wrist_2_joint" value="-1.570796327" />
+    <joint name="wrist_3_joint" value="-0.245430254" />
+  </group_state>
+  <group_state name="vertical_refill" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-0.250058621" />
+    <joint name="shoulder_lift_joint" value="-1.384513702" />
+    <joint name="elbow_joint" value="0.894897152" />
+    <joint name="wrist_1_joint" value="-1.081179776" />
+    <joint name="wrist_2_joint" value="-1.570796327" />
+    <joint name="wrist_3_joint" value="-0.250058621" />
+  </group_state>
   <disable_collisions link1="d435_mount" link2="wrist_3_link" reason="Flange bracket assembly" />
   <disable_collisions link1="d435_mount" link2="ag95_ag95_base_link" reason="Flange bracket assembly" />
   <disable_collisions link1="d435_mount" link2="ag95_ag95_body" reason="Flange bracket assembly" />

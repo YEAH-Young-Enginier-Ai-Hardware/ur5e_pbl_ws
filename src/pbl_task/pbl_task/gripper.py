@@ -69,3 +69,15 @@ def gap_for_angle(angle):
 def tip_for_angle(angle):
     """Lowest pad point along +X of the TCP frame. Positive is below the TCP."""
     return float(np.interp(angle, _ANGLE, _TIP))
+
+
+def repick_reach(angle, height=.120):
+    """Outer edge of an open AG95 finger when descending into a buffer (m).
+
+    Upper envelope of the pad and convex finger mesh in the MuJoCo model.
+    The sloped edge reaches 0.58 mm farther per mm above the pad tip, up to
+    the knuckle. A coarse lookup at 20 mm intervals misses this slope.
+    """
+    above_tip = height + tip_for_angle(angle)
+    outside = np.clip(.0072 + .581 * above_tip, .0122, .0339)
+    return gap_for_angle(angle) / 2 + outside

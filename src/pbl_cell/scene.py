@@ -1,11 +1,16 @@
 """Build the project cell from the local Menagerie UR5e and catalog dimensions."""
 import argparse
 import math
+import os
 import random
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import mujoco
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cell_layouts  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
 # Team STL models (stl/objects, 2026-11-30), mm: box (length, width, height),
@@ -89,6 +94,14 @@ FEED_PARK = (-1.0, -1.2, .15)  # first X, Y, spacing along X (m)
 # parameters must match.
 PALLET = (-.180, .020, .300, .600)
 PALLET_YAW = math.pi / 2   # the STL's long side is its X axis
+# Other cell layouts (cell_layouts.py), chosen with PBL_CELL_LAYOUT (sim.launch.py
+# cell_layout:=...): they move the staging area, the pallet and the buffers.
+CELL_LAYOUT, _cell = cell_layouts.selected()
+STAGING, PALLET, PALLET_YAW, BUFFERS = _cell['staging'], _cell['pallet'], _cell['pallet_yaw'], _cell['buffers']
+# Also translate the fixed rehearsals (random and feed already use STAGING).
+_dx, _dy = STAGING[0] - .30, STAGING[2] + .25
+TABLE_SPOTS = {code: (x + _dx, y + _dy) for code, (x, y) in TABLE_SPOTS.items()}
+SPOTS = [(x + _dx, y + _dy) for x, y in SPOTS]
 PALLET_HEIGHT = .040
 PALLET_TOP = -.015 + PALLET_HEIGHT
 FLOOR_TOP = -.800
@@ -119,7 +132,8 @@ def sticker_faces(code):
     """Faces a flat 35 mm sticker fits on without folding over an edge.
 
     ('top',), ('bottom',), ('side', normal angle, distance) in the body frame,
-    or ('curved', None, radius) for a cylinder wall (the angle is drawn later).
+    Older layouts include ('curved', None, radius) for cylinder walls. The
+    compact trial uses only flat faces per docs/PROJECT_RULES.md, section 2.
     The H1 hexagon's sides are 30 mm wide, too narrow.
     """
     dims = object_dimensions(code)
@@ -135,7 +149,7 @@ def sticker_faces(code):
     elif code[0] == 'H':
         if dims[0] / math.sqrt(3) >= STICKER:
             faces += [('side', math.pi / 6 + k * math.pi / 3, dims[0] / 2) for k in range(6)]
-    else:
+    elif CELL_LAYOUT not in cell_layouts.COMPACT_LAYOUTS:
         faces.append(('curved', None, dims[0] / 2))
     return faces
 
@@ -375,7 +389,8 @@ def build(batch, seed, feed_set='all'):
     offscreen.set('offwidth', str(FRONT_RESOLUTION[0]))
     offscreen.set('offheight', str(FRONT_RESOLUTION[1]))
     # The CAD deck is 15 mm lower than the plate. Keep the working surface at Z=0.
-    slab('staging',(.475,0,-.0075),(.175,.25,.0075),'.65 .62 .53 1')
+    sx0, sx1, sy0, sy1 = STAGING
+    slab('staging', ((sx0 + sx1) / 2, (sy0 + sy1) / 2, -.0075), ((sx1 - sx0) / 2, (sy1 - sy0) / 2, .0075), '.65 .62 .53 1')
     for label, (x0, x1, y0, y1) in BUFFERS.items():
         slab(f'buffer_{label.lower()}', ((x0 + x1) / 2, (y0 + y1) / 2, deck_top_z / 2),
              ((x1 - x0) / 2, (y1 - y0) / 2, -deck_top_z / 2),

@@ -20,6 +20,7 @@ from geometry_msgs.msg import Pose
 from moveit_msgs.msg import AttachedCollisionObject, CollisionObject, PlanningScene
 from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.task import Future
@@ -39,6 +40,7 @@ def seconds(stamp):
 
 
 GRIPPER = [6]  # actuator index of the gripper drive
+ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint', 'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
 TICK = .01      # simulated seconds per control tick
 MAX_TICKS = 50  # ticks run in one callback to catch up with the wall clock (0.5 s;
                 # physics is ~0.3 ms per tick, renders and a busy PC are not)
@@ -49,7 +51,7 @@ GRIPPER_LINKS = [TCP_LINK, 'ag95_ag95_base_link', 'ag95_ag95_body'] + [
 
 
 class Bridge(Node):
-    def __init__(self, graphical, layout, seed, rgbd, feed_set='all'):
+    def __init__(self, graphical, layout, seed, rgbd, feed_set='all', start=None, record_arm=False):
         super().__init__('pbl_mujoco')
         tree = build(layout, seed, feed_set)
         self.objects = [body.get('name') for body in tree.findall('worldbody/body[freejoint]')]
@@ -58,9 +60,16 @@ class Bridge(Node):
         self.model = spec.compile()
         self.data = mujoco.MjData(self.model)
         mujoco.mj_resetDataKeyframe(self.model, self.data, self.model.key('scan').id)
-        mujoco.mj_forward(self.model,self.data)
         self.ids = self.model.actuator_trnid[:,0]
         self.names = [self.model.joint(i).name for i in self.ids]
+        self.arm_trace = [] if record_arm else None
+        self.arm_addr = [self.model.jnt_qposadr[self.model.joint(n).id] for n in ARM_JOINTS]
+        if start is not None:   # arm joints (UR order) instead of the 'scan' keyframe
+            for name, value in zip(ARM_JOINTS, start):
+                joint = self.model.joint(name).id
+                self.data.qpos[self.model.jnt_qposadr[joint]] = value
+                self.data.ctrl[self.names.index(name)] = value
+        mujoco.mj_forward(self.model,self.data)
         self.measured = [i for i in range(self.model.njnt) if self.model.jnt_type[i]==mujoco.mjtJoint.mjJNT_HINGE]
         self.joints = self.create_publisher(JointState,'joint_states',10)
         # Pad-to-pad opening from the finger geometry, as a gripper driver would report it.
@@ -180,6 +189,10 @@ class Bridge(Node):
         for _ in range(ticks):
             self.control()
             mujoco.mj_step(self.model,self.data,nstep=max(1,round(TICK/self.model.opt.timestep)))
+            # Software rendering can skip /joint_states publications. Record
+            # every control tick for offline replay of the wrist clearances.
+            if self.arm_trace is not None:
+                self.arm_trace.append((self.data.time, *self.data.qpos[self.arm_addr]))
             self.frames+=1
             camera_due|=self.frames%10==0
             # 5 Hz (labels are read from still frames), offset so the two cameras
@@ -405,14 +418,24 @@ if __name__=='__main__':
     parser.add_argument('--no-rgbd', action='store_true')
     parser.add_argument('--feed-set', choices=('all', 'ag95'), default='all',
                         help='feed layout: all 18 objects, or those the AG95 can grasp (all 18 with the STL sizes)')
+    parser.add_argument('--start-joints', help="six arm joint values (rad), comma separated, instead of the 'scan' keyframe")
+    parser.add_argument('--arm-trace', type=argparse.FileType('xb'),
+                        help='new .npy file for simulation time and J1..J6 in radians, saved on shutdown')
     args=parser.parse_args()
+    start = [float(v) for v in args.start_joints.split(',')] if args.start_joints else None
+    if start is not None and len(start) != len(ARM_JOINTS):
+        parser.error('--start-joints needs six values')
     rclpy.init(args=[])
-    node=Bridge(args.viewer, args.layout, args.seed, not args.no_rgbd, args.feed_set)
+    node=Bridge(args.viewer, args.layout, args.seed, not args.no_rgbd, args.feed_set, start,
+                record_arm=args.arm_trace is not None)
     try:rclpy.spin(node)
-    except KeyboardInterrupt:pass
+    except (KeyboardInterrupt, ExternalShutdownException):pass
     finally:
         if node.rgbd:node.rgbd.close()
         if node.front:node.front.close()
         if node.viewer:node.viewer.close()
         node.destroy_node()
         if rclpy.ok():rclpy.shutdown()
+        if args.arm_trace is not None:
+            with args.arm_trace as output:
+                np.save(output, np.asarray(node.arm_trace, dtype=float).reshape(-1, 7))

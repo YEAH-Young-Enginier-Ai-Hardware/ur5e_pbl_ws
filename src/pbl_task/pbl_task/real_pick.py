@@ -6,14 +6,15 @@
     mode:=pick      open, descend, close, check the finger gap, lift, hold, put it back
                     where it was, return to the scan pose (needs the gripper, gripper:=dh).
     mode:=inspect   pick, then show it to the fixed (mast) camera like the simulation:
-                    tilted at the inspection point, bottom first, the wrist turned a
-                    quarter at a time (4 views), back, put it down where it was. With a
+                    tilted at the inspection point, bottom first, then a quarter turn
+                    for the second view by default, back, put it down where it was. With a
                     sticker detector publishing on `label_topic` the label is read (H, F,
                     ? or N); without one each view is just held for `view_hold` s (e.g.
                     for taking training images). Needs the gripper (gripper:=dh).
     mode:=load      load `count` objects onto the pallet, one after the other: scan, pick
-                    (H first, then N, ?, F; tallest first), read the label if a sticker
-                    detector runs (views > 0), otherwise take it from `labels`
+                    (H first, then N, ?, F; tallest first), show it to the fixed camera
+                    like mode:=inspect (views > 0; views:=0 skips it), read the label
+                    there if a sticker detector runs, otherwise take it from `labels`
                     ("B6=H,C3=F") or `label` (default N), and put it where the packing
                     planner says (pallet rules: H on the deck, nothing on F). Each placed
                     object is added to MoveIt's scene, and the pallet is saved to
@@ -22,8 +23,8 @@
     mode:=unwind    bring the arm back to the scan pose from a wound-up configuration (e.g. a
                     flipped wrist left by a placement next to the base, which MoveIt then
                     cannot plan back from in one go): rise, raise the arm upright, set the
-                    wrist joints to the scan values, then the scan pose. load uses the same
-                    steps when its return to the scan pose fails.
+                    wrist joints to the scan values, then the scan pose. The vertical scans do not
+                    perform this detour automatically on a failed return.
     mode:=pallet_check  hold the gripper 5 cm above the pallet's four corners and centre,
                     to check by eye that the real pallet stands where the planner thinks.
     mode:=hover     move down until the finger tips are `clearance` (default 0.02 m) above
@@ -67,13 +68,24 @@ from pbl_perception.catalog import CATALOG
 from . import gripper
 from .packing import Placement
 from . import pick_demo as pd
-from .pick_demo import APPROACH, SCAN_JOINTS, Failure, PickDemo, tool_pose
+from .pick_demo import APPROACH, Failure, PickDemo, tool_pose
 
 WRIST_CAMERA = 'camera_color_optical_frame'
 
 
+CABLE_RANGE = pd.CABLE_RANGE
+
+
 class RealPick(PickDemo):
     NODE_NAME = 'pbl_real_pick'
+    REQUIRE_CABLE_LIMITS = True
+    MOTION_DEFAULTS = (.15, .10, .10)
+    INSPECTION_DEFAULTS = (2, .8)
+    # 2026-12-12: tilted 90 deg at (0.84, 0, 0.30) the object needs wrist_1 156 deg from
+    # scan, past its 125 deg cable range (no inspection was possible). 65 deg at
+    # (0.72, 0, 0.38) needs 103 deg (both views inside the ranges), and the fixed camera
+    # still sees the bottom 43 deg off its axis (40 deg before).
+    INSPECTION_POSE = ([.72, 0., .38], 65.)
 
     def __init__(self):
         super().__init__()
@@ -100,8 +112,9 @@ class RealPick(PickDemo):
             if '=' in pair:
                 code, lab = pair.split('=', 1)
                 self.code_labels[code.upper()] = lab.upper()
+        suffix = '' if self.cell_layout == 'current' else '_' + self.cell_layout
         self.state_path = os.path.expanduser(str(self.declare_parameter(
-            'pallet_state', os.path.expanduser('~/ur5e_pbl_ws/data/real/pallet_state.json')).value))
+            'pallet_state', f'~/ur5e_pbl_ws/data/real/pallet_state{suffix}.json').value))
         self.reset_pallet = bool(self.declare_parameter('reset_pallet', False).value)
         modes = ('approach', 'pick', 'hover', 'inspect', 'load', 'pallet_check', 'unwind')
         if self.mode not in modes:
@@ -113,19 +126,6 @@ class RealPick(PickDemo):
         if self.mode in ('inspect', 'load'):
             from .labels import LabelCamera
             self.inspect_camera = LabelCamera(self, self.tf, detections=self.label_topic)
-
-    def look_at_held(self, grasp):
-        """One inspection view: read the sticker if a detector runs, otherwise just hold."""
-        if self.count_publishers(self.label_topic) == 0:
-            self.get_logger().info(f'view held {self.view_hold:.1f} s (no sticker detector on {self.label_topic})')
-            self.pause(self.view_hold)
-            return None
-        self.label_camera = self.inspect_camera
-        try:
-            self.pause(self.view_hold)
-            return super().look_at_held(grasp)
-        finally:
-            self.label_camera = None
 
     def open_gap(self, width):
         # Also used for the neighbour check, so a fully open grasp is checked fully open.
@@ -201,6 +201,32 @@ class RealPick(PickDemo):
             raise Failure(f'{new.code} from close above: {reason}')
         return refined
 
+    def inspection_turn(self):
+        return math.pi / 2 if self.arm()[5] < self.cable_centre[5] else -math.pi / 2
+
+    def direct_joints(self, target, duration, what):
+        # The cosine profile's peak speed is π/2 times the mean speed.
+        distance = max(abs(want - have) for want, have in zip(target, self.arm()))
+        super().direct_joints(target, max(duration, math.pi * distance / (2 * self.wrist_speed)), what)
+
+    def inspection_count(self, code=None):
+        if self.auto_views and self.vertical and self.count_publishers(self.label_topic):
+            return 3
+        return self.inspect_views
+
+    def look_at_held(self, grasp):
+        """One inspection view: read the sticker if a detector runs, otherwise just hold."""
+        if self.count_publishers(self.label_topic) == 0:
+            self.get_logger().info(f'view held {self.view_hold:.1f} s (no sticker detector on {self.label_topic})')
+            self.pause(self.view_hold)
+            return None
+        self.label_camera = self.inspect_camera
+        try:
+            self.pause(self.view_hold)
+            return super().look_at_held(grasp)
+        finally:
+            self.label_camera = None
+
     def wait_for_servers(self):
         if self.mode in ('pick', 'inspect', 'load'):
             return super().wait_for_servers()
@@ -236,8 +262,10 @@ class RealPick(PickDemo):
     def go_to_scan(self, what='return to scan pose'):
         """move_to(scan); if MoveIt cannot plan it in one go, unwind step by step."""
         try:
-            self.move_to(SCAN_JOINTS, what)
+            self.move_to(self.scan_joints, what)
         except Failure as error:
+            if self.vertical:
+                raise  # The upright unwind is a large excursion on this arm branch.
             self.get_logger().warning(f'{error}; unwinding step by step')
             self.unwind()
 
@@ -254,12 +282,12 @@ class RealPick(PickDemo):
             self.get_logger().info(f'rise skipped: {error}')
         q = self.arm()
         upright = [q[0], -math.pi / 2, 0., q[3], q[4], q[5]]
-        wrists = [q[0], -math.pi / 2, 0.] + list(SCAN_JOINTS[3:])
-        turned = [SCAN_JOINTS[0], -math.pi / 2, 0.] + list(SCAN_JOINTS[3:])
+        wrists = [q[0], -math.pi / 2, 0.] + self.scan_joints[3:]
+        turned = [self.scan_joints[0], -math.pi / 2, 0.] + self.scan_joints[3:]
         for joints, what in ((upright, 'unwind: arm upright'), (wrists, 'unwind: wrists to the scan values'),
-                             (turned, 'unwind: base to the scan heading'), (list(SCAN_JOINTS), 'unwind: scan pose')):
+                             (turned, 'unwind: base to the scan heading'), (self.scan_joints, 'unwind: scan pose')):
             self.move_to(joints, what)
-        self.get_logger().info('unwound: at the scan pose')
+        self.get_logger().info(f'unwound: at {self.scan_pose}')
 
     def recover(self, grasp):
         # After an aborted motion the arm is still slowing down; a plan sent at once fails
@@ -300,7 +328,10 @@ class RealPick(PickDemo):
         entries = []
         if os.path.exists(self.state_path):
             with open(self.state_path) as f:
-                entries = json.load(f).get('placed', [])
+                state = json.load(f)
+            entries = state.get('placed', [])
+            if entries and not self.reset_pallet and tuple(state.get('pallet', ())) != self.pallet_area:
+                raise Failure('saved pallet belongs to a different layout; check pallet_state')
         if self.reset_pallet:
             self.apply_objects([self.scene_object(e['scene_id'], e['shape'], None, 0, remove=True)
                                 for e in entries if e.get('scene_id')])
@@ -335,7 +366,7 @@ class RealPick(PickDemo):
                   (x1 - inset, y0 + inset, 'corner X-max Y-min'), (x1 - inset, y1 - inset, 'corner X-max Y-max'),
                   (x0 + inset, y1 - inset, 'corner X-min Y-max')]
         z = top + .05 + float(max(gripper._TIP))   # finger tips 5 cm above the deck
-        self.move_to(SCAN_JOINTS, 'go to scan pose')
+        self.move_to(self.scan_joints, 'go to scan pose')
         checked = []
         for x, y, what in points:
             reached = None
@@ -366,12 +397,26 @@ class RealPick(PickDemo):
         self.go_to_scan()
         return True
 
+    def scan_for_load(self, expected_more):
+        objects = self.scan()
+        if self.vertical and expected_more and not objects:
+            # A transient empty frame used to end the batch successfully even
+            # when several accepted parts were visible just before the pick.
+            # Stay at scan height. Never reuse the last set of grasp poses.
+            self.get_logger().warning('unexpected empty staging area, repeating detection without moving')
+            objects = self.detect_here(settle=1.)
+            if not objects:
+                raise Failure('unexpected empty staging area on two scans, check the camera and remaining parts')
+        return objects
+
     def load(self):
         self.load_pallet()
         order = {'H': 0, 'N': 1, '?': 2, 'F': 3}
         loaded = []
+        expected_more = False
         for k in range(self.count):
-            objects = self.scan()
+            objects = self.scan_for_load(expected_more)
+            expected_more = sum(o.accepted for o in objects) > 1
             candidates = [o for o in objects if o.accepted and (not self.target or o.code == self.target)]
             candidates.sort(key=lambda o: (order.get(self.label_for(o.code), 1), -o.height))
             grasp, reasons = None, []
@@ -380,7 +425,8 @@ class RealPick(PickDemo):
                 if g is None:
                     reasons.append(f'{obj.code}: {reason}')
                     continue
-                if self.spot(g, 'pallet', label=self.label_for(obj.code)) is None:
+                planned = self.spot(g, 'pallet', label=self.label_for(obj.code))
+                if planned is None:
                     reasons.append(f'{obj.code}: no room left on the pallet for label {self.label_for(obj.code)}')
                     continue
                 grasp = g
@@ -397,19 +443,26 @@ class RealPick(PickDemo):
                     grasp = self.refine_grasp(grasp, objects)
                     obj = grasp.obj
                     label = self.label_for(obj.code)
-                    if self.spot(grasp, 'pallet', label=label) is None:
+                    planned = self.spot(grasp, 'pallet', label=label)
+                    if planned is None:
                         raise Failure(f'no room left on the pallet for label {label} (after the close look)')
                 self.pick(grasp)
-                if self.inspect_camera is not None and self.inspect_views > 0 and \
-                        self.count_publishers(self.label_topic) > 0:
-                    seen = self.inspect_held(grasp)
-                    label = {'H': 'H', 'F': 'F', '?': '?'}.get(seen, 'N')
-                    self.get_logger().info(f'{obj.code}: label read {label}')
+                if self.inspect_camera is not None and self.inspect_views > 0:
+                    # The inspection motion runs with or without a sticker detector (the
+                    # views are then only held); only a detector's reading changes the label.
+                    reading = self.count_publishers(self.label_topic) > 0
+                    # Only a roll hint. place() recalculates the spot after label reading.
+                    seen = self.inspect_held(grasp, planned.closing)
+                    if reading:
+                        label = seen or '?'
+                        self.get_logger().info(f'{obj.code}: label read {label}')
+                    else:
+                        self.get_logger().info(f'{obj.code}: views shown, no sticker detector; label {label} as given')
                 x, y, yaw, found = self.place(grasp, 'pallet', label)
             except Failure as error:
                 self.get_logger().error(f'{obj.code}: {error}')
                 self.recover(grasp)
-                break
+                return False
             placed = self.pallet.placed[-1]
             scene_id = f'pallet_{placed.name.replace("#", "_")}'
             self.apply_objects([self.scene_object(scene_id, placed.shape, found, placed.height)])
@@ -429,10 +482,53 @@ class RealPick(PickDemo):
         t = self.tf.lookup_transform(pd.WORLD, pd.TCP, Time()).transform.translation
         return np.array([t.x, t.y, t.z])
 
+    def check_layout(self):
+        """Require the selected MoveIt surfaces before the first vertical move."""
+        layout = pd.CELL_LAYOUTS[self.cell_layout]
+        regions = {'staging': layout['staging'], 'pallet_deck': layout['pallet'],
+                   'buffer_n': layout['buffers']['N'], 'buffer_f': layout['buffers']['F']}
+        # Allow a smaller packing area, but never command a placement outside
+        # the vertical layout whose physical surfaces are checked below.
+        for key, area in [('pallet_deck', self.pallet_area), ('buffer_n', self.areas['N']),
+                          ('buffer_f', self.areas['F'])]:
+            x0, x1, y0, y1 = regions[key]
+            if not (x0 <= area[0] < area[1] <= x1 and y0 <= area[2] < area[3] <= y1):
+                raise Failure(f'{key} packing area is outside {self.cell_layout}')
+        request = pd.GetPlanningScene.Request()
+        request.components.components = pd.PlanningSceneComponents.WORLD_OBJECT_GEOMETRY
+        deadline = time.monotonic() + 15.
+        while True:
+            scene = self.wait(self.scene.call_async(request), 5., 'layout check').scene
+            missing = set(regions)
+            for obj in scene.world.collision_objects:
+                if (obj.id not in regions or obj.header.frame_id != pd.WORLD or len(obj.primitives) != 1
+                        or len(obj.primitive_poses) != 1 or obj.primitives[0].type != SolidPrimitive.BOX):
+                    continue
+                # Both scene publishers use axis-aligned boxes in world.
+                if any(max(abs(q.x), abs(q.y), abs(q.z)) > 1e-5
+                       for q in (obj.pose.orientation, obj.primitive_poses[0].orientation)):
+                    continue
+                x0, x1, y0, y1 = regions[obj.id]
+                p, b = obj.pose.position, obj.primitive_poses[0].position
+                size = obj.primitives[0].dimensions
+                if len(size) != 3:
+                    continue
+                top = self.pallet.top if obj.id == 'pallet_deck' else pd.TABLE_Z
+                if np.allclose([p.x+b.x, p.y+b.y, p.z+b.z+size[2]/2, size[0], size[1]],
+                               [(x0+x1)/2, (y0+y1)/2, top, x1-x0, y1-y0], atol=.002, rtol=0):
+                    missing.discard(obj.id)
+            if not missing:
+                return
+            if time.monotonic() > deadline:
+                raise Failure(f'MoveIt does not match {self.cell_layout}: {sorted(missing)}')
+            self.pause(.25)
+
     def run(self):
         self.wait_for_servers()
+        if self.cell_layout in pd.VERTICAL_POSES:
+            self.check_layout()
         self.get_logger().info(f'real pick: mode {self.mode}, target {self.target or "any"}, '
-                               f'table_z {pd.TABLE_Z:+.3f} m, speed {self.speed}')
+                               f'scan pose {self.scan_pose}, table_z {pd.TABLE_Z:+.3f} m, speed {self.speed}')
         if self.mode == 'unwind':
             self.unwind()
             return True
@@ -511,7 +607,7 @@ class RealPick(PickDemo):
                 label = self.inspect_held(grasp)
                 reading = (self.count_publishers(self.label_topic) > 0)
                 self.get_logger().info(f'{obj.code} inspected: ' + (
-                    f'label {label or "N (no sticker seen)"}' if reading else 'views shown, no detector to read them'))
+                    f'label {label or "? (inspection inconclusive)"}' if reading else 'views shown, no detector to read them'))
                 self.place(grasp, 'back')
             else:
                 self.pick(grasp)
@@ -523,9 +619,9 @@ class RealPick(PickDemo):
             if self.mode in ('pick', 'inspect'):
                 self.recover(grasp)
             else:
-                self.move_to(SCAN_JOINTS, 'return to scan pose')
+                self.move_to(self.scan_joints, 'return to scan pose')
             return False
-        self.move_to(SCAN_JOINTS, 'return to scan pose')
+        self.move_to(self.scan_joints, 'return to scan pose')
         self.get_logger().info(f'done: {self.mode} {obj.code}')
         return True
 
@@ -534,7 +630,11 @@ def main():
     rclpy.init()
     node = RealPick()
     try:
-        node.run()
+        complete = node.run()
+        if node.vertical:
+            node.get_logger().info(node.travel_summary())
+        if not complete:
+            raise SystemExit(1)
     except KeyboardInterrupt:
         pass
     finally:

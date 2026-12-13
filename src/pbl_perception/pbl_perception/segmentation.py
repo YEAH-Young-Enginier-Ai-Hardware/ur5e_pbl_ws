@@ -58,6 +58,46 @@ def world_points(depth, intrinsics, rotation, translation):
     return camera @ np.asarray(rotation).T + np.asarray(translation)
 
 
+def _measure_top(top, height, world, depth, fx, fy, params):
+    rows, cols = np.nonzero(top)
+    u0, v0, u1, v1 = cols.min(), rows.min(), cols.max() + 1, rows.max() + 1
+    estimate = Estimate(shape='', box=(u0 - .5, v0 - .5, u1 - .5, v1 - .5))
+    estimate.roi = (int(u0), int(v0), int(u1), int(v1))
+    estimate.mask = top[v0:v1, u0:u1]
+    estimate.num_points = int(top.sum())
+    estimate.height = float(np.median(height[top]))
+    points = world[top][:, :2]
+    pixel = float(np.median(depth[top])) * 2 / (fx + fy)
+    code, error = match_profile(width_profile(points, pixel, params.trim_points), estimate.height)
+    estimate.shape = CATALOG[code].shape
+    estimate.length, estimate.width, yaw, centre = fit_top_face(
+        points, pixel, estimate.shape, params.trim_points)
+    return finish(estimate, code, error, yaw, centre, params)
+
+
+def _split_tops(top, smooth):
+    """Separate two nearby plateaus inside one rejected region, or return no split.
+
+    A 5 mm height difference (e.g. B1 and B2) is below the depth edge
+    threshold. Use the smoothed heights to partition the mask only. Each
+    individual fit still uses the original depth samples.
+    """
+    low, high = np.percentile(smooth[top], (25, 75))
+    if high - low < .0035:
+        return []
+    lower = smooth < (low + high) / 2
+    pieces = []
+    for side in (lower, ~lower):
+        mask = cv2.morphologyEx((top & side).astype(np.uint8), cv2.MORPH_OPEN, KERNEL)
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        if count <= 1:
+            return []
+        pieces.append(labels == 1 + np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    if sum(p.sum() for p in pieces) < .92 * top.sum():
+        return []
+    return pieces
+
+
 def detect_objects(depth, intrinsics, rotation, translation, params=Params(), workspace=Workspace(),
                    debug=None):
     """Return one Estimate per top face found in the depth image (m, aligned to colour).
@@ -120,20 +160,19 @@ def detect_objects(depth, intrinsics, rotation, translation, params=Params(), wo
         if ring.any() and np.mean(height[ring] > level + band) > RING_HIGHER:
             continue  # something higher surrounds it: a strip of side face, not a top
 
-        rows, cols = np.nonzero(top)
-        u0, v0, u1, v1 = cols.min(), rows.min(), cols.max() + 1, rows.max() + 1
-        estimate = Estimate(shape='', box=(u0 - .5, v0 - .5, u1 - .5, v1 - .5))
-        estimate.roi = (int(u0), int(v0), int(u1), int(v1))
-        estimate.mask = top[v0:v1, u0:u1]
-        estimate.num_points = int(top.sum())
-        estimate.height = float(np.median(height[top]))
-        points = world[top][:, :2]
-        pixel = float(np.median(depth[top])) * 2 / (fx + fy)
-        code, error = match_profile(width_profile(points, pixel, params.trim_points), estimate.height)
-        estimate.shape = CATALOG[code].shape
-        estimate.length, estimate.width, yaw, centre = fit_top_face(
-            points, pixel, estimate.shape, params.trim_points)
-        estimates.append(finish(estimate, code, error, yaw, centre, params))
+        estimate = _measure_top(top, height, world, depth, fx, fy, params)
+        # The largest catalogue top is 80 mm long. Never replace an accepted
+        # estimate, or promote just one half of a failed split.
+        if params.split_merged_tops and not estimate.ok and estimate.length > .095:
+            parts = _split_tops(top, smooth)
+            if parts and all(pixel_area[p].sum() >= MIN_TOP_AREA for p in parts):
+                pair = [_measure_top(p, height, world, depth, fx, fy, params) for p in parts]
+                if (CATALOG[pair[1].code].height > CATALOG[pair[0].code].height and
+                        all(e.ok and e.match_error < .65 and abs(e.height - CATALOG[e.code].height) < .0025
+                            for e in pair)):
+                    estimates.extend(pair)
+                    continue
+        estimates.append(estimate)
     # A top face split into two seeds by noise grows back into one; keep it once.
     estimates.sort(key=lambda e: -e.num_points)
     unique = []

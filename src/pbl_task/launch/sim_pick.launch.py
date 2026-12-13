@@ -11,6 +11,8 @@ keeps running after the demo finishes unless shutdown_when_done:=true.
 """
 from pathlib import Path
 
+from pbl_cell.cell_layouts import LAYOUTS, VERTICAL_POSES
+
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, EmitEvent, IncludeLaunchDescription,
@@ -26,10 +28,17 @@ from launch_ros.parameter_descriptions import ParameterValue
 def start(context):
     sim = Path(get_package_share_directory('ur5e_ag95_moveit_config')) / 'launch/sim.launch.py'
     arg = LaunchConfiguration
+    pose = arg('scan_pose').perform(context)
+    if pose == 'auto':
+        layout = arg('cell_layout').perform(context)
+        pose = layout if layout in VERTICAL_POSES else 'scan'
     actions = [IncludeLaunchDescription(
         PythonLaunchDescriptionSource(str(sim)),
         launch_arguments={
             'layout': arg('layout'), 'seed': arg('seed'), 'feed_set': arg('feed_set'),
+            'arm_trace': arg('arm_trace'),
+            'cell_layout': arg('cell_layout'),
+            'start_pose': pose if pose in VERTICAL_POSES else 'scan',
             'viewer': arg('viewer'), 'rviz': arg('rviz'), 'camera_view': arg('camera_view'),
             'perception': 'true', 'rgbd': 'true',
             'depth_noise': arg('depth_noise'), 'detector': arg('detector'),
@@ -45,6 +54,8 @@ def start(context):
     demo = Node(package='pbl_task', executable='pick_demo', output='screen', emulate_tty=True,
                 parameters=[extra, {
                     'flow': arg('flow'),
+                    'scan_pose': pose,
+                    'cell_layout': arg('cell_layout'),
                     'total_objects': total,
                     'place': arg('place'),
                     'max_layers': ParameterValue(arg('max_layers'), value_type=int),
@@ -55,6 +66,7 @@ def start(context):
                     'direct_n': ParameterValue(arg('direct_n'), value_type=bool),
                     'startup_timeout': ParameterValue(arg('startup_timeout'), value_type=float),
                     'read_labels': ParameterValue(arg('read_labels'), value_type=bool),
+                    'inspect_views': ParameterValue(arg('views'), value_type=int),
                 }])
     actions.append(demo)
     if arg('shutdown_when_done').perform(context).lower() == 'true':
@@ -67,11 +79,16 @@ def generate_launch_description():
     return LaunchDescription([
         # The demo is tested on 'random' (one layer of 4-6 objects). 'basic' is left
         # out: it stacks objects on top of others, which perception does not handle yet.
+        DeclareLaunchArgument('arm_trace', default_value='', description='new .npy path for simulated J1..J6 at 100 Hz'),
         DeclareLaunchArgument('layout', default_value='feed', choices=('feed', 'random', 'table'),
                               description='staging layout (feed: the 18-object set, 4-6 on the table and one '
                                           'more each time one leaves it; random: one batch of 4-6; '
                                           'table: all 13 types in one layer)'),
         DeclareLaunchArgument('seed', default_value='7', description='layout seed'),
+        DeclareLaunchArgument('cell_layout', default_value='current', choices=tuple(LAYOUTS),
+                              description='pallet and buffer positions (pick_demo CELL_LAYOUTS)'),
+        DeclareLaunchArgument('scan_pose', default_value='auto', choices=('auto', 'scan', 'scan_high', *VERTICAL_POSES),
+                              description='pose used for detection and return above the table'),
         DeclareLaunchArgument('feed_set', default_value='all', choices=('all', 'ag95'),
                               description='feed: all 18 objects, or only those the simulated AG95 can grasp '
                                           '(with the STL sizes: all 18 as well)'),
@@ -83,7 +100,7 @@ def generate_launch_description():
         DeclareLaunchArgument('detector', default_value='depth', choices=('depth', 'boxes')),
         DeclareLaunchArgument('place', default_value='pallet', choices=('pallet', 'back'),
                               description='pallet: load the pallet (up to max_layers); back: put each object back where it was'),
-        DeclareLaunchArgument('max_layers', default_value='3', description='layers allowed on the pallet (team: 3)'),
+        DeclareLaunchArgument('max_layers', default_value='0', description='layers allowed on the pallet (0: unlimited)'),
         DeclareLaunchArgument('pallet', default_value='',
                               description="area to load, 'x_min,x_max,y_min,y_max' in m (default: the whole "
                                           "simulated pallet, scene.py PALLET)"),
@@ -99,11 +116,13 @@ def generate_launch_description():
         DeclareLaunchArgument('cartesian_scaling', default_value='0.35',
                               description='short straight moves (descend, lift, lower, retreat)'),
         DeclareLaunchArgument('direct_n', default_value='true',
-                              description='sort: N that fits on top of others, and F that fits in the top layer, go straight onto the pallet'),
+                              description='sort: N that fits on top of others goes straight onto the pallet'),
         DeclareLaunchArgument('startup_timeout', default_value='180.0',
                               description='seconds to wait for move_group, simulator and perception'),
         DeclareLaunchArgument('read_labels', default_value='true',
                               description='read N/H/F with the fixed mast camera (tilt the held object in front of it)'),
+        DeclareLaunchArgument('views', default_value='-1', choices=('-1', '1', '2', '3', '4'),
+                              description='-1: up to three views for vertical scans, four otherwise'),
         DeclareLaunchArgument('shutdown_when_done', default_value='false',
                               description='stop the simulator when the demo ends (for batch tests)'),
         OpaqueFunction(function=start),

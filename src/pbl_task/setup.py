@@ -12,6 +12,7 @@ setup(
         ('share/' + package_name + '/launch', ['launch/sim_pick.launch.py', 'launch/real_pick.launch.py']),
     ],
     install_requires=['setuptools'],
+    tests_require=['pytest'],
     zip_safe=True,
     maintainer='PBL team',
     maintainer_email='team@example.org',

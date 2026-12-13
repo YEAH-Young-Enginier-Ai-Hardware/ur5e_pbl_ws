@@ -46,6 +46,7 @@ class Params:
     trim_points: int = 2          # outermost points ignored on each side when measuring extents
     min_points: int = 40
     max_match_error: float = 1.5  # catalog residual above which the estimate is rejected (sim max 0.9)
+    split_merged_tops: bool = False  # retry oversized, rejected depth regions in the same frame
 
 
 @dataclass

@@ -14,10 +14,10 @@ Each cycle
   4. place   lift, carry above a free spot on the pallet or a buffer (or back to where it
              was), lower, release, retreat
   label      before picking, the fixed mast camera reads the stickers it can
-             see. If the picked object's label is still unknown: tilt it 90 deg
-             in front of that camera (bottom facing it, the side facing up is
-             seen too), look, turn the wrist a quarter turn at a time (up to 4
-             views, stop when found), go back the way it came. A sticker that only shows a strip beside a pad: put a
+             see. If it is unknown, tilt the bottom towards the camera, look
+             and turn the wrist between views (up to 4).
+             A vertical scan continues straight to the destination after the
+             last view. A sticker that only shows a strip beside a pad: put a
              cylinder or hexagon back, grasp it turned and look again; a box
              keeps '?' (H or F). No sticker anywhere: N.
 
@@ -45,9 +45,10 @@ Refill signal (/pbl/refill, std_msgs/Bool, latched; team rule 2026-12-11, docs/P
   False  "WAIT": the robot is heading back to the table (scan pose, putting an
          object back) or has not left it yet. Hands off the table.
   The table stays free for at least refill_window seconds after each True.
+  A compact F delivery remains on the front table. Keep WAIT for that cycle.
 
-Pallet (packing.py): the team's 300 x 200 mm deck without walls, no height
-limit, up to three layers (max_layers). A height map gives each object the lowest free spot that keeps the
+Pallet (packing.py): the team's 300 x 200 mm deck without walls, with no height
+or layer limit by default. A height map gives each object the lowest free spot that keeps the
 rules (H and '?' on the deck, nothing on F or '?', 80 % support, room for the
 fingers).
 
@@ -68,7 +69,8 @@ from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Pose, PoseStamped
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
 from moveit_msgs.msg import Constraints, JointConstraint, PlanningSceneComponents
-from moveit_msgs.srv import GetCartesianPath, GetPlanningScene, GetPositionIK
+from moveit_msgs.srv import GetCartesianPath, GetPlanningScene, GetPositionIK, GetStateValidity
+from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS as CELL_LAYOUTS, VERTICAL_POSES
 from pbl_interfaces.msg import DetectedObjectArray
 from pbl_perception.catalog import CATALOG
 from rclpy.action import ActionClient
@@ -88,6 +90,18 @@ from .packing import Item, Pallet, place_item, plan
 ARM_JOINTS = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
               'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint']
 SCAN_JOINTS = [-2.772574489, -1.941409139, -0.471920462, 0.842533276, -1.570796330, 3.510610822]
+# Camera 70 mm higher and 120 mm closer to the base, aimed at the staging centre.
+SCAN_HIGH_JOINTS = [-2.523204959, -1.647358890, -0.631307127, 0.845682340, -1.473365243, 3.753250789]
+# 2026-12-12: the arm configuration set by hand in RViz (elbow up, wrist_1 up, gripper
+# hanging straight down, wrist_3 as set there; TCP X 0.589 Z 0.53), moved to TCP X 0.55
+# Z 0.55 (5 % of the cable ranges away) so the wrist camera, looking straight down at
+# X 0.65, sees all of a staging area at X 0.48..0.83 (64 px margin; cell_layout
+# 'vertical'). A straight-down move from here turns only shoulder_lift, elbow and
+# wrist_1; wrist_2 stays at -90 deg. Another arm configuration than scan / scan_high
+# (pan -14 deg instead of -159 for the same heading): switching between the two turns
+# the base about 145 deg.
+SCAN_VERTICAL_JOINTS = VERTICAL_POSES['vertical']
+SCAN_POSES = {'scan': SCAN_JOINTS, 'scan_high': SCAN_HIGH_JOINTS, **VERTICAL_POSES}
 GROUP, TCP, WORLD = 'ur_manipulator', 'ag95_grasp_link', 'world'
 SUCCESS = 1
 
@@ -101,16 +115,23 @@ APPROACH = .10         # pre-grasp height above the grasp pose
 PLAN_ATTEMPTS = 3
 RISE_LIMIT = .30       # recovery rises straight up to at most this TCP height (m)
 MAX_ATTEMPTS = 2       # failed attempts before an object is left alone
-# Pallet from scene.py (PALLET, PALLET_TOP): the team's 300 x 200 x 40 mm pallet,
-# deck X -0.18..0.02, Y 0.30..0.60 (left table, turned 90 deg), top at Z 0.025;
-# parameters `pallet`, `pallet_top`.
-PALLET = (-.180, .020, .300, .600)
+# Half-widths in degrees about the cable reference, in ARM_JOINTS order.
+CABLE_RANGE = '150,115,140,125,105,150'
+PALLET = CELL_LAYOUTS['current']['pallet']
 PALLET_TOP = .025
 BUFFER_TALLEST = .110  # tallest object that may stand in a buffer (m)
 
 
 class Failure(Exception):
     """A step failed; the current object is put back and tried again later."""
+
+
+class BlockedDescent(Failure):
+    """Neither finger orientation has a clear descent. The arm has not moved."""
+
+
+class BlockedBufferApproach(Failure):
+    """No clear empty-gripper approach. The arm has not moved."""
 
 
 def quaternion(rotation):
@@ -138,6 +159,36 @@ def down(closing_yaw):
 
 # Turns a held object 90 deg about world Y: its bottom then faces +X, the fixed camera.
 TILT = np.array([[0., 0., -1.], [0., 1., 0.], [1., 0., 0.]])
+
+
+def views_after_top(code):
+    """35 mm flat stickers fit only on the two ends of cylinders and H1."""
+    return 1 if code in ('C1', 'C2', 'C3', 'C4', 'H1') else 3
+
+
+def vertical_views(count, wrist, closing=None, code=None):
+    """Closing yaws in the tilted frame. The view at yaw 90 has J6 ~48°.
+
+    For a three-view reading, H2 and H3 have two more flat side faces
+    than a box. See tools/verify_vertical.py for the decal visibility test.
+    """
+    # The 70° end view clears a sticker beside the pad on B4 and B6.
+    # A sweep starting at 80° left only a narrow unreadable strip there.
+    three = (250, 165, 80) if code in ('H2', 'H3') else (210, 140, 70)
+    angles = {0: (), 1: (135,), 2: (180, 90), 3: three, 4: (250, 190, 130, 70)}[count]
+    # Near neutral either first view is close. Prefer ending near the expected
+    # release roll (+20° for Y closing on this pallet, -60° for X closing).
+    mid = math.radians(138. - (angles[0] + angles[-1])/2) if angles else 0.
+    reverse = wrist > (0. if count == 2 else mid)
+    if count > 1 and abs(wrist - mid) < math.radians(20.) and closing in ('x', 'y'):
+        reverse = closing == 'x'
+    return np.radians(angles[::-1] if reverse else angles)
+
+
+def tilt(degrees):
+    """Rotation about world Y that turns the bottom of a held object towards +X (90: TILT)."""
+    t = math.radians(degrees)
+    return np.array([[math.cos(t), 0., -math.sin(t)], [0., 1., 0.], [math.sin(t), 0., math.cos(t)]])
 
 
 def pose_of(rotation, position):
@@ -214,20 +265,42 @@ class Stored:
 
 
 class PickDemo(Node):
+    REQUIRE_CABLE_LIMITS = False
+    MOTION_DEFAULTS = (.6, .4, .35)
+    INSPECTION_DEFAULTS = (4, 3.)
+    INSPECTION_POSE = ([.84, 0., .30], 90.)   # object centre (m), tilt (deg)
+    # Fixed mast, pitched down 45°. See tools/vertical_layout.py.
+    INSPECTION_POSES = {name: ([.730, .190, .255], 57.) for name in VERTICAL_POSES}
+    VERTICAL_AZIMUTH = -43.
+
     def __init__(self):
         super().__init__(getattr(self, 'NODE_NAME', 'pbl_pick_demo'))
         # Surface the objects (and the buffers) stand on. Simulation: the 15 mm staging
         # board at 0. Real cell: the bare deck, -0.015 (pass table_z:=-0.015).
         global TABLE_Z
         TABLE_Z = float(self.declare_parameter('table_z', TABLE_Z).value)
+        self.cell_layout = self.declare_parameter('cell_layout', 'current').value
+        default_pose = self.cell_layout if self.cell_layout in VERTICAL_POSES else 'scan'
+        self.scan_pose = self.declare_parameter('scan_pose', default_pose).value
+        if self.scan_pose == 'auto':
+            self.scan_pose = default_pose
+        if ((self.cell_layout in COMPACT_LAYOUTS or self.scan_pose in COMPACT_LAYOUTS)
+                and self.scan_pose != self.cell_layout):
+            raise ValueError('compact layouts need matching cell_layout and scan_pose')
+        if self.scan_pose not in SCAN_POSES:
+            raise ValueError(f'scan_pose must be one of {tuple(SCAN_POSES)}, got {self.scan_pose!r}')
+        self.scan_joints = list(SCAN_POSES[self.scan_pose])
         self.max_picks = int(self.declare_parameter('max_picks', 30).value)
         self.place_mode = self.declare_parameter('place', 'pallet').value
         if self.place_mode == 'bin':   # older name
             self.place_mode = 'pallet'
-        pallet = self.declare_parameter('pallet', list(PALLET)).value
+        if self.cell_layout not in CELL_LAYOUTS:
+            raise ValueError(f'cell_layout must be one of {tuple(CELL_LAYOUTS)}, got {self.cell_layout!r}')
+        cell = CELL_LAYOUTS[self.cell_layout]
+        pallet = self.declare_parameter('pallet', list(cell['pallet'])).value
         self.pallet_area = tuple(float(v) for v in pallet)   # x_min, x_max, y_min, y_max
         pallet_top = float(self.declare_parameter('pallet_top', PALLET_TOP).value)
-        max_layers = int(self.declare_parameter('max_layers', 3).value)
+        max_layers = int(self.declare_parameter('max_layers', 0).value)
         self.wrist_labels = bool(self.declare_parameter('wrist_labels', True).value)
         self.flow = self.declare_parameter('flow', 'sort').value
         self.direct_n = bool(self.declare_parameter('direct_n', True).value)   # N on top of others: no buffer
@@ -237,26 +310,41 @@ class PickDemo(Node):
         self.feed_wait = float(self.declare_parameter('feed_wait', 8.).value)
         self.total_objects = int(self.declare_parameter('total_objects', 0).value)
         # Buffers (world X min, X max, Y min, Y max), surface at Z 0, see pbl_cell/scene.py.
-        # On the left table next to the pallet since 2026-12-09 (scene.py BUFFERS).
-        n_buffer = self.declare_parameter('n_buffer', [.050, .330, .300, .550]).value
-        f_buffer = self.declare_parameter('f_buffer', [.330, .490, .300, .440]).value
+        # Defaults from cell_layout (CELL_LAYOUTS); n_buffer / f_buffer override them.
+        n_buffer = self.declare_parameter('n_buffer', list(cell['buffers']['N'])).value
+        f_buffer = self.declare_parameter('f_buffer', list(cell['buffers']['F'])).value
         self.disturbed = set()    # pallet objects already reported as moved
         self.timing = Counter()   # seconds per step kind (first word of the step name), for the summary
         # 2026-12-03: 0.3 / 0.15 / 0.08 took 37 min for 18 objects (carry 745 s, the short
         # straight moves 626 s); see HANDOVER 3.5.
         # 0.9 / 0.7 (same day) made the simulated controller abort carries (-4) and
         # cost more in retries than it saved.
-        self.speed = float(self.declare_parameter('velocity_scaling', .6).value)
-        self.carry_speed = float(self.declare_parameter('carry_scaling', .4).value)
-        self.slow = float(self.declare_parameter('cartesian_scaling', .35).value)
+        speed, carry_speed, slow = self.MOTION_DEFAULTS
+        self.speed = float(self.declare_parameter('velocity_scaling', speed).value)
+        self.carry_speed = float(self.declare_parameter('carry_scaling', carry_speed).value)
+        self.slow = float(self.declare_parameter('cartesian_scaling', slow).value)
         self.startup_timeout = float(self.declare_parameter('startup_timeout', 180.).value)
         self.read_labels = bool(self.declare_parameter('read_labels', True).value)
         # Object centre while it is shown to the fixed camera, tilted (see README).
-        self.inspection_centre = np.array(self.declare_parameter('inspection_centre', [.84, 0., .30]).value)
-        # Views in front of the fixed camera: the bottom, then each quarter turn of the wrist
-        # brings another side up (4: up to 270 deg of wrist_3; fewer spares the wrist cables).
-        self.inspect_views = max(0, min(4, int(self.declare_parameter('inspect_views', 4).value)))   # 0: no inspection
-        self.wrist_speed = float(self.declare_parameter('wrist_speed', 3.).value)   # rad/s, inspection turns
+        centre, tilt_deg = self.INSPECTION_POSES.get(self.scan_pose, self.INSPECTION_POSE)
+        self.inspection_centre = np.array(self.declare_parameter('inspection_centre', centre).value)
+        # How far the object is tilted towards the camera (90: bottom facing +X).
+        self.vertical = self.scan_pose in VERTICAL_POSES
+        default_azimuth = self.VERTICAL_AZIMUTH if self.vertical else 0.
+        azimuth = math.radians(float(self.declare_parameter('inspection_azimuth', default_azimuth).value))
+        ca, sa = math.cos(azimuth), math.sin(azimuth)
+        self.inspection_tilt = (np.array([[ca, -sa, 0.], [sa, ca, 0.], [0., 0., 1.]]) @
+                                tilt(float(self.declare_parameter('inspection_tilt', tilt_deg).value)))
+        # An explicit count always wins. For a vertical scan use three views
+        # when reading unknown labels and two for the operator's manual check.
+        views, wrist_speed = self.INSPECTION_DEFAULTS
+        requested = int(self.declare_parameter('inspect_views', -1).value)
+        self.auto_views = requested == -1
+        self.inspect_views = views if self.auto_views else max(0, min(4, requested))
+        self.wrist_speed = float(self.declare_parameter('wrist_speed', wrist_speed).value)
+        self.check_cables = self.REQUIRE_CABLE_LIMITS or self.vertical
+        if self.check_cables:
+            self.configure_cables()
         arm_action = self.declare_parameter('arm_action', '/arm_controller/follow_joint_trajectory').value
         self.joints = {}
         self.opening = None  # measured pad gap (m), if the gripper publishes it
@@ -266,6 +354,8 @@ class PickDemo(Node):
         self.create_subscription(Float64, gripper.OPENING_TOPIC, self.on_opening, 20)
         self.create_subscription(DetectedObjectArray, '/pbl/objects', self.on_objects, 5)
         self.detect = self.create_client(Trigger, '/pbl/perception/detect')
+        if self.vertical:
+            self.validity = self.create_client(GetStateValidity, '/check_state_validity')
         self.ik = self.create_client(GetPositionIK, '/compute_ik')
         self.cartesian = self.create_client(GetCartesianPath, '/compute_cartesian_path')
         self.scene = self.create_client(GetPlanningScene, '/get_planning_scene')
@@ -285,7 +375,8 @@ class PickDemo(Node):
         corners = list(n_buffer) + list(f_buffer)
         self.buffers = Pallet(min(corners[0:2] + corners[4:6]), max(corners[0:2] + corners[4:6]),
                               min(corners[2:4] + corners[6:8]), max(corners[2:4] + corners[6:8]),
-                              top=TABLE_Z, max_layers=1, keep_grip=True, fill='rows')
+                              top=TABLE_Z, max_layers=1, keep_grip=True, fill='rows',
+                              check_repick=self.cell_layout in COMPACT_LAYOUTS)
         self.buffered = 0   # names of the buffer entries
         self.stored = {'N': [], 'F': []}  # Stored per buffer, in the order they came
         self.tf = Buffer()
@@ -296,6 +387,7 @@ class PickDemo(Node):
         self.wrist_camera = (LabelCamera(self, self.tf, namespace='/camera/camera', detections='/pbl/detections_2d')
                              if self.read_labels and self.wrist_labels else None)
         self.prelabels = []  # [x, y, label] read before picking
+        self.top_checked = False
         self.known = []      # [x, y, label] read by inspection of objects that were put back
         # One line per step of the label reading, shown in the camera window.
         self.label_status = self.create_publisher(String, '/pbl/labels/status', 10)
@@ -378,7 +470,29 @@ class PickDemo(Node):
             rclpy.spin_once(self, timeout_sec=.1)
 
     # ---- motion ---------------------------------------------------------
-    def solve_ik(self, pose, avoid_collisions, seed=None):
+    def configure_cables(self):
+        limits = self.declare_parameter('cable_range_deg', CABLE_RANGE).value
+        half_widths = np.array([float(value) for value in limits.split(',')])
+        self.cable_travel = float(self.declare_parameter('cable_travel_deg', 180.).value)
+        if (len(half_widths) != len(ARM_JOINTS) or not np.isfinite(half_widths).all() or
+                np.any(half_widths <= 0) or not math.isfinite(self.cable_travel) or self.cable_travel <= 0 or
+                not math.isfinite(self.wrist_speed) or self.wrist_speed <= 0):
+            raise ValueError('use six positive finite cable_range_deg values and positive cable_travel_deg and wrist_speed')
+        self.cable_bounds = np.radians(half_widths)
+        # 'auto' keeps both vertical scans on their common physical reference.
+        centre = self.declare_parameter('cable_centre', 'auto').value
+        if centre == 'auto':
+            centre = 'vertical' if self.vertical else 'scan'
+        if centre not in ('scan', 'home', 'vertical'):
+            raise ValueError(f"cable_centre must be 'auto', 'scan', 'vertical' or 'home', not {centre!r}")
+        # Both vertical scans use the original reference. Lowering the camera
+        # must not silently shift the physical cable envelope.
+        self.cable_centre_name = self.scan_pose if centre == 'home' else centre
+        self.cable_centre = np.array(SCAN_POSES[self.cable_centre_name])
+        self.total_travel = np.zeros(len(ARM_JOINTS))
+        self.peak_travel = np.zeros(len(ARM_JOINTS))
+
+    def request_ik(self, pose, avoid_collisions, seed=None):
         request = GetPositionIK.Request()
         r = request.ik_request
         r.group_name, r.ik_link_name, r.avoid_collisions = GROUP, TCP, avoid_collisions
@@ -393,9 +507,100 @@ class PickDemo(Node):
         solution = dict(zip(response.solution.joint_state.name, response.solution.joint_state.position))
         return [solution[name] for name in ARM_JOINTS]
 
+    IK_RETRIES = 6   # extra KDL seeds when an answer lies outside the cable ranges
+
+    def solve_ik(self, pose, avoid_collisions, seed=None):
+        if not self.check_cables:
+            return self.request_ik(pose, avoid_collisions, seed)
+        # 2026-12-13: KDL sometimes answers with another arm configuration (wrist_2
+        # flipped 180 deg) where a solution in the seed's configuration exists a few cm
+        # away (above a staging spot at Z 0.22 but not 0.18 or 0.30); the cable check then
+        # rejected the only answer and putting an object back failed with it in the
+        # gripper. Ask again from nearby seeds before giving up.
+        base = np.asarray(seed if seed is not None else self.arm(), dtype=float)
+        rng = np.random.default_rng(0)
+        seeds = [seed] + [(base + rng.normal(0., .2, base.size)).tolist() for _ in range(self.IK_RETRIES)]
+        for attempt in seeds:
+            joints = self.in_cable_range(self.request_ik(pose, avoid_collisions, attempt))
+            if joints is not None:
+                return joints
+        return None
+
+    def in_cable_range(self, joints):
+        """The joints moved by full turns nearest the cable centre, if inside the ranges, else None.
+
+        KDL may answer with a joint a full turn away (wrist_2 at +360°): the same tool
+        pose, but past the cable limits. Take the turn nearest the cable centre that the
+        joint limits allow (elbow ±180°, the others ±360°), then check the cable limits.
+        """
+        if joints is None:
+            return None
+        joints = np.asarray(joints, dtype=float)
+        scan = self.cable_centre
+        shifted = joints + 2 * math.pi * np.round((scan - joints) / (2 * math.pi))
+        limits = np.array([2, 2, 1, 2, 2, 2]) * math.pi
+        joints = np.where(np.abs(shifted) <= limits, shifted, joints)
+        if self.vertical and not self.vertical_branch(joints):
+            return None
+        if np.all(np.abs(joints - scan) <= self.cable_bounds):
+            return joints.tolist()
+        return None
+
+    @staticmethod
+    def vertical_branch(q):
+        """Stay on the elbow-up, negative wrist_2 branch used for the layout."""
+        return (q[..., 2] > 0.) & (q[..., 4] < 0.) & (q[..., 4] > -math.pi)
+
+    def validate_arm_trajectory(self, trajectory, what):
+        if self.check_cables:
+            # Only the commands submitted for execution count. Planning a
+            # descent from a hypothetical pre-place pose calls check_arm_path
+            # directly and must not inflate these figures.
+            travel = self.check_arm_path(trajectory, what, self.arm())
+            self.total_travel += travel
+            self.peak_travel = np.maximum(self.peak_travel, travel)
+
+    def travel_summary(self):
+        return (f'planned joint travel (deg) J1..J6 {self.total_travel.round(1).tolist()}, '
+                f'sum {self.total_travel.sum():.1f}, max per move {self.peak_travel.round(1).tolist()}')
+
+    def check_arm_path(self, trajectory, what, start):
+        names = trajectory.joint_names
+        if not trajectory.points or len(names) != len(ARM_JOINTS) or set(names) != set(ARM_JOINTS):
+            raise Failure(f'{what}: cable limits cannot verify the arm trajectory')
+        if any(len(point.positions) != len(names) for point in trajectory.points):
+            raise Failure(f'{what}: cable limits cannot verify the waypoint positions')
+        indices = [names.index(name) for name in ARM_JOINTS]
+        waypoints = np.asarray([start] + [[point.positions[i] for i in indices] for point in trajectory.points])
+        if not np.isfinite(waypoints).all():
+            raise Failure(f'{what}: cable limits received non-finite joint positions')
+        offsets = waypoints - self.cable_centre
+        # Compare the raw joint coordinates. Wrapping modulo 2π hides a full turn of cable.
+        excess = np.maximum(np.stack((offsets, -offsets), axis=-1) - self.cable_bounds[:, None], 0.)
+        outside = excess > 0
+        if getattr(self, 'mode', None) == 'unwind':
+            # An already twisted arm may move towards the envelope. Never let a joint
+            # leave it again or increase its excursion while approaching it.
+            previous_best = np.minimum.accumulate(excess, axis=0)[:-1]
+            outside = excess[1:] > previous_best + .001
+        elif self.vertical and not self.vertical_branch(waypoints).all():
+            raise Failure(f'{what}: path leaves the vertical arm configuration')
+        if outside.any():
+            _, joint, _ = np.argwhere(outside)[0]
+            raise Failure(f'{what}: cable range exceeded at {ARM_JOINTS[joint]} '
+                          f'(limit ±{math.degrees(self.cable_bounds[joint]):.0f}° from {self.cable_centre_name})')
+        travel = np.degrees(np.abs(np.diff(waypoints, axis=0)).sum(axis=0))
+        joint = int(travel.argmax())
+        if travel[joint] > self.cable_travel:
+            raise Failure(f'{what}: cable travel exceeded at {ARM_JOINTS[joint]} '
+                          f'({travel[joint]:.0f}° > {self.cable_travel:g}° in one move)')
+        return travel
+
     def move_to(self, joints, what, scaling=None, attempts=PLAN_ATTEMPTS, planning_time=10.):
-        if list(joints) == SCAN_JOINTS:   # the scan pose is above the table
+        if list(joints) == self.scan_joints:   # the scan pose is above the table
             self.refill_off()
+            if self.vertical and np.allclose(self.arm(), joints, atol=.001, rtol=0.):
+                return
         goal = MoveGroup.Goal()
         request = goal.request
         request.group_name = GROUP
@@ -406,15 +611,29 @@ class PickDemo(Node):
         request.goal_constraints = [Constraints(joint_constraints=[
             JointConstraint(joint_name=name, position=float(value), tolerance_above=.001,
                             tolerance_below=.001, weight=1.) for name, value in zip(ARM_JOINTS, joints)])]
-        goal.planning_options.plan_only = False
+        goal.planning_options.plan_only = self.check_cables
         # If the scene changes mid-motion and the path becomes invalid, MoveIt
         # replans from where the arm is instead of giving up.
-        goal.planning_options.replan = True
+        goal.planning_options.replan = not self.check_cables
         goal.planning_options.replan_attempts = 3
         goal.planning_options.replan_delay = .5
+        rejection = None
         for attempt in range(attempts):
             result = self.run_action(self.move, goal, 90., what)
             if result.error_code.val == SUCCESS:
+                if self.check_cables:
+                    trajectory = result.planned_trajectory
+                    if not trajectory.joint_trajectory.points and np.allclose(self.arm(), joints, atol=.001, rtol=0):
+                        return
+                    try:
+                        self.validate_arm_trajectory(trajectory.joint_trajectory, what)
+                    except Failure as error:
+                        rejection = error
+                        self.get_logger().warning(str(error))
+                        continue
+                    executed = self.run_action(self.execute, ExecuteTrajectory.Goal(trajectory=trajectory), 60., what)
+                    if executed.error_code.val != SUCCESS:
+                        raise Failure(f'{what}: execution error {executed.error_code.val}')
                 return
             # -1 no plan, -2 plan invalid after smoothing, 99999 planner gave up:
             # a new random plan often works.
@@ -422,21 +641,26 @@ class PickDemo(Node):
                 break
             self.get_logger().warning(f'{what}: MoveIt error {result.error_code.val}, '
                                       f'replanning ({attempt + 1}/{attempts})')
-        raise Failure(f'{what}: MoveIt error {result.error_code.val}')
+        if result.error_code.val == SUCCESS and rejection is not None:
+            raise rejection
+        raise Failure(f'{what}: MoveIt error {result.error_code.val}' + (f'; {rejection}' if rejection else ''))
 
-    def straight(self, pose, avoid_collisions, what, scaling=None, max_duration=30., expect=None):
-        """Straight TCP line to pose. expect: joints the line must end at (else Failure, nothing moves)."""
+    def plan_straight(self, pose, avoid_collisions, what, scaling=None, max_duration=30., expect=None, start=None,
+                      via=()):
+        """Plan only. An optional starting joint state preserves the attached part in the scene."""
         request = GetCartesianPath.Request()
         request.header.frame_id = WORLD
         request.start_state.is_diff = True
+        if start is not None:
+            request.start_state.joint_state = JointState(name=ARM_JOINTS, position=start)
         request.group_name, request.link_name = GROUP, TCP
-        request.waypoints = [pose]
+        request.waypoints = [*via, pose]
         request.max_step = .005
         request.revolute_jump_threshold = .5  # a wrist flip mid-path counts as failure
         request.avoid_collisions = avoid_collisions
         request.max_velocity_scaling_factor = request.max_acceleration_scaling_factor = scaling or self.slow
         response = self.wait(self.cartesian.call_async(request), 10., what)
-        if response.fraction < .999:
+        if response.fraction < .999 or not response.solution.joint_trajectory.points:
             raise Failure(f'{what}: straight path only {100 * response.fraction:.0f}% feasible')
         last = response.solution.joint_trajectory.points[-1]
         if expect is not None:
@@ -450,7 +674,16 @@ class PickDemo(Node):
         if duration > max_duration:
             # Near a singularity the time scaling crawls; better to plan in joint space.
             raise Failure(f'{what}: straight path would take {duration:.0f} s')
-        result = self.run_action(self.execute, ExecuteTrajectory.Goal(trajectory=response.solution), 60., what)
+        return response.solution
+
+    def straight(self, pose, avoid_collisions, what, scaling=None, max_duration=30., expect=None):
+        """Execute a Cartesian path from the measured arm state."""
+        solution = self.plan_straight(pose, avoid_collisions, what, scaling, max_duration, expect)
+        self.execute_straight(solution, what)
+
+    def execute_straight(self, solution, what):
+        self.validate_arm_trajectory(solution.joint_trajectory, what)
+        result = self.run_action(self.execute, ExecuteTrajectory.Goal(trajectory=solution), 60., what)
         if result.error_code.val != SUCCESS:
             raise Failure(f'{what}: execution error {result.error_code.val}')
 
@@ -506,7 +739,7 @@ class PickDemo(Node):
         deadline = time.monotonic() + retry_for
         while True:
             try:
-                self.move_to(SCAN_JOINTS, 'go to scan pose')
+                self.move_to(self.scan_joints, f'go to {self.scan_pose} pose')
                 break
             except Failure as error:
                 if time.monotonic() > deadline:
@@ -535,6 +768,8 @@ class PickDemo(Node):
         end = time.monotonic() + 3.
         while self.object_count == count and time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=.05)
+        if self.object_count == count:
+            raise Failure('no new object list after detection')
         self.get_logger().info(response.message)
         return list(self.objects.objects)
 
@@ -550,6 +785,7 @@ class PickDemo(Node):
                 views[name] = camera.snapshot()
             except TimeoutError as error:
                 self.get_logger().warning(f'labels before picking ({name} camera): {error}')
+        self.top_checked = 'wrist' in views
         if not views:
             self.status('before picking: no frame from the label cameras')
             return
@@ -613,6 +849,7 @@ class PickDemo(Node):
             t = duration * f
             point.time_from_start = Duration(sec=int(t), nanosec=int((t % 1) * 1e9))
             goal.trajectory.points.append(point)
+        self.validate_arm_trajectory(goal.trajectory, what)
         result = self.run_action(self.arm_direct, goal, duration + 5., what)
         if result.error_code != 0:
             raise Failure(f'{what}: controller error {result.error_code}')
@@ -632,30 +869,119 @@ class PickDemo(Node):
         target[5] += angle
         self.direct_joints(target, abs(angle) / speed + .4, 'turn wrist')
 
+    def inspection_turn(self):
+        return math.pi / 2 if self.arm()[5] < 0 else -math.pi / 2
+
     def look_at_held(self, grasp):
         """Label of the held object in the newest fixed-camera frame."""
         item = CATALOG[grasp.obj.code]
         try:
-            stickers = self.label_camera.snapshot()
+            stickers = self.label_camera.snapshot(check_edges=self.vertical)
         except TimeoutError:
             self.get_logger().warning('fixed camera: no fresh frame within 3 s; waiting once more')
             try:
-                stickers = self.label_camera.snapshot(5.)
+                stickers = self.label_camera.snapshot(5., check_edges=self.vertical)
             except TimeoutError as error:
                 raise Failure(f'label reading: {error}') from None
         now = self.tf.lookup_transform(WORLD, TCP, Time()).transform
         rotation = rotation_matrix(now.rotation)
         position = (now.translation.x, now.translation.y, now.translation.z)
-        return LabelCamera.labels_of(stickers, held_box(rotation, position, item, grasp.tcp_z - item.height / 2))
+        return LabelCamera.labels_of(stickers, held_box(rotation, position, item, grasp.tcp_z - TABLE_Z - item.height / 2))
 
-    def inspect_held(self, grasp):
-        """Tilt the held object in front of the fixed camera: bottom first, then the sides.
+    def inspection_count(self, code=None):
+        if self.auto_views and self.vertical and self.label_camera is not None:
+            if self.cell_layout in COMPACT_LAYOUTS and self.top_checked:
+                return views_after_top(code)
+            return 3
+        return self.inspect_views
 
-        Returns 'H', 'F', '?' (a sticker that cannot be read) or None. Always
-        comes back to the pose it started from (upright, lifted).
+    def upright_roll(self, spot):
+        """Approximate J6 on the upright branch, for comparing alternatives only."""
+        pan = self.seed_towards(spot.x, spot.y)[0]
+        return pan if spot.closing == 'y' else pan - math.pi / 2
+
+    def sort_view_order(self, grasp, angles, wrist):
+        """Order the same three views to limit the roll into and out of inspection.
+
+        H/F can stop at the first readable sticker. A full sweep typically
+        ends with an N, so preview the N destination without reserving it.
+        The actual label and place are still determined after inspection.
         """
+        spot = self.spot(grasp, 'N')
+        if spot is None:
+            spot = self.spot(grasp, 'pallet', label='N')
+        elif self.direct_n:
+            spot = self.spot(grasp, 'pallet', label='N', upper=True) or spot
+        if spot is None:
+            return angles
+        release = self.upright_roll(spot)
+        # J6 decreases with view yaw. Matching the order of the two endpoint
+        # rolls to pick and release minimises both the sum and the larger leg.
+        if (wrist < release) != (angles[0] > angles[-1]):
+            return angles[::-1]
+        return angles
+
+    def vertical_inspection(self, grasp, closing):
+        """View the bottom and sides en route to the destination.
+
+        No trip back to the pick point. put_down plans from the last camera
+        view to the upright pre-place pose, including for 'back' and recovery.
+        """
+        wrist = self.arm()[5]
+        angles = vertical_views(self.inspection_count(grasp.obj.code), wrist, closing, grasp.obj.code)
+        if not len(angles):
+            return None
+        if (self.cell_layout in COMPACT_LAYOUTS and self.auto_views and self.label_camera is not None
+                and self.flow == 'sort' and self.top_checked and len(angles) == 3 and closing is None):
+            angles = self.sort_view_order(grasp, angles, wrist)
+        up = grasp.tcp_z - TABLE_Z - CATALOG[grasp.obj.code].height / 2
+        t = self.inspection_tilt
+        target = pose_of(t @ down(angles[0]), self.inspection_centre + t[:, 2] * up)
+        # Seed the entire arm from the nominal inspection solution. Just
+        # changing wrist_3 in the pick pose can let KDL flip the other wrist.
+        seed = np.radians([21., -60., 87., -151., -139., 0.]).tolist()
+        seed[5] = math.radians(138.) - angles[0]
+        joints = self.solve_ik(target, True, seed)
+        if joints is None:
+            raise Failure('tilt for inspection: no IK solution')
+        rolls = joints[5] + angles[0] - angles
+        if np.any(np.abs(rolls - self.cable_centre[5]) > self.cable_bounds[5]):
+            raise Failure('inspection sweep would exceed the wrist_3 cable range')
+        try:
+            self.straight(target, True, 'tilt for inspection', self.speed, max_duration=8., expect=joints)
+        except Failure as error:
+            self.get_logger().info(f'{error}; planning instead')
+            self.move_to(joints, 'tilt for inspection', self.speed)
+        seen = None
+        for i, yaw in enumerate(angles):
+            if i:
+                step = float(angles[i - 1] - yaw)
+                # The controller sweeps only wrist_3. Check its path with the
+                # attached part and camera bracket before sending the turn.
+                if not self.validity.wait_for_service(timeout_sec=2.):
+                    raise Failure('cannot check the inspection turn')
+                q = self.arm()
+                for offset in np.linspace(0., step, 19):
+                    req = GetStateValidity.Request()
+                    req.group_name = GROUP
+                    req.robot_state.is_diff = True
+                    req.robot_state.joint_state = JointState(name=ARM_JOINTS, position=q[:5] + [float(q[5]+offset)])
+                    if not self.wait(self.validity.call_async(req), 2., 'inspection clearance').valid:
+                        raise Failure('inspection turn blocked')
+                self.turn_wrist(step)
+            label = self.look_at_held(grasp)
+            self.status(f'{grasp.obj.code} view {i + 1}/{len(angles)}: {label or "no sticker"}')
+            if label in ('H', 'F'):
+                return label
+            seen = label or seen
+        return seen
+
+    def inspect_held(self, grasp, closing=None):
+        """Show the object to the fixed camera. Only legacy poses rewind."""
+        if self.vertical:
+            return self.vertical_inspection(grasp, closing)
         item = CATALOG[grasp.obj.code]
-        up = grasp.tcp_z - item.height / 2              # TCP above the object centre
+        up = grasp.tcp_z - TABLE_Z - item.height / 2              # TCP above the object centre
         # Fingers closing along world Y stay horizontal when tilted.
         yaw = math.pi / 2 if math.cos(grasp.yaw - math.pi / 2) >= 0 else -math.pi / 2
         before = self.arm()
@@ -664,7 +990,8 @@ class PickDemo(Node):
         before_pose.position.x, before_pose.position.y, before_pose.position.z = (
             here.translation.x, here.translation.y, here.translation.z)
         before_pose.orientation = here.rotation
-        target = pose_of(TILT @ down(yaw), self.inspection_centre + TILT @ np.array([0., 0., up]))
+        T = self.inspection_tilt
+        target = pose_of(T @ down(yaw), self.inspection_centre + T @ np.array([0., 0., up]))
         try:
             self.straight(target, True, 'tilt for inspection', self.speed, max_duration=8.)
         except Failure as error:
@@ -674,7 +1001,7 @@ class PickDemo(Node):
                 raise Failure('tilt for inspection: no IK solution')
             self.move_to(joints, 'tilt for inspection', self.speed)
         turned, labels = 0., []
-        step = math.pi / 2 if self.arm()[5] < 0 else -math.pi / 2   # stay inside the joint limits
+        step = self.inspection_turn()
         try:
             # The bottom faces the camera in every view; each quarter turn brings
             # another side up. At 90 and 270 deg that side is under a pad, but the
@@ -753,6 +1080,13 @@ class PickDemo(Node):
             seen = again or seen
         if seen == '?' or label == '?':
             return '?', 'sticker unreadable (H or F: floor, nothing on top)', grasp
+        if self.cell_layout in COMPACT_LAYOUTS and not self.top_checked:
+            return '?', 'no wrist view of the top', grasp
+        if self.vertical:
+            code = grasp.obj.code
+            required = views_after_top(code) if self.cell_layout in COMPACT_LAYOUTS else 3
+            if self.inspection_count(code) < required:
+                return '?', 'insufficient views to rule out a sticker', grasp
         return 'N', 'no sticker on any face seen', grasp
 
     def failure(self, obj):
@@ -864,20 +1198,56 @@ class PickDemo(Node):
             self.skip(obj, reason, permanent=True)
         return None
 
-    def pick(self, grasp):
+    def buffer_waypoints(self, above):
+        """Keep the empty gripper above the stacks until it reaches the buffer."""
+        clearance = max(self.pallet.max_height, self.buffers.max_height) + .030
+        here = self.tf.lookup_transform(WORLD, TCP, Time()).transform
+        via = []
+        if here.translation.z < clearance:
+            up = Pose()
+            up.position.x, up.position.y, up.position.z = here.translation.x, here.translation.y, clearance
+            up.orientation = here.rotation
+            via.append(up)
+        if above.position.z < clearance:
+            across = copy.deepcopy(above)
+            across.position.z = clearance
+            via.append(across)
+        return via
+
+    def pick(self, grasp, *, from_buffer=False):
         obj = grasp.obj
         x, y = obj.pose.position.x, obj.pose.position.y
         self.set_gripper(grasp.open_angle, 'open gripper')
-        # From the scan pose the way above the object is short: a straight line is
-        # deterministic. The planner is the fallback (KDL's IK can land in another
-        # arm configuration that the planner then struggles to reach).
-        try:
-            self.straight(tool_pose(x, y, grasp.tcp_z + APPROACH, grasp.yaw), True,
-                          f'move above {obj.code}', self.speed, max_duration=20.)
-        except Failure as error:
-            self.get_logger().info(f'{error}; planning instead')
-            self.move_to(grasp.above_joints, f'move above {obj.code}')
-        self.straight(tool_pose(x, y, grasp.tcp_z, grasp.yaw), False, f'descend to {obj.code}')
+        above = tool_pose(x, y, grasp.tcp_z + APPROACH, grasp.yaw)
+        at = tool_pose(x, y, grasp.tcp_z, grasp.yaw)
+        what = f'move above {obj.code}'
+        repick = from_buffer and self.cell_layout in COMPACT_LAYOUTS
+        if repick:
+            # A joint-space shortcut to a low buffer pose can sweep through
+            # a second layer. Keep the crossing and descent in one plan.
+            via = self.buffer_waypoints(above)
+            if via:
+                self.get_logger().info(f'cross to {obj.code} above the stacks at Z {via[0].position.z:.3f} m')
+            try:
+                path = self.plan_straight(above, True, what, self.speed, max_duration=20.,
+                                          expect=grasp.above_joints, via=via)
+                self.check_arm_path(path.joint_trajectory, what, self.arm())
+                # Even when the pads fit, a high stack beside the buffer
+                # can reach the wrist camera during the vertical descent.
+                preview = f'preview buffer descent to {obj.code}'
+                descent = self.plan_straight(at, True, preview, start=grasp.above_joints)
+                self.check_arm_path(descent.joint_trajectory, preview, grasp.above_joints)
+            except Failure as error:
+                raise BlockedBufferApproach(str(error)) from error
+            self.execute_straight(path, what)
+        else:
+            # From the scan pose prefer a short, deterministic straight line.
+            try:
+                self.straight(above, True, what, self.speed, max_duration=20.)
+            except Failure as error:
+                self.get_logger().info(f'{error}; planning instead')
+                self.move_to(grasp.above_joints, what)
+        self.straight(at, repick, f'descend to {obj.code}')
         self.set_gripper(gripper.CLOSED_ANGLE, f'close on {obj.code}')
         gap = self.settled_opening()
         if abs(gap - obj.grasp_width) > GAP_TOLERANCE:
@@ -917,7 +1287,8 @@ class PickDemo(Node):
         it = self.item(grasp, label)
         if area == 'pallet':
             return self.pallet.find(it.along_closing, it.along_other, it.height, label, it.open_angle,
-                                    it.tcp_above_bottom, it.shape, prefer, upper=upper, min_layer=min_layer, skip=skip)
+                                    it.tcp_above_bottom, it.shape, prefer, upper=upper, min_layer=min_layer, skip=skip,
+                                    skip_distance=.025 if self.cell_layout in COMPACT_LAYOUTS else .01)
         return self.buffers.find(it.along_closing, it.along_other, it.height, 'N', it.open_angle,
                                  it.tcp_above_bottom, it.shape, region=self.areas[area], skip=skip)
 
@@ -974,7 +1345,9 @@ class PickDemo(Node):
                 # the scan pose). The object is still held above everything: try the next
                 # best spot instead of putting it back on the table.
                 text = str(error)
-                if found is None or len(skip) >= 2 or not (text.startswith(('carry', 'lower')) or 'IK solution' in text):
+                preview = isinstance(error, BlockedDescent)
+                if (found is None or len(skip) >= (6 if preview else 2) or
+                        not (preview or text.startswith(('carry', 'lower')) or 'IK solution' in text)):
                     raise
                 skip.append((found.x, found.y, found.closing))
                 found = self.spot(grasp, where, label=label, prefer=prefer, upper=upper, min_layer=min_layer,
@@ -1008,16 +1381,31 @@ class PickDemo(Node):
         # failed). Seeded from the scan pose turned towards the spot, every spot
         # gets the same arm configuration (12/12 planned in a test, old seed 10/12).
         seed = self.seed_towards(*spot)
-        best = None
+        candidates = []
         for yaw in yaws:
             joints = self.solve_ik(tool_pose(*spot, above_z, yaw), True, seed)
             if joints is not None:
                 cost = float(np.abs(np.array(joints) - np.array(seed)).sum())
-                if best is None or cost < best[0]:
-                    best = (cost, yaw, joints)
-        if best is None:
+                if self.vertical:
+                    # Choose between symmetric grasps using both the last view and the next scan.
+                    cost = abs(joints[5] - self.arm()[5]) + abs(joints[5] - self.scan_joints[5])
+                candidates.append((cost, yaw, joints))
+        if not candidates:
             raise Failure('no IK solution above the place spot')
-        _, yaw, joints = best
+        # Check the descent before carrying a part across the cell. A clear
+        # pre-place pose alone can hide a collision with a tall neighbour.
+        for _, yaw, joints in sorted(candidates, key=lambda row: row[0]):
+            if self.cell_layout not in COMPACT_LAYOUTS or where == 'back' or above_z <= place_z + .02:
+                break
+            try:
+                check = f'preview lower {obj.code}'
+                preview = self.plan_straight(tool_pose(*spot, place_z + .02, yaw), True, check, start=joints)
+                self.check_arm_path(preview.joint_trajectory, check, joints)
+                break
+            except Failure as error:
+                reason = str(error)
+        else:
+            raise BlockedDescent(reason)
         here = self.tf.lookup_transform(WORLD, TCP, Time()).transform
         if where == 'pallet' and here.translation.z < above_z - .01:
             # Up first, then across: carried at the table height, the object rose along
@@ -1065,7 +1453,13 @@ class PickDemo(Node):
         if abs(gap - obj.grasp_width) > GAP_TOLERANCE:
             raise Failure(f'{obj.code} was lost while carrying it (finger gap {1000 * gap:.0f} mm)')
         if self.refill_pending and where in ('pallet', 'N', 'F'):
-            self.refill_on(obj.code)
+            # REFILL OK assumes the robot is over the left table. F in the
+            # compact layout is still beside the supply on the front table.
+            if self.cell_layout in COMPACT_LAYOUTS and where in self.areas and self.areas[where][2] < .3:
+                self.refill_pending = False
+                self.get_logger().info('REFILL WAIT: F buffer beside the staging area')
+            else:
+                self.refill_on(obj.code)
         # Collision-checked down to 2 cm above the spot: the gripper body or the wrist camera
         # bracket must not touch the stacks beside it (finger clearance alone does not cover
         # them). The last 2 cm are not: there the held object comes within 3 mm of what it
@@ -1097,7 +1491,7 @@ class PickDemo(Node):
         the same goal plans like the buffer -> pallet moves, which always go that way.
         """
         self.get_logger().warning(f'{error}; going through the scan pose')
-        self.move_to(SCAN_JOINTS, f'carry {obj.code} to the scan pose', self.carry_speed)
+        self.move_to(self.scan_joints, f'carry {obj.code} to the scan pose', self.carry_speed)
         self.move_to(joints, f'carry {obj.code} from the scan pose', self.carry_speed)
 
     def holding(self, obj):
@@ -1133,7 +1527,7 @@ class PickDemo(Node):
         except Exception as error:  # noqa: BLE001 - recovery tries its best and goes on
             self.get_logger().warning(f'rise before recovery failed: {error}')
         try:
-            self.move_to(SCAN_JOINTS, 'return to scan pose')
+            self.move_to(self.scan_joints, 'return to scan pose')
         except Failure as error:
             self.get_logger().error(f'recovery failed: {error}')
 
@@ -1161,7 +1555,7 @@ class PickDemo(Node):
         if self.flow == 'sort':
             done += self.load()
         try:
-            self.move_to(SCAN_JOINTS, 'return to scan pose')
+            self.move_to(self.scan_joints, 'return to scan pose')
         except Failure as error:
             self.get_logger().error(str(error))
         total = time.monotonic() - started
@@ -1174,13 +1568,15 @@ class PickDemo(Node):
                          f'total {total:.0f} s')
             for name in ('N', 'F'):
                 if self.stored[name]:
-                    lines.append(f'left in {AREA_NAMES[name]} (no room on the pallet): '
+                    lines.append(f'left in {AREA_NAMES[name]}: '
                                  + ' '.join(f'{s.obj.code}:{s.label}' for s in self.stored[name]))
         else:
             lines.append(f'time: {total:.0f} s')
         lines += [f'left at ({x:.3f}, {y:.3f}) {reason}' for x, y, count, reason in self.failures
                   if count >= MAX_ATTEMPTS]
         lines.append(self.check_pallet())
+        if self.vertical:
+            lines.append(self.travel_summary())
         # Action waits include the goal hand-over ('wait <step>'); pauses overlap nothing.
         lines.append('time by step: ' + ', '.join(f'{k} {v:.0f} s' for k, v in self.timing.most_common(14)))
         self.get_logger().info('summary\n  ' + '\n  '.join(lines))
@@ -1277,23 +1673,15 @@ class PickDemo(Node):
                     # of 10 N straight on and left the same number of objects over.
                     where, upper = 'pallet', True
                     self.get_logger().info(f'{obj.code} (N): straight onto the pallet, on top of others')
-                top = 1
-                if where == 'F' and label == 'F' and self.direct_n and self.spot(
-                        grasp, 'pallet', label='F', min_layer=self.pallet.max_layers) is not None:
-                    # The top layer: nothing can ever go on it, so F may go there now.
-                    where, top = 'pallet', self.pallet.max_layers
-                    self.get_logger().info(f'{obj.code} (F): straight onto the top layer of the pallet')
-                x, y, yaw, spot = self.place(grasp, where, label if label != '-' else None, upper=upper, min_layer=top)
+                x, y, yaw, spot = self.place(grasp, where, label if label != '-' else None, upper=upper)
             except Failure as error:
                 self.refill_pending = False
                 self.skip(obj, str(error))
                 if label not in ('-', None):   # put back where it was: no need to inspect it again
                     self.known.append((obj.pose.position.x, obj.pose.position.y, label))
-                try:
-                    self.recover(grasp)
-                except RuntimeError as fatal:
-                    self.get_logger().error(str(fatal))
-                    break
+                # Propagate failed recovery. Do not start loading the buffers
+                # or return to scan while an object may still be held.
+                self.recover(grasp)
                 continue
             picks += 1
             if where in ('N', 'F'):
@@ -1313,10 +1701,9 @@ class PickDemo(Node):
         obj.pose.orientation.z, obj.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)  # +X = closing
         return Stored(obj, label, Grasp(obj, yaw, grasp.open_angle, grasp.tcp_z, None), name)
 
-    @staticmethod
-    def seed_towards(x, y):
+    def seed_towards(self, x, y):
         """IK seed: the scan pose's arm configuration, base turned towards (x, y)."""
-        seed = list(SCAN_JOINTS)
+        seed = list(self.scan_joints)
         seed[0] += math.atan2(y, x)   # the scan pose looks at the table, straight ahead (+X)
         return seed
 
@@ -1330,6 +1717,38 @@ class PickDemo(Node):
                 grasp.yaw, grasp.above_joints = math.atan2(math.sin(yaw), math.cos(yaw)), above
                 return
         raise Failure('no IK solution above it')
+
+    def aligned_buffer_grasp(self, grasp, target):
+        """For the last round part in a buffer, avoid rolling out and back.
+
+        Only change the pickup if both the largest and total J6 travel
+        decrease and the collision-checked descent is feasible.
+        """
+        if grasp.obj.shape != 'cylinder':
+            return grasp
+        start, end = self.arm()[5], self.upright_roll(target)
+        old = grasp.above_joints[5]
+        # The preview uses the current gripper state. It must already be
+        # at least as wide as the opening used to pick up the cylinder.
+        if abs(old-end) < math.pi / 2 or self.measured_opening() < gripper.gap_for_angle(grasp.open_angle):
+            return grasp
+        x, y = grasp.obj.pose.position.x, grasp.obj.pose.position.y
+        yaw = math.pi if target.closing == 'x' else math.pi / 2
+        above = self.solve_ik(tool_pose(x, y, grasp.tcp_z + APPROACH, yaw), True, self.seed_towards(x, y))
+        if above is None:
+            return grasp
+        before = (abs(old-start), abs(old-end))
+        after = (abs(above[5]-start), abs(above[5]-end))
+        if max(after) >= max(before) or sum(after) >= sum(before):
+            return grasp
+        try:
+            what = 'preview alternate buffer grasp'
+            path = self.plan_straight(tool_pose(x, y, grasp.tcp_z, yaw), True, what, start=above)
+            self.check_arm_path(path.joint_trajectory, what, above)
+        except Failure:
+            return grasp
+        self.get_logger().info(f'{grasp.obj.code}: align the buffer grasp with the pallet')
+        return Grasp(grasp.obj, yaw, grasp.open_angle, grasp.tcp_z, above)
 
     def load(self):
         """Phase 2: '?' first, then the N buffer, then the F buffer onto the pallet. Returns 'code:label'."""
@@ -1360,7 +1779,8 @@ class PickDemo(Node):
     def unload(self, buffer, item, prefer):
         """Move one object from a buffer onto the pallet. Returns 'code:label' or None."""
         obj, grasp = item.obj, item.grasp
-        if self.spot(grasp, 'pallet', label=item.label, prefer=prefer) is None:
+        target = self.spot(grasp, 'pallet', label=item.label, prefer=prefer)
+        if target is None:
             self.get_logger().warning(f'{obj.code} ({item.label}): no room left on the pallet; '
                                       f'it stays in {AREA_NAMES[buffer]}')
             return None
@@ -1368,23 +1788,26 @@ class PickDemo(Node):
         self.status(f'loading {obj.code} ({item.label}) from {AREA_NAMES[buffer]}')
         for attempt in range(MAX_ATTEMPTS):
             try:
-                # Through the scan pose (above the table), the same way objects travel
-                # while sorting. Needed when the buffers were across from the pallet
-                # (a 200+ deg swing); since 2026-12-09 they are beside it on the left
-                # table, so this detour could go (not yet tested without it).
-                self.move_to(SCAN_JOINTS, f'towards {AREA_NAMES[buffer]}')
+                # Buffer coordinates are already known. The compact layout permits
+                # a direct, collision-checked approach without scanning the supply.
+                if self.cell_layout not in COMPACT_LAYOUTS:
+                    self.move_to(self.scan_joints, f'towards {AREA_NAMES[buffer]}')
+                grasp = item.grasp
                 self.aim(grasp)
-                self.pick(grasp)
-                self.move_to(SCAN_JOINTS, f'carry {obj.code} past the table', self.carry_speed)
+                if (self.cell_layout in COMPACT_LAYOUTS and len(self.stored[buffer]) == 1
+                        and attempt == 0):
+                    grasp = self.aligned_buffer_grasp(grasp, target)
+                self.pick(grasp, from_buffer=True)
+                if self.cell_layout not in COMPACT_LAYOUTS:
+                    self.move_to(self.scan_joints, f'carry {obj.code} past the table', self.carry_speed)
                 x, y, yaw, spot = self.place(grasp, 'pallet', item.label, prefer)
                 break
+            except BlockedBufferApproach as error:
+                self.get_logger().warning(f'{obj.code} stays in {AREA_NAMES[buffer]}: {error}')
+                return None
             except Failure as error:
                 self.get_logger().warning(f'{obj.code} from {AREA_NAMES[buffer]}: {error}')
-                try:
-                    self.recover(grasp)   # puts it back on its buffer spot
-                except RuntimeError as fatal:
-                    self.get_logger().error(str(fatal))
-                    return None
+                self.recover(grasp)   # puts it back on its buffer spot or stops the run
         else:
             self.get_logger().warning(f'{obj.code} ({item.label}) stays in {AREA_NAMES[buffer]}')
             return None

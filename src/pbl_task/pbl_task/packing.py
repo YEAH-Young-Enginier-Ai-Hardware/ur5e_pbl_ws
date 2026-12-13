@@ -13,7 +13,7 @@ Rules (PDF + team):
   F        nothing on top
   '?'      H or F, unread: on the deck and nothing on top
   N        anywhere
-  stacking at most max_layers (3) high; no height limit (team: 3 layers, 2026-12-01).
+  stacking no layer or height limit by default (team rules, 2026-12-11).
            An object only goes on top of others if at least `support` (80 %)
            of its footprint rests on a flat top (within `flat`), its centre is
            supported, and nothing under it is F or '?'.
@@ -94,9 +94,11 @@ class Pallet:
     MARGIN = .003    # footprint inside the deck edge
     PAD = 20         # cells around the deck (the gripper may reach past the edge)
 
-    def __init__(self, x_min, x_max, y_min, y_max, top, max_layers=3, support=.8, flat=.004,
+    def __init__(self, x_min, x_max, y_min, y_max, top, max_layers=0, support=.8, flat=.004,
                  finger_clearance=.004, keep_grip=False, fill='edges', carry_support=0.,
-                 slender_top=False, slender_base=None, narrow_tower=1.5):
+                 slender_top=False, slender_base=None, narrow_tower=1.5, check_repick=False):
+        if max_layers < 0:
+            raise ValueError('max_layers must be nonnegative (0 means unlimited)')
         self.x_min, self.x_max, self.y_min, self.y_max, self.top = x_min, x_max, y_min, y_max, top
         self.max_layers, self.min_support, self.flat = max_layers, support, flat
         self.finger_clearance = finger_clearance
@@ -104,6 +106,9 @@ class Pallet:
         # of the fingers' way around every earlier one too (seed 13, 2026-12-02:
         # C1 and B6 put next to C2 in the F buffer, C2 could not be grasped again).
         self.keep_grip = keep_grip
+        # At a buffer pickup the fingers descend 3 mm lower than at release.
+        # Use the pad thickness even near the bottom of the reach lookup table.
+        self.check_repick = check_repick
         # Among equally low spots: 'edges' takes the one closest to the deck edge
         # (then the robot's row, then low X); 'rows' fills rows from the robot out, high X first.
         # Edges first left 1.15 of 18 objects instead of 1.92 (offline, 60 trials,
@@ -130,7 +135,7 @@ class Pallet:
         self.ny = int(round((y_max - y_min) / self.CELL))
         shape = (self.ny + 2 * self.PAD, self.nx + 2 * self.PAD)
         # Beside the deck there is nothing to hit; its height is taken as the deck's (conservative).
-        self.height = np.full(shape, top)
+        self.height = np.full(shape, top, dtype=float)
         self.layer = np.zeros(shape, int)
         self.no_stack = np.zeros(shape, bool)
         self.owner = np.full(shape, -1)
@@ -152,7 +157,7 @@ class Pallet:
 
     # ---- search --------------------------------------------------------
     def find(self, along_closing, along_other, height, label, open_angle, tcp_above_bottom, shape='box',
-             prefer='low', region=None, upper=False, min_layer=1, skip=()):
+             prefer='low', region=None, upper=False, min_layer=1, skip=(), skip_distance=.01):
         """Best Placement for an object, or None.
 
         along_closing / along_other: footprint (m) across / along the fingers.
@@ -160,19 +165,28 @@ class Pallet:
         shape: 'box', 'cylinder' or 'hex' (top-view shape, for support).
         region: (x_min, x_max, y_min, y_max) the footprint must stay in (default: the whole deck).
         upper: only on top of other objects (keeps the deck free for objects that must touch it).
-        min_layer: lowest layer allowed (e.g. max_layers: only where nothing can ever go on top).
-        skip: (x, y, closing) of spots not to use (the arm could not get there).
+        min_layer: lowest layer allowed.
+        skip: (x, y, closing) of unreachable spots. Exclude the same closing
+        direction within skip_distance (metres) on both axes.
         """
         best = None
-        for closing in ('y', 'x'):
+        directions = ('y', 'x')
+        if self.check_repick and shape == 'cylinder' and region is not None:
+            # Grasp a large cylinder across a narrow buffer. Closing along
+            # the row can occupy the space needed to retrieve a second one.
+            row = region[3] - region[2]
+            need = 1.5 * along_closing + gripper.repick_reach(open_angle) + 2*self.MARGIN + .003
+            if row > region[1] - region[0] and need > row:
+                directions = ('x', 'y')
+        for closing in directions:
             half_x, half_y = ((along_other / 2, along_closing / 2) if closing == 'y'
                               else (along_closing / 2, along_other / 2))
             mask = footprint_mask(shape, closing, half_x, half_y, self.CELL)
             for key, x, y, base, layer, support in self.candidates(half_x, half_y, label, mask, prefer, region, upper):
                 if best is not None and key >= best[0]:
                     break   # candidates come best first
-                if layer < min_layer or any(abs(x - sx) < .01 and abs(y - sy) < .01 and closing == sc
-                                            for sx, sy, sc in skip):
+                if layer < min_layer or any(closing == sc and abs(x - sx) < skip_distance
+                                            and abs(y - sy) < skip_distance for sx, sy, sc in skip):
                     continue
                 if self.slender_top and layer >= 3 and height > min(along_closing, along_other):
                     continue
@@ -217,6 +231,16 @@ class Pallet:
         # The footprint must be on the deck (minus the margin); the ring may hang over the edge.
         r0, r1 = self.PAD + m - ring, self.PAD + self.ny - m - fh - ring
         c0, c1 = self.PAD + m - ring, self.PAD + self.nx - m - fw - ring
+        if region is not None:
+            # The N and F buffers can be on opposite sides of the cell. Avoid
+            # scoring windows in the unused area between them. Round outwards
+            # here and keep the exact footprint/margin check below.
+            x0, x1, y0, y1 = region
+            origin = self.PAD - ring
+            r0 = max(r0, origin + math.floor((y0 - self.y_min) / self.CELL))
+            c0 = max(c0, origin + math.floor((x0 - self.x_min) / self.CELL))
+            r1 = min(r1, origin + math.ceil((y1 - self.y_min - 2 * half_y) / self.CELL))
+            c1 = min(c1, origin + math.ceil((x1 - self.x_min - 2 * half_x) / self.CELL))
         if r1 < r0 or c1 < c0:
             return []
         area = (slice(r0, r1 + h), slice(c0, c1 + w))
@@ -229,7 +253,9 @@ class Pallet:
         layer = sliding_window_view(self.layer[below], (fh, fw)).max(axis=(2, 3)) + 1
         blocked = sliding_window_view(self.no_stack[below], (fh, fw)).any(axis=(2, 3))
         on_deck = base <= self.top + 1e-6
-        ok = (layer <= self.max_layers) & ~blocked
+        ok = ~blocked
+        if self.max_layers:
+            ok &= layer <= self.max_layers
         ok &= on_deck | ((support >= self.min_support) & centre_ok)
         if label in DECK_ONLY or label is None:
             ok &= on_deck
@@ -262,14 +288,18 @@ class Pallet:
                  float(b[k]), int(layer[rows[k], cols[k]]), float(support[rows[k], cols[k]])) for k in order]
 
     def fingers_clear(self, x, y, half_x, half_y, closing, base, open_angle, tcp_above_bottom, ignore=None):
-        """The gripper, opened at the release height, hits nothing beside the object.
+        """Check the open fingers at release, or at the lower buffer pickup height.
 
         ignore: index of a placed object whose own cells do not count (checking it in place).
         """
-        tcp = base + .003 + tcp_above_bottom
-        reach = gripper.reach(open_angle)   # widest, highest parts
-        side = gripper.SIDE_HALF_WIDTH + .003
-        zone_x, zone_y = (side, reach + .003) if closing == 'y' else (reach + .003, side)
+        tcp = base + tcp_above_bottom + (0. if self.check_repick else .003)
+        extent = gripper.repick_reach if self.check_repick else gripper.reach
+        reach = extent(open_angle)   # widest, highest parts
+        # Heights are sampled at cell centres. Reserve the near half of
+        # a cell when checking the second pickup in a compact buffer.
+        margin = .003 + (self.CELL/2 if self.check_repick else 0.)
+        side = gripper.SIDE_HALF_WIDTH + margin
+        zone_x, zone_y = (side, reach + margin) if closing == 'y' else (reach + margin, side)
         rows, cols = self.window(x, y, zone_x, zone_y)
         heights = self.height[rows, cols]
         ys = self.y_min + (np.arange(rows.start, rows.stop) - self.PAD + .5) * self.CELL - y
@@ -278,13 +308,17 @@ class Pallet:
         along, across = (np.abs(dy), np.abs(dx)) if closing == 'y' else (np.abs(dx), np.abs(dy))
         outside = (along > (half_y if closing == 'y' else half_x)) | (across > (half_x if closing == 'y' else half_y))
         above_tcp = heights + self.finger_clearance - tcp
-        relevant = outside & (above_tcp > -.002)
+        if self.check_repick:
+            # The tip moves down by up to 11 mm relative to the TCP while closing.
+            relevant = outside & (heights > self.top) & (above_tcp > -.011)
+        else:
+            relevant = outside & (above_tcp > -.002)
         if ignore is not None:
             relevant &= self.owner[rows, cols] != ignore
         if not relevant.any():
             return True
-        spread = gripper.reach(open_angle, np.maximum(above_tcp[relevant], 0.))
-        return bool(np.all(along[relevant] > spread + .003))
+        spread = extent(open_angle, np.maximum(above_tcp[relevant], 0.))
+        return bool(np.all(along[relevant] > spread + margin))
 
     def grips_kept(self, x, y, half_x, half_y, top, mask):
         """With a new footprint (top at `top`) in place, every placed object can still be grasped."""
@@ -300,9 +334,7 @@ class Pallet:
                 px, py = (q.box[0] + q.box[2]) / 2, (q.box[1] + q.box[3]) / 2
                 if abs(px - x) > far or abs(py - y) > far:
                     continue
-                # The same test that placed it (release height, 3 mm above the grasp
-                # height); at the grasp height an object that only just passed would
-                # fail because of its older neighbours and block every spot nearby.
+                # Use the same height criterion for the new part and existing parts.
                 if not self.fingers_clear(px, py, (q.box[2] - q.box[0]) / 2, (q.box[3] - q.box[1]) / 2, q.closing,
                                           q.base, q.open_angle, q.tcp_above_bottom, ignore=index):
                     return False
@@ -356,7 +388,7 @@ class Pallet:
                         problems.append(f'{other.name} is on top of {p.name} ({p.label})')
                 elif overlap and abs(other.placement.base - p.placement.base) < self.flat:
                     problems.append(f'{other.name} overlaps {p.name}')
-            if p.placement.layer > self.max_layers:
+            if self.max_layers and p.placement.layer > self.max_layers:
                 problems.append(f'{p.name} is in layer {p.placement.layer}')
         return problems
 

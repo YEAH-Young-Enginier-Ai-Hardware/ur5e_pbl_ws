@@ -18,6 +18,7 @@ import subprocess
 from pathlib import Path
 
 import yaml
+from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS, VERTICAL_POSES
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
@@ -55,6 +56,8 @@ def start(context):
     common = [desc, semantic, kin, planning, {'robot_description_planning': load(config/'limits.yaml')}]
 
     actions = []
+    layout = arg('cell_layout')
+    x0, x1, y0, y1 = LAYOUTS[layout]['staging']
     if arg('driver').lower() == 'true':
         actions.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(
@@ -102,6 +105,8 @@ def start(context):
             actions.append(Node(package='pbl_perception', executable='object_estimator', output='screen',
                                 parameters=[{'sim_depth_noise': False, 'detector': 'depth',
                                              'debug_image': camera_view,
+                                             'split_merged_tops': layout in COMPACT_LAYOUTS,
+                                             'workspace': [x0-.02, x1+.02, y0-.02, y1+.02],
                                              # The real deck carries no 15 mm staging board.
                                              'table_z': float(arg('table_z'))}]))
             if camera_view:
@@ -119,6 +124,8 @@ def start(context):
 
     gripper = arg('gripper')
     scene_cmd = ['python3', str(root/'scripts/real_scene.py'), '--scene', str(config/'real/scene.yaml')]
+    if layout in VERTICAL_POSES:
+        scene_cmd += ['--cell-layout', layout, '--table-z', arg('table_z')]
     controllers = load(config/'real/controllers.yaml')
     if gripper == 'none':
         scene_cmd.append('--gripper-placeholder')
@@ -163,6 +170,8 @@ def start(context):
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument('cell_layout', default_value='current', choices=('current', *VERTICAL_POSES),
+                              description='physical layout for MoveIt and the wrist perception region'),
         DeclareLaunchArgument('robot_ip', default_value='192.168.0.2'),
         DeclareLaunchArgument('driver', default_value='true',
                               description='start ur_robot_driver with the combined model'),

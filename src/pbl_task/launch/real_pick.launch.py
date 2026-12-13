@@ -3,7 +3,7 @@
     ros2 launch pbl_task real_pick.launch.py target:=B6                 # go above it and back (no gripper)
     ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=pick      # grasp, lift, put back (gripper:=dh)
     ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=hover     # stop 2 cm over it and stay (measure)
-    ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=inspect   # grasp, show 4 views to the mast camera, put back
+    ros2 launch pbl_task real_pick.launch.py target:=B6 mode:=inspect   # grasp, show 2 views to the mast camera, put back
     ros2 launch pbl_task real_pick.launch.py mode:=pallet_check         # gripper over the pallet corners (check its place)
     ros2 launch pbl_task real_pick.launch.py mode:=unwind               # back to the scan pose from a wound-up arm
     ros2 launch pbl_task real_pick.launch.py mode:=load count:=3 labels:="B6=H,C3=F"   # load onto the pallet
@@ -15,6 +15,8 @@ from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
+from pbl_cell.cell_layouts import VERTICAL_POSES
+from pbl_task.real_pick import CABLE_RANGE
 
 
 def generate_launch_description():
@@ -22,14 +24,23 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('mode', default_value='approach', choices=('approach', 'pick', 'hover', 'inspect', 'load', 'pallet_check', 'unwind')),
         DeclareLaunchArgument('count', default_value='1', description='mode load: objects to load this run'),
+        DeclareLaunchArgument('cell_layout', default_value='current', choices=('current', *VERTICAL_POSES),
+                              description='must match the physical cell and real.launch.py'),
+        DeclareLaunchArgument('scan_pose', default_value='auto', choices=('auto', 'scan', 'scan_high', *VERTICAL_POSES),
+                              description='pose used for detection and return above the table'),
+        DeclareLaunchArgument('max_layers', default_value='0', description='mode load: pallet layer limit (0: unlimited)'),
         DeclareLaunchArgument('label', default_value='', description='mode load: label of objects not in labels (empty: N)'),
         DeclareLaunchArgument('labels', default_value='', description='mode load: per code, e.g. "B6=H,C3=F"'),
         DeclareLaunchArgument('reset_pallet', default_value='false',
                               description='mode load: forget the saved pallet (after emptying the real one)'),
         DeclareLaunchArgument('wrist_speed', default_value='0.8',
                               description='mode inspect: wrist_3 speed for the view turns (rad/s)'),
-        DeclareLaunchArgument('views', default_value='4',
-                              description='mode inspect: views 1-4 (each extra view turns wrist_3 90 deg more)'),
+        DeclareLaunchArgument('views', default_value='-1', choices=('-1', '0', '1', '2', '3', '4'),
+                              description='-1: two manual views or three for vertical sticker detection, 0: skip'),
+        DeclareLaunchArgument('cable_range_deg', default_value=CABLE_RANGE,
+                              description='six joint half-ranges from scan in degrees, shoulder pan through wrist 3'),
+        DeclareLaunchArgument('cable_travel_deg', default_value='180.0',
+                              description='maximum cumulative travel of any joint in one trajectory (degrees)'),
         DeclareLaunchArgument('view_hold', default_value='2.0',
                               description='mode inspect: seconds per view in front of the mast camera'),
         DeclareLaunchArgument('clearance', default_value='0.02',
@@ -61,7 +72,12 @@ def generate_launch_description():
             'view_hold': ParameterValue(arg('view_hold'), value_type=float),
             'inspect_views': ParameterValue(arg('views'), value_type=int),
             'wrist_speed': ParameterValue(arg('wrist_speed'), value_type=float),
+            'cable_range_deg': ParameterValue(arg('cable_range_deg'), value_type=str),
+            'cable_travel_deg': ParameterValue(arg('cable_travel_deg'), value_type=float),
             'count': ParameterValue(arg('count'), value_type=int),
+            'cell_layout': arg('cell_layout'),
+            'scan_pose': arg('scan_pose'),
+            'max_layers': ParameterValue(arg('max_layers'), value_type=int),
             'label': ParameterValue(arg('label'), value_type=str),
             'labels': ParameterValue(arg('labels'), value_type=str),
             'reset_pallet': ParameterValue(arg('reset_pallet'), value_type=bool),

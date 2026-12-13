@@ -2,7 +2,7 @@
 """Measure the perception pipeline against MuJoCo ground truth, without ROS.
 
 Each trial builds a random staging batch (4-6 white or black PLA objects with
-random yaw and labels), renders the wrist D435 from the ``scan`` pose, adds
+random yaw and labels), renders the wrist D435 from the layout's scan pose, adds
 D435-like depth noise over several frames (more on black objects) and runs
 one of two detectors:
 
@@ -13,6 +13,8 @@ Run from the workspace root with the MuJoCo Python:
 
     MUJOCO_GL=egl /home/taehyun/venvs/fr5_mujoco/bin/python \
         src/pbl_perception/tools/eval_sim.py --trials 100
+
+Set PBL_CELL_LAYOUT=vertical_compact to evaluate the lower vertical scan.
 """
 import argparse
 import math
@@ -29,12 +31,13 @@ SRC = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(SRC / 'pbl_cell'), str(SRC / 'pbl_perception')]
 
 import scene  # noqa: E402
+from cell_layouts import COMPACT_LAYOUTS, VERTICAL_POSES  # noqa: E402
 from scene import D435_CAMERA, ROOT as CELL, build  # noqa: E402
 from sim_detections import SegmentationDetector  # noqa: E402
 from pbl_perception.catalog import CATALOG, yaw_symmetry  # noqa: E402
 from pbl_perception.depth_noise import d435_like  # noqa: E402
 from pbl_perception.geometry import Params, estimate_all, fuse, wrap  # noqa: E402
-from pbl_perception.segmentation import detect_objects  # noqa: E402
+from pbl_perception.segmentation import Workspace, detect_objects  # noqa: E402
 
 PAINT = {'N': (215, 100, 25), 'H': (25, 140, 240), 'F': (40, 40, 215),
          'box': (215, 100, 25), 'cylinder': (25, 140, 240), 'hex': (60, 170, 60), '': (150, 150, 150)}
@@ -48,6 +51,8 @@ def compile_scene(seed):
     model = spec.compile()
     data = mujoco.MjData(model)
     mujoco.mj_resetDataKeyframe(model, data, model.key('scan').id)
+    if scene.CELL_LAYOUT in VERTICAL_POSES:
+        data.qpos[:6] = VERTICAL_POSES[scene.CELL_LAYOUT]
     mujoco.mj_forward(model, data)
     names = [body.get('name') for body in tree.findall('worldbody/body') if body.find('freejoint') is not None]
     return model, data, names
@@ -135,6 +140,7 @@ def main():
     parser.add_argument('--frames', type=int, default=5, help='depth frames fused per capture')
     parser.add_argument('--no-noise', action='store_true', help='use the clean simulated depth')
     parser.add_argument('--noise-scale', type=float, default=1., help='multiplies the depth noise sigmas')
+    parser.add_argument('--no-split', action='store_true', help='disable the close-pair retry on compact layouts')
     parser.add_argument('--gap', type=float, default=15., help='minimum clearance between objects (mm)')
     parser.add_argument('--jitter', type=int, default=4, help='max box jitter per edge for --detector boxes (px)')
     parser.add_argument('--debug-dir', type=Path, help='save overlays of the first trials here')
@@ -143,7 +149,9 @@ def main():
 
     rng = np.random.default_rng(args.seed)
     scene.RANDOM_MIN_GAP = args.gap / 1000
-    params = Params()
+    params = Params(split_merged_tops=scene.CELL_LAYOUT in COMPACT_LAYOUTS and not args.no_split)
+    x0, x1, y0, y1 = scene.STAGING
+    workspace = Workspace(x0-.02, x1+.02, y0-.02, y1+.02)
     rows, failures, extras, timings = [], [], [], []
     if args.debug_dir:
         args.debug_dir.mkdir(parents=True, exist_ok=True)
@@ -173,7 +181,7 @@ def main():
 
         started = time.perf_counter()
         if args.detector == 'depth':
-            estimates = detect_objects(frame, intrinsics, rotation, translation, params)
+            estimates = detect_objects(frame, intrinsics, rotation, translation, params, workspace=workspace)
         else:
             boxes = SegmentationDetector(model).detect(segmentation, rng, args.jitter)
             estimates = estimate_all(frame, intrinsics, rotation, translation,
@@ -217,7 +225,8 @@ def main():
     noise = f'D435-like noise x{args.noise_scale:g} (more on black), {args.frames}-frame median'
     print(f'\ndetector: {args.detector}. {args.trials} scenes, {len(rows)} objects, '
           f'depth: {"clean" if args.no_noise else noise}, gap >= {args.gap:g} mm'
-          + (f', box jitter +-{args.jitter} px' if args.detector == 'boxes' else ''))
+          + (f', box jitter +-{args.jitter} px' if args.detector == 'boxes' else
+             f', split merged tops: {params.split_merged_tops}'))
     print(f'detector time per scene: {1000 * np.mean(timings):.0f} ms mean, {1000 * np.max(timings):.0f} ms max\n')
     label_column = args.detector == 'boxes'
     print(f'{"group":9} {"n":>4} {"found":>7} {"code":>7}' + (f' {"label":>7}' if label_column else '') +

@@ -42,6 +42,26 @@ MARGIN = .012   # m added around an object's box when assigning stickers
 MAX_SIDE, MIN_SIDE = .052, .003
 
 
+def depth_matches_edges(depth_mm, bbox, z):
+    """Check whether a 35 mm sticker can extend to the detection's edges.
+
+    During inspection a foreground part can cover the middle of a sticker
+    on the pallet. If an entire edge is farther than the centre by over
+    the sticker diagonal plus 10 mm, the centre is on the occluder. Allow
+    three pixels of box uncertainty and ignore edges with sparse depth.
+    """
+    u, v = bbox.center.position.x, bbox.center.position.y
+    x0, x1 = max(0, math.ceil(u-bbox.size_x/2)), math.floor(u+bbox.size_x/2)+1
+    y0, y1 = max(0, math.ceil(v-bbox.size_y/2)), math.floor(v+bbox.size_y/2)+1
+    patch = depth_mm[y0:y1, x0:x1]
+    limit = 1000*(z + .035*math.sqrt(2) + .010)
+    for edge in (patch[:3], patch[-3:], patch[:, :3], patch[:, -3:]):
+        valid = edge[edge > 0]
+        if valid.size >= max(3, edge.size/2) and valid.min() > limit:
+            return False
+    return True
+
+
 def letter(class_id):
     """'label_H', 'H3', 'H' -> 'H'; anything else -> None."""
     name = class_id[len('label_'):] if class_id.startswith('label_') else class_id
@@ -116,7 +136,7 @@ class LabelCamera:
         for old in sorted(self.depths)[:-5]:
             del self.depths[old]
 
-    def snapshot(self, timeout=3.):
+    def snapshot(self, timeout=3., *, check_edges=False):
         """Stickers in the newest frame taken after this call: [(letter, score, world point)]."""
         start = self.node.get_clock().now()
         end = time.monotonic() + timeout
@@ -128,10 +148,10 @@ class LabelCamera:
             depth = self.depths.get(self.key(boxes.header.stamp))
             if depth is None:
                 continue
-            return self.locate(boxes, depth)
+            return self.locate(boxes, depth, check_edges=check_edges)
         raise TimeoutError('no fresh detections and depth from the fixed camera')
 
-    def locate(self, boxes, depth_message):
+    def locate(self, boxes, depth_message, *, check_edges=False):
         stamp = Time.from_msg(boxes.header.stamp)
         frame = boxes.header.frame_id
         if not self.tf.can_transform(self.world, frame, stamp):
@@ -158,6 +178,8 @@ class LabelCamera:
             z = float(np.median(values)) / 1000
             side_u, side_v = detection.bbox.size_x * z / fx, detection.bbox.size_y * z / fy
             if max(side_u, side_v) > MAX_SIDE or min(side_u, side_v) < MIN_SIDE:
+                continue
+            if check_edges and not depth_matches_edges(depth, detection.bbox, z):
                 continue
             point = rotation @ np.array([(u - cx) * z / fx, (v - cy) * z / fy, z]) + translation
             stickers.append((which, float(best.score), point))
