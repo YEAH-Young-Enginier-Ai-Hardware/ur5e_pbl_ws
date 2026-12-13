@@ -1,0 +1,90 @@
+Layout: vertical_compact
+staging: 700 poses, peak cable fraction 0.730
+pallet: 700 poses, peak cable fraction 0.708
+N: 700 poses, peak cable fraction 0.667
+F: 700 poses, peak cable fraction 0.885
+N single-type buffer capacities: {'B1': 4, 'B2': 3, 'B3': 3, 'B4': 3, 'B5': 3, 'B6': 4, 'C1': 5, 'C2': 4, 'C3': 3, 'C4': 3, 'H1': 4, 'H2': 3, 'H3': 3}
+F single-type buffer capacities: {'B1': 2, 'B2': 2, 'B3': 2, 'B4': 2, 'B5': 2, 'B6': 2, 'C1': 4, 'C2': 2, 'C3': 2, 'C4': 2, 'H1': 2, 'H2': 2, 'H3': 2}
+B1 bottom [2446, 2446] ['H', 'H']
+B2 bottom [2412, 2412] ['F', 'F']
+B3 bottom [2347, 2347] ['H', 'H']
+B4 bottom [2243, 2244] ['F', 'F']
+B5 bottom [2412, 2412] ['H', 'H']
+B6 bottom [1974, 1973] ['F', 'F']
+C1 bottom [2177, 2177] ['H', 'H']
+C2 bottom [2313, 2313] ['F', 'F']
+C3 bottom [1974, 1973] ['H', 'H']
+C4 bottom [2412, 2412] ['F', 'F']
+H1 bottom [2248, 2248] ['H', 'H']
+H2 bottom [2379, 2380] ['F', 'F']
+H3 bottom [2109, 2109] ['H', 'H']
+13/13 labels read in 26 frames
+Minimum visible bottom sticker area: 1973 pixels
+B1_1 bottom [2450, 2446, 2449] ['H', 'H', 'H']
+B1_2 side [5394, 5602, 0] ['F', 'F', None]
+B1_3 side [1028, 0, 0] ['H', None, None]
+B1_4 side [0, 0, 1213] [None, None, 'F']
+B1_5 side [0, 1058, 2621] [None, 'H', 'H']
+B2_1 bottom [2414, 2400, 2413] ['F', 'F', 'F']
+B2_2 side [5442, 5716, 0] ['H', 'H', None]
+B2_3 side [1143, 0, 0] ['F', None, None]
+B2_4 side [0, 0, 1140] [None, None, 'H']
+B2_5 side [0, 1165, 2787] [None, 'F', 'F']
+B3_1 bottom [2347, 2338, 2346] ['H', 'H', 'H']
+B3_2 side [5403, 5624, 0] ['F', 'F', None]
+B3_3 side [1533, 0, 0] ['H', None, None]
+B3_4 side [0, 0, 1198] [None, None, 'F']
+B3_5 side [0, 1545, 3520] [None, 'H', 'H']
+B4_1 bottom [2246, 2246, 2242] ['F', 'F', 'F']
+B4_2 side [5370, 5563, 0] ['H', 'H', None]
+B4_3 side [2129, 0, 0] ['F', None, None]
+B4_4 side [0, 0, 1241] [None, None, 'H']
+B4_5 side [0, 2083, 4548] [None, 'F', 'F']
+B5_1 bottom [2414, 2400, 2413] ['H', 'H', 'H']
+B5_2 side [5421, 5668, 0] ['F', 'F', None]
+B5_3 side [1151, 0, 0] ['H', None, None]
+B5_4 side [0, 0, 1170] [None, None, 'F']
+B5_5 side [0, 1143, 2879] [None, 'H', 'H']
+B6_1 bottom [1970, 1975, 1970] ['F', 'F', 'F']
+B6_2 side [5345, 5493, 0] ['H', 'H', None]
+B6_3 side [3485, 0, 0] ['F', None, None]
+B6_4 side [0, 0, 1281] [None, None, 'H']
+B6_5 side [0, 3428, 6740] [None, 'F', 'F']
+C1_1 bottom [2184] ['H']
+C2_1 bottom [2315] ['F']
+C3_1 bottom [1972] ['H']
+C4_1 bottom [2414] ['F']
+H1_1 bottom [2249] ['H']
+H2_1 bottom [2370, 2379, 2376] ['F', 'F', 'F']
+H2_2 side [896, 0, 0] ['H', None, None]
+H2_3 side [0, 0, 2351] [None, None, 'F']
+H2_4 side [0, 0, 6972] [None, None, 'H']
+H2_5 side [0, 2503, 1347] [None, 'F', 'F']
+H2_6 side [3420, 5913, 0] ['H', 'H', None]
+H2_7 side [7010, 0, 0] ['F', None, None]
+H3_1 bottom [2112, 2118, 2107] ['H', 'H', 'H']
+H3_2 side [1902, 0, 0] ['F', None, None]
+H3_3 side [0, 0, 2310] [None, None, 'H']
+H3_4 side [0, 0, 7086] [None, None, 'F']
+H3_5 side [0, 4904, 2903] [None, 'H', 'H']
+H3_6 side [3400, 6003, 0] ['F', 'F', None]
+H3_7 side [7133, 0, 0] ['H', None, None]
+49/49 labels read in 137 frames
+Background sticker assigned to B3: 5/15 before, 0/15 with edge check
+Calibrated scan TCP (m) [ 0.55128 -0.0032   0.47426]
+Calibrated staging: 700 poses, peak cable fraction 0.747
+Calibrated pallet: 700 poses, peak cable fraction 0.706
+Calibrated N: 700 poses, peak cable fraction 0.680
+Calibrated F: 700 poses, peak cable fraction 0.892
+Calibrated inspection: 130 poses, peak cable fraction 0.865
+Wrist projection, deck -0.015 m: 23.2 pixels to nearest edge
+Wrist projection, deck +0.000 m: 19.0 pixels to nearest edge
+Sticker offset signs (-1, -1)
+49/49 labels read in 137 frames
+Sticker offset signs (-1, 1)
+49/49 labels read in 137 frames
+Sticker offset signs (1, -1)
+49/49 labels read in 137 frames
+Sticker offset signs (1, 1)
+49/49 labels read in 137 frames
+Near-edge stickers read: 196/196

@@ -1,0 +1,78 @@
+C3 at (0.595, -0.073) label N (no sticker on any face seen, 18.6 s since the pick started)
+feed: C1 put on the table at (0.634, 0.177), 13 still waiting
+placed C3 (N) in the N buffer at (0.506, 0.591) in 36.9 s
+B6 at (0.738, -0.189) label N (no sticker on any face seen, 25.1 s since the pick started)
+feed: C4 put on the table at (0.581, -0.044), 12 still waiting
+placed B6 (N) in the N buffer at (0.435, 0.585) in 42.3 s
+C1 at (0.634, 0.176) label N (no sticker on any face seen, 17.9 s since the pick started)
+feed: C4_2 put on the table at (0.738, 0.074), 11 still waiting
+placed C1 (N) in the N buffer at (0.375, 0.580) in 36.8 s
+B4 at (0.552, 0.074) label F (inspection, 20.3 s since the pick started)
+REFILL WAIT: F buffer beside the staging area
+placed B4 (F) in the F buffer at (0.393, 0.063) in 44.6 s
+C4 at (0.736, 0.074) label N (no sticker on any face seen, 20.1 s since the pick started)
+feed: B2 put on the table at (0.750, -0.149), 10 still waiting
+feed: H1 put on the table at (0.561, 0.194), 9 still waiting
+placed C4 (N) in the N buffer at (0.305, 0.595) in 40.5 s
+H1 at (0.561, 0.193) label H (inspection, 20.0 s since the pick started)
+feed: B1_2 put on the table at (0.720, 0.193), 8 still waiting
+placed H1 (H) in the pallet at (0.385, 0.331) in 41.3 s
+C4 at (0.582, -0.044) label N (no sticker on any face seen, 21.9 s since the pick started)
+C4 (N): the N buffer is full: it goes straight onto the pallet
+feed: B2_2 put on the table at (0.571, -0.093), 7 still waiting
+placed C4 (N) in the pallet at (0.465, 0.345) in 43.4 s
+B2 at (0.571, -0.093) label H (seen before picking, 16.1 s since the pick started)
+feed: H3 put on the table at (0.593, -0.117), 6 still waiting
+placed B2 (H) in the pallet at (0.550, 0.326) in 34.6 s
+H3 at (0.594, -0.117) label N (no sticker on any face seen, 30.9 s since the pick started)
+H3 (N): the N buffer is full: it goes straight onto the pallet
+feed: B3 put on the table at (0.576, -0.109), 5 still waiting
+placed H3 (N) in the pallet at (0.600, 0.389) in 51.4 s
+B3 at (0.576, -0.109) label N (no sticker on any face seen, 28.6 s since the pick started)
+B3 (N): the N buffer is full: it goes straight onto the pallet
+feed: H1_2 put on the table at (0.585, 0.075), 4 still waiting
+placed B3 (N) in the pallet at (0.384, 0.401) in 50.9 s
+H1 at (0.585, 0.075) label N (no sticker on any face seen, 21.5 s since the pick started)
+H1 (N): the N buffer is full: it goes straight onto the pallet
+feed: B5 put on the table at (0.556, 0.065), 3 still waiting
+placed H1 (N) in the pallet at (0.450, 0.461) in 41.5 s
+B5 at (0.555, 0.065) label F (seen before picking, 17.0 s since the pick started)
+REFILL WAIT: F buffer beside the staging area
+placed B5 (F) in the F buffer at (0.398, 0.158) in 38.1 s
+B2 at (0.749, -0.149) label H (inspection, 19.4 s since the pick started)
+feed: C2 put on the table at (0.702, -0.165), 2 still waiting
+feed: H2 put on the table at (0.559, -0.034), 1 still waiting
+placed B2 (H) in the pallet at (0.530, 0.466) in 46.6 s
+B1 at (0.720, 0.194) label F (seen before picking, 16.8 s since the pick started)
+B1 (F): the F buffer is full: it goes straight onto the pallet
+feed: C1_2 put on the table at (0.562, 0.208), 0 still waiting
+placed B1 (F) in the pallet at (0.460, 0.328) in 44.6 s
+C1 at (0.562, 0.208) label N (no sticker on any face seen, 22.7 s since the pick started)
+C1 (N): the N buffer is full: it goes straight onto the pallet
+placed C1 (N) in the pallet at (0.530, 0.390) in 43.8 s
+C2: no room left on the pallet (leaving it)
+H2: no room left on the pallet or in the buffers (leaving it)
+B1: the gripper would hit a neighbour in every direction (leaving it)
+nothing new on the table for 8 s: sorting done
+loading plan (N largest first low, F largest first low): 5 of 6 fit, planned in 1.2 s: C4:N C3:N B6:N C1:N B4:F B5:F
+cross to C4 above the stacks at Z 0.145 m
+loaded C4 (N) from the N buffer onto the pallet at (0.600, 0.390, layer 2) in 45.9 s
+cross to C3 above the stacks at Z 0.190 m
+loaded C3 (N) from the N buffer onto the pallet at (0.391, 0.401, layer 2) in 46.8 s
+cross to B6 above the stacks at Z 0.220 m
+B6: preview lower B6: straight path only 71% feasible; trying the next spot (0.610, 0.375)
+loaded B6 (N) from the N buffer onto the pallet at (0.610, 0.375, layer 3) in 46.8 s
+C1: align the buffer grasp with the pallet
+cross to C1 above the stacks at Z 0.300 m
+C1: preview lower C1: straight path only 90% feasible; trying the next spot (0.525, 0.330)
+loaded C1 (N) from the N buffer onto the pallet at (0.525, 0.330, layer 2) in 53.8 s
+B4 (F): no room left on the pallet; it stays in the F buffer
+B5 (F): no room left on the pallet; it stays in the F buffer
+summary
+on the pallet 13 (8 on the deck, 4 in layer 2, 1 in layer 3): H1:H C4:N B2:H H3:N B3:N H1:N B2:H B1:F C1:N C4:N C3:N B6:N C1:N
+time: sorting 764 s, loading the buffers 200 s, total 964 s
+left in the F buffer: B4:F B5:F
+left at (0.702, -0.164) C2: no room left on the pallet
+left at (0.560, -0.034) H2: no room left on the pallet or in the buffers
+pallet check: all 13 objects within 15 mm of their planned place
+planned joint travel (deg) J1..J6 [1644.1, 1497.7, 2809.8, 4028.0, 1180.2, 2788.8], sum 13948.6, max per move [65.4, 43.3, 70.6, 65.0, 49.8, 102.6]

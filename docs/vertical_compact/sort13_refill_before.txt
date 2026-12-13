@@ -1,0 +1,21 @@
+B6 at (0.628, -0.032) label N (no sticker on any face seen, 23.3 s since the pick started)
+placed B6 (N) in the N buffer at (0.515, 0.585) in 41.8 s
+C1 at (0.776, -0.072) label F (seen before picking, 13.2 s since the pick started)
+placed C1 (F) in the F buffer at (0.270, 0.330) in 31.6 s
+B4 at (0.765, 0.122) label N (no sticker on any face seen, 23.4 s since the pick started)
+placed B4 (N) in the N buffer at (0.443, 0.588) in 39.6 s
+C2 at (0.514, 0.092) label H (inspection, 18.0 s since the pick started)
+placed C2 (H) in the pallet at (0.387, 0.337) in 34.6 s
+B2 at (0.694, -0.156) label N (no sticker on any face seen, 24.2 s since the pick started)
+placed B2 (N) in the N buffer at (0.365, 0.576) in 44.2 s
+nothing new on the table for 8 s: sorting done
+loading plan (N largest first low, F largest first low): 4 of 4 fit, planned in 0.1 s: B4:N B6:N B2:N C1:F
+loaded B4 (N) from the N buffer onto the pallet at (0.458, 0.338, layer 1) in 32.0 s
+loaded B6 (N) from the N buffer onto the pallet at (0.530, 0.335, layer 1) in 30.0 s
+loaded B2 (N) from the N buffer onto the pallet at (0.605, 0.326, layer 1) in 32.4 s
+loaded C1 (F) from the F buffer onto the pallet at (0.615, 0.380, layer 1) in 33.7 s
+summary
+on the pallet 5 (5 on the deck): C2:H B4:N B6:N B2:N C1:F
+time: sorting 240 s, loading the buffers 132 s, total 372 s
+pallet check: all 5 objects within 15 mm of their planned place
+planned joint travel (deg) J1..J6 [765.7, 830.2, 1286.6, 1626.1, 393.9, 1482.8], sum 6385.3, max per move [60.6, 50.5, 64.4, 74.6, 49.8, 118.6]

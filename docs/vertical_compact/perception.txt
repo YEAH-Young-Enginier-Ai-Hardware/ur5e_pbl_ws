@@ -1,0 +1,119 @@
+vertical_compact gap0
+
+detector: depth. 30 scenes, 149 objects, depth: D435-like noise x1 (more on black), 5-frame median, gap >= 0 mm
+detector time per scene: 630 ms mean, 909 ms max
+
+group        n   found    code        XY err mm           top Z err mm           yaw err deg
+                                  mean / p95 / max      mean / p95 / max      mean / p95 / max
+box         67   95.5%   95.5%     0.4 /   0.8 /   0.9     0.0 /   0.1 /   0.1     0.5 /   1.1 /   1.3
+cylinder    55   98.2%   98.2%     0.8 /   1.3 /   1.5     0.0 /   0.1 /   0.1            -
+hex         27  100.0%  100.0%     1.0 /   1.5 /   1.9     0.0 /   0.1 /   0.1     1.1 /   3.3 /   3.6
+white       75   97.3%   97.3%     0.7 /   1.2 /   1.4     0.0 /   0.1 /   0.1     0.7 /   2.8 /   3.3
+black       74   97.3%   97.3%     0.7 /   1.5 /   1.9     0.0 /   0.1 /   0.1     0.6 /   1.2 /   3.6
+all        149   97.3%   97.3%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.7 /   2.4 /   3.6
+
+false detections (accepted, no object there): 0
+measured minus catalog size (mm): length -0.6 (min -4.5), width -0.2 (min -2.5). Grasping uses the catalog width.
+catalog residual, correct code: p95 0.32, max 0.42 (reject above 1.5)
+
+4 problems:
+  seed 7 C4_2 (white): not found; nearest rejected: B5 size does not match the catalog (residual 4.8)
+  seed 7 B1 (white): not found; nearest rejected: B5 size does not match the catalog (residual 4.8)
+  seed 15 B2 (black): not found; nearest rejected: B5 size does not match the catalog (residual 3.9)
+  seed 15 B1 (black): not found; nearest rejected: B5 size does not match the catalog (residual 3.9)
+
+vertical_compact split0
+
+detector: depth. 30 scenes, 149 objects, depth: D435-like noise x1 (more on black), 5-frame median, gap >= 0 mm, split merged tops: True
+detector time per scene: 781 ms mean, 1076 ms max
+
+group        n   found    code        XY err mm           top Z err mm           yaw err deg
+                                  mean / p95 / max      mean / p95 / max      mean / p95 / max
+box         67  100.0%  100.0%     0.4 /   0.8 /   1.0     0.0 /   0.1 /   0.1     0.5 /   1.2 /   1.7
+cylinder    55  100.0%  100.0%     0.8 /   1.3 /   1.5     0.0 /   0.1 /   0.1            -
+hex         27  100.0%  100.0%     1.0 /   1.5 /   1.9     0.0 /   0.1 /   0.1     1.1 /   3.3 /   3.6
+white       75  100.0%  100.0%     0.7 /   1.2 /   1.4     0.0 /   0.1 /   0.1     0.7 /   2.7 /   3.3
+black       74  100.0%  100.0%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.6 /   1.2 /   3.6
+all        149  100.0%  100.0%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.7 /   2.3 /   3.6
+
+false detections (accepted, no object there): 0
+measured minus catalog size (mm): length -0.6 (min -4.5), width -0.2 (min -2.5). Grasping uses the catalog width.
+catalog residual, correct code: p95 0.34, max 0.42 (reject above 1.5)
+
+vertical_compact split15
+
+detector: depth. 30 scenes, 149 objects, depth: D435-like noise x1 (more on black), 5-frame median, gap >= 15 mm, split merged tops: True
+detector time per scene: 314 ms mean, 654 ms max
+
+group        n   found    code        XY err mm           top Z err mm           yaw err deg
+                                  mean / p95 / max      mean / p95 / max      mean / p95 / max
+box         67  100.0%  100.0%     0.4 /   0.8 /   0.9     0.0 /   0.1 /   0.1     0.4 /   0.9 /   1.3
+cylinder    55  100.0%  100.0%     0.9 /   1.4 /   1.5     0.0 /   0.1 /   0.1            -
+hex         27  100.0%  100.0%     1.1 /   1.6 /   1.9     0.0 /   0.1 /   0.1     1.0 /   3.0 /   3.6
+white       75  100.0%  100.0%     0.7 /   1.4 /   1.6     0.0 /   0.1 /   0.1     0.6 /   1.4 /   3.3
+black       74  100.0%  100.0%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.6 /   1.2 /   3.6
+all        149  100.0%  100.0%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.6 /   1.4 /   3.6
+
+false detections (accepted, no object there): 0
+measured minus catalog size (mm): length -0.6 (min -4.5), width -0.2 (min -2.5). Grasping uses the catalog width.
+catalog residual, correct code: p95 0.32, max 0.42 (reject above 1.5)
+
+vertical_refill gap0
+
+detector: depth. 30 scenes, 149 objects, depth: D435-like noise x1 (more on black), 5-frame median, gap >= 0 mm
+detector time per scene: 636 ms mean, 970 ms max
+
+group        n   found    code        XY err mm           top Z err mm           yaw err deg
+                                  mean / p95 / max      mean / p95 / max      mean / p95 / max
+box         67   95.5%   95.5%     0.4 /   0.8 /   0.9     0.0 /   0.1 /   0.1     0.5 /   1.1 /   1.3
+cylinder    55   98.2%   98.2%     0.8 /   1.3 /   1.5     0.0 /   0.1 /   0.1            -
+hex         27  100.0%  100.0%     1.0 /   1.5 /   1.9     0.1 /   0.1 /   0.1     1.1 /   3.3 /   3.6
+white       75   97.3%   97.3%     0.7 /   1.2 /   1.4     0.0 /   0.1 /   0.1     0.7 /   2.8 /   3.3
+black       74   97.3%   97.3%     0.7 /   1.5 /   1.9     0.0 /   0.1 /   0.1     0.6 /   1.2 /   3.6
+all        149   97.3%   97.3%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.7 /   2.4 /   3.6
+
+false detections (accepted, no object there): 0
+measured minus catalog size (mm): length -0.6 (min -4.5), width -0.2 (min -2.5). Grasping uses the catalog width.
+catalog residual, correct code: p95 0.32, max 0.42 (reject above 1.5)
+
+4 problems:
+  seed 7 C4_2 (white): not found; nearest rejected: B5 size does not match the catalog (residual 4.8)
+  seed 7 B1 (white): not found; nearest rejected: B5 size does not match the catalog (residual 4.8)
+  seed 15 B2 (black): not found; nearest rejected: B5 size does not match the catalog (residual 3.9)
+  seed 15 B1 (black): not found; nearest rejected: B5 size does not match the catalog (residual 3.9)
+
+vertical_refill split0
+
+detector: depth. 30 scenes, 149 objects, depth: D435-like noise x1 (more on black), 5-frame median, gap >= 0 mm, split merged tops: True
+detector time per scene: 334 ms mean, 691 ms max
+
+group        n   found    code        XY err mm           top Z err mm           yaw err deg
+                                  mean / p95 / max      mean / p95 / max      mean / p95 / max
+box         67  100.0%  100.0%     0.4 /   0.8 /   1.0     0.0 /   0.1 /   0.1     0.5 /   1.2 /   1.7
+cylinder    55  100.0%  100.0%     0.8 /   1.3 /   1.5     0.0 /   0.1 /   0.1            -
+hex         27  100.0%  100.0%     1.0 /   1.5 /   1.9     0.1 /   0.1 /   0.1     1.1 /   3.3 /   3.6
+white       75  100.0%  100.0%     0.7 /   1.2 /   1.4     0.0 /   0.1 /   0.1     0.7 /   2.7 /   3.3
+black       74  100.0%  100.0%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.6 /   1.2 /   3.6
+all        149  100.0%  100.0%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.7 /   2.3 /   3.6
+
+false detections (accepted, no object there): 0
+measured minus catalog size (mm): length -0.6 (min -4.5), width -0.2 (min -2.5). Grasping uses the catalog width.
+catalog residual, correct code: p95 0.34, max 0.42 (reject above 1.5)
+
+vertical_refill split15
+
+detector: depth. 30 scenes, 149 objects, depth: D435-like noise x1 (more on black), 5-frame median, gap >= 15 mm, split merged tops: True
+detector time per scene: 384 ms mean, 564 ms max
+
+group        n   found    code        XY err mm           top Z err mm           yaw err deg
+                                  mean / p95 / max      mean / p95 / max      mean / p95 / max
+box         67  100.0%  100.0%     0.4 /   0.8 /   0.9     0.0 /   0.1 /   0.1     0.4 /   0.9 /   1.3
+cylinder    55  100.0%  100.0%     0.9 /   1.4 /   1.5     0.0 /   0.1 /   0.1            -
+hex         27  100.0%  100.0%     1.1 /   1.6 /   1.9     0.1 /   0.1 /   0.1     1.0 /   3.0 /   3.6
+white       75  100.0%  100.0%     0.7 /   1.4 /   1.6     0.0 /   0.1 /   0.1     0.6 /   1.4 /   3.3
+black       74  100.0%  100.0%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.6 /   1.2 /   3.6
+all        149  100.0%  100.0%     0.7 /   1.4 /   1.9     0.0 /   0.1 /   0.1     0.6 /   1.4 /   3.6
+
+false detections (accepted, no object there): 0
+measured minus catalog size (mm): length -0.6 (min -4.5), width -0.2 (min -2.5). Grasping uses the catalog width.
+catalog residual, correct code: p95 0.32, max 0.42 (reject above 1.5)

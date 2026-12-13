@@ -1,0 +1,20 @@
+
+detector: depth. 50 scenes, 248 objects, depth: D435-like noise x1 (more on black), 5-frame median, gap >= 0 mm, split merged tops: True
+detector time per scene: 680 ms mean, 1265 ms max
+
+group        n   found    code        XY err mm           top Z err mm           yaw err deg
+                                  mean / p95 / max      mean / p95 / max      mean / p95 / max
+box        107   99.1%   99.1%     0.4 /   0.7 /   1.2     0.0 /   0.1 /   0.1     0.4 /   1.1 /   1.5
+cylinder    77  100.0%  100.0%     0.8 /   1.3 /   1.6     0.1 /   0.1 /   1.0            -
+hex         64   98.4%   98.4%     0.9 /   1.6 /   2.0     0.0 /   0.1 /   0.1     1.2 /   2.7 /   3.1
+white      108  100.0%  100.0%     0.7 /   1.4 /   1.6     0.1 /   0.1 /   1.0     0.6 /   2.0 /   3.0
+black      140   98.6%   98.6%     0.7 /   1.4 /   2.0     0.1 /   0.1 /   0.6     0.8 /   2.3 /   3.1
+all        248   99.2%   99.2%     0.7 /   1.4 /   2.0     0.1 /   0.1 /   1.0     0.7 /   2.2 /   3.1
+
+false detections (accepted, no object there): 0
+measured minus catalog size (mm): length -0.8 (min -5.3), width -0.2 (min -2.4). Grasping uses the catalog width.
+catalog residual, correct code: p95 0.31, max 0.42 (reject above 1.5)
+
+2 problems:
+  seed 62 B4 (black): not found; nearest rejected: B4 size does not match the catalog (residual 3.6)
+  seed 62 H1 (black): not found; nearest rejected: B4 size does not match the catalog (residual 3.6)

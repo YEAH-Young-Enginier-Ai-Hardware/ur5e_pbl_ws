@@ -1,0 +1,17 @@
+name,assigned_at_creation,classified_by_robot,source,xy_association_distance_mm
+C3,N,N,no sticker on any face seen,1.11
+B6,N,N,no sticker on any face seen,0.95
+C1,N,N,no sticker on any face seen,1.0
+B4,F,F,inspection,0.4
+B2,H,H,inspection,1.0
+H1,H,H,inspection,1.0
+C4_2,N,N,no sticker on any face seen,1.0
+B2_2,H,H,seen before picking,0.0
+H3,N,N,no sticker on any face seen,0.0
+B3,N,N,no sticker on any face seen,1.0
+H1_2,N,N,no sticker on any face seen,1.0
+B5,F,F,seen before picking,0.0
+C2,H,H,seen before picking,1.0
+B1_2,F,F,seen before picking,1.0
+C1_2,N,N,no sticker on any face seen,0.0
+B1,F,F,seen before picking,1.01
