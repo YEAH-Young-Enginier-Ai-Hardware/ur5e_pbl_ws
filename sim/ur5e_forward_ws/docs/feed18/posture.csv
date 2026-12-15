@@ -1,0 +1,2 @@
+samples,duration_s,moving_s,upright_pct,upright_moving_pct,peak_tilt_deg,max_step_deg,off_branch_samples,peak_limit_pct,offset_j1_deg,offset_j2_deg,offset_j3_deg,offset_j4_deg,offset_j5_deg,offset_j6_deg
+93122,931.21,535.99,55.8821,51.195,89.8314,1.2944,0,149.4165,50.0499,44.3541,120.2442,186.7706,38.021,165.894

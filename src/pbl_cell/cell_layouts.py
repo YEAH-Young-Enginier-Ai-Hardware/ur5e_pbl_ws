@@ -23,6 +23,9 @@ VERTICAL_POSES = {
 }
 COMPACT_LAYOUTS = ('vertical_compact', 'vertical_refill')
 
+# Object centre, not TCP. Shared by the compact simulation and its camera zoom.
+FRONT_INSPECTION_CENTRE = (.695, -.205, .240)
+
 LAYOUTS = {
     # tools/vertical_layout.py. 350 x 500 mm supply and 300 x 200 mm pallet.
     'vertical_compact': {

@@ -11,7 +11,7 @@ keeps running after the demo finishes unless shutdown_when_done:=true.
 """
 from pathlib import Path
 
-from pbl_cell.cell_layouts import LAYOUTS, VERTICAL_POSES
+from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS, VERTICAL_POSES
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -56,6 +56,7 @@ def start(context):
                     'flow': arg('flow'),
                     'scan_pose': pose,
                     'cell_layout': arg('cell_layout'),
+                    'square_inspection': arg('cell_layout').perform(context) in COMPACT_LAYOUTS,
                     'total_objects': total,
                     'place': arg('place'),
                     'max_layers': ParameterValue(arg('max_layers'), value_type=int),
@@ -122,7 +123,7 @@ def generate_launch_description():
         DeclareLaunchArgument('read_labels', default_value='true',
                               description='read N/H/F with the fixed mast camera (tilt the held object in front of it)'),
         DeclareLaunchArgument('views', default_value='-1', choices=('-1', '1', '2', '3', '4'),
-                              description='-1: up to three views for vertical scans, four otherwise'),
+                              description='-1: inspect up to four sides in compact simulation, stop on a readable label'),
         DeclareLaunchArgument('shutdown_when_done', default_value='false',
                               description='stop the simulator when the demo ends (for batch tests)'),
         OpaqueFunction(function=start),

@@ -1,0 +1,5 @@
+93122 samples, 42 images, max deviation from forward 2.610 deg
+min J4/J6 deg [-230.132 -180.   ] off branch 0
+supply 18 max lateral mm, tilt deg 3.902 0.105
+buffer 4 max lateral mm, tilt deg 1.1 0.144
+pallet 18 max lateral mm, tilt deg 1.053 0.388

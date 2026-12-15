@@ -1,0 +1,263 @@
+[python-1] [INFO] [1797311832.543488664] [pbl_mujoco]: feed: 6 objects on the table, 12 waiting
+[forward_pick-5] [WARN] [1797311832.640998803] [pbl_forward_pick_sim]: MuJoCo only | inspection cable bounds J4 >= -235, J6 >= -182 deg | not for hardware
+[forward_pick-5] [INFO] [1797311832.642862294] [pbl_forward_pick_sim]: move_group, gripper and perception are up; starting (flow sort)
+[forward_pick-5] [INFO] [1797311837.183579178] [pbl_forward_pick_sim]: 6/6 objects accepted (1 frames fused)
+[forward_pick-5] [INFO] [1797311842.210865530] [pbl_forward_pick_sim]: labels seen before picking: (0.593, -0.162) H [fixed+wrist], (0.679, 0.076) H [fixed+wrist], (0.770, -0.191) F [fixed]
+[python-1] [INFO] [1797311846.991143993] [pbl_mujoco]: C3 is held by both fingers: attached in MoveIt. True pad gap 67.8 mm, closing axis at 30.3 deg from the object X axis.
+[forward_pick-5] [INFO] [1797311848.007611233] [pbl_forward_pick_sim]: holding C3: finger gap 68 mm (expected 72)
+[forward_pick-5] [INFO] [1797311858.066451264] [pbl_forward_pick_sim]: C3 view 1/1: no sticker
+[forward_pick-5] [INFO] [1797311858.068000817] [pbl_forward_pick_sim]: C3 at (0.679, 0.076) label H (table label and forward inspection, 15.6 s since the pick started)
+[python-1] [WARN] [1797311858.977018192] [pbl_mujoco]: C3 moved in the grasp: 5 mm, 5 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797311864.719363877] [pbl_forward_pick_sim]: REFILL OK: C3 has left the table, put one new object on it
+[python-1] [INFO] [1797311866.483477806] [pbl_mujoco]: feed: H1_2 put on the table at (0.661, -0.056), 11 still waiting
+[python-1] [INFO] [1797311866.995856356] [pbl_mujoco]: C3 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797311869.977671760] [pbl_forward_pick_sim]: placed C3 (H) in the pallet at (0.461, 0.341) in 27.5 s
+[forward_pick-5] [INFO] [1797311869.979306260] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797311876.606975212] [pbl_forward_pick_sim]: 6/6 objects accepted (3 frames fused)
+[forward_pick-5] [INFO] [1797311881.613157058] [pbl_forward_pick_sim]: labels seen before picking: (0.594, -0.162) H [fixed+wrist], (0.770, -0.191) F [fixed], (0.661, -0.056) H [fixed+wrist]
+[python-1] [INFO] [1797311886.480376876] [pbl_mujoco]: H1_2 is held by both fingers: attached in MoveIt. True pad gap 49.9 mm, closing axis at 148.2 deg from the object X axis.
+[forward_pick-5] [INFO] [1797311887.425658821] [pbl_forward_pick_sim]: holding H1: finger gap 50 mm (expected 52)
+[forward_pick-5] [INFO] [1797311897.987794107] [pbl_forward_pick_sim]: H1 view 1/1: no sticker
+[forward_pick-5] [INFO] [1797311897.989397207] [pbl_forward_pick_sim]: H1 at (0.661, -0.056) label H (table label and forward inspection, 16.2 s since the pick started)
+[python-1] [WARN] [1797311901.979119923] [pbl_mujoco]: H1_2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797311904.722617704] [pbl_forward_pick_sim]: REFILL OK: H1 has left the table, put one new object on it
+[python-1] [INFO] [1797311906.004688934] [pbl_mujoco]: feed: B1 put on the table at (0.681, -0.193), 10 still waiting
+[python-1] [INFO] [1797311906.978417412] [pbl_mujoco]: H1_2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797311910.186000336] [pbl_forward_pick_sim]: placed H1 (H) in the pallet at (0.610, 0.336) in 28.4 s
+[forward_pick-5] [INFO] [1797311910.187687243] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797311916.557537283] [pbl_forward_pick_sim]: 6/6 objects accepted (3 frames fused)
+[forward_pick-5] [INFO] [1797311921.003856188] [pbl_forward_pick_sim]: labels seen before picking: (0.594, -0.162) H [fixed+wrist], (0.770, -0.192) F [fixed]
+[python-1] [INFO] [1797311926.479625614] [pbl_mujoco]: C4 is held by both fingers: attached in MoveIt. True pad gap 75.9 mm, closing axis at 94.4 deg from the object X axis.
+[forward_pick-5] [INFO] [1797311927.200783025] [pbl_forward_pick_sim]: holding C4: finger gap 76 mm (expected 80)
+[python-1] [WARN] [1797311932.478249064] [pbl_mujoco]: C4 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797311935.927939058] [pbl_forward_pick_sim]: C4 view 1/1: no sticker
+[forward_pick-5] [INFO] [1797311935.929499281] [pbl_forward_pick_sim]: C4 at (0.594, -0.162) label H (table label and forward inspection, 14.7 s since the pick started)
+[forward_pick-5] [INFO] [1797311942.603132903] [pbl_forward_pick_sim]: REFILL OK: C4 has left the table, put one new object on it
+[python-1] [INFO] [1797311944.482988719] [pbl_mujoco]: feed: B2_2 put on the table at (0.572, -0.115), 9 still waiting
+[python-1] [INFO] [1797311944.977580754] [pbl_mujoco]: C4 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797311947.947905751] [pbl_forward_pick_sim]: placed C4 (H) in the pallet at (0.600, 0.455) in 26.7 s
+[forward_pick-5] [INFO] [1797311947.949309460] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797311954.671854800] [pbl_forward_pick_sim]: 6/6 objects accepted (3 frames fused)
+[forward_pick-5] [INFO] [1797311959.227797628] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.192) F [fixed]
+[python-1] [INFO] [1797311963.979099353] [pbl_mujoco]: H1 is held by both fingers: attached in MoveIt. True pad gap 49.8 mm, closing axis at 148.3 deg from the object X axis.
+[forward_pick-5] [INFO] [1797311964.725899069] [pbl_forward_pick_sim]: holding H1: finger gap 50 mm (expected 52)
+[forward_pick-5] [INFO] [1797311974.129652226] [pbl_forward_pick_sim]: H1 view 1/1: no sticker
+[forward_pick-5] [INFO] [1797311974.131217526] [pbl_forward_pick_sim]: H1 at (0.772, 0.005) label N (no sticker on any face seen, 14.8 s since the pick started)
+[forward_pick-5] [INFO] [1797311974.785805359] [pbl_forward_pick_sim]: carry H1: straight path ends in another arm configuration (3.1 rad off); planning instead
+[python-1] [WARN] [1797311979.974867211] [pbl_mujoco]: H1 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797311982.567500075] [pbl_forward_pick_sim]: REFILL OK: H1 has left the table, put one new object on it
+[python-1] [INFO] [1797311984.034922322] [pbl_mujoco]: feed: C2 put on the table at (0.676, 0.005), 8 still waiting
+[python-1] [INFO] [1797311984.976630163] [pbl_mujoco]: H1 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797311988.455781370] [pbl_forward_pick_sim]: placed H1 (N) in the pallet at (0.385, 0.336) in 29.1 s
+[forward_pick-5] [INFO] [1797311988.461040755] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797311997.972678226] [pbl_forward_pick_sim]: 6/6 objects accepted (4 frames fused)
+[forward_pick-5] [INFO] [1797312002.677702500] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.192) F [fixed]
+[python-1] [INFO] [1797312007.975834981] [pbl_mujoco]: B1_2 is held by both fingers: attached in MoveIt. True pad gap 42.9 mm, closing axis at 89.7 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312008.869369383] [pbl_forward_pick_sim]: holding B1: finger gap 43 mm (expected 45)
+[forward_pick-5] [INFO] [1797312017.667225645] [pbl_forward_pick_sim]: B1 view 1/4: no sticker
+[forward_pick-5] [INFO] [1797312022.899057270] [pbl_forward_pick_sim]: B1 view 2/4: no sticker
+[forward_pick-5] [INFO] [1797312027.950539118] [pbl_forward_pick_sim]: B1 view 3/4: H
+[forward_pick-5] [INFO] [1797312030.676081191] [pbl_forward_pick_sim]: B1 at (0.572, 0.091) label H (inspection, 28.0 s since the pick started)
+[python-1] [WARN] [1797312034.977933795] [pbl_mujoco]: B1_2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312037.367176475] [pbl_forward_pick_sim]: REFILL OK: B1 has left the table, put one new object on it
+[python-1] [INFO] [1797312038.480887839] [pbl_mujoco]: feed: B4 put on the table at (0.525, 0.084), 7 still waiting
+[python-1] [INFO] [1797312039.975260434] [pbl_mujoco]: B1_2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312042.854923867] [pbl_forward_pick_sim]: placed B1 (H) in the pallet at (0.500, 0.467) in 40.1 s
+[forward_pick-5] [INFO] [1797312042.856353658] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312049.677444984] [pbl_forward_pick_sim]: 6/6 objects accepted (3 frames fused)
+[forward_pick-5] [INFO] [1797312055.960259177] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.191) F [fixed]
+[python-1] [INFO] [1797312060.986219487] [pbl_mujoco]: B4 is held by both fingers: attached in MoveIt. True pad gap 65.3 mm, closing axis at 179.4 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312062.208805326] [pbl_forward_pick_sim]: holding B4: finger gap 64 mm (expected 66)
+[python-1] [WARN] [1797312067.479630720] [pbl_mujoco]: B4 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312073.079092389] [pbl_forward_pick_sim]: B4 view 1/4: no sticker
+[forward_pick-5] [INFO] [1797312078.407786838] [pbl_forward_pick_sim]: B4 view 2/4: no sticker
+[forward_pick-5] [INFO] [1797312083.869674286] [pbl_forward_pick_sim]: B4 view 3/4: no sticker
+[forward_pick-5] [INFO] [1797312092.321207041] [pbl_forward_pick_sim]: B4 view 4/4: no sticker
+[forward_pick-5] [INFO] [1797312093.445561777] [pbl_forward_pick_sim]: B4 at (0.525, 0.084) label N (no sticker on any face seen, 37.4 s since the pick started)
+[forward_pick-5] [INFO] [1797312099.969828144] [pbl_forward_pick_sim]: REFILL OK: B4 has left the table, put one new object on it
+[python-1] [INFO] [1797312101.996298773] [pbl_mujoco]: feed: C4_2 put on the table at (0.542, 0.198), 6 still waiting
+[python-1] [INFO] [1797312102.482137612] [pbl_mujoco]: B4 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312105.537022073] [pbl_forward_pick_sim]: placed B4 (N) in the pallet at (0.538, 0.338) in 49.5 s
+[forward_pick-5] [INFO] [1797312105.538560294] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312112.061265643] [pbl_forward_pick_sim]: 6/6 objects accepted (4 frames fused)
+[forward_pick-5] [INFO] [1797312117.952395186] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.192) F [fixed]
+[python-1] [INFO] [1797312123.487466561] [pbl_mujoco]: C4_2 is held by both fingers: attached in MoveIt. True pad gap 76.1 mm, closing axis at 103.5 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312124.385671076] [pbl_forward_pick_sim]: holding C4: finger gap 76 mm (expected 80)
+[python-1] [WARN] [1797312129.479485582] [pbl_mujoco]: C4_2 moved in the grasp: 6 mm, 0 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312132.807953318] [pbl_forward_pick_sim]: C4 view 1/1: no sticker
+[forward_pick-5] [INFO] [1797312132.809133583] [pbl_forward_pick_sim]: C4 at (0.542, 0.197) label N (no sticker on any face seen, 14.5 s since the pick started)
+[forward_pick-5] [INFO] [1797312139.166571503] [pbl_forward_pick_sim]: REFILL OK: C4 has left the table, put one new object on it
+[python-1] [INFO] [1797312140.494073787] [pbl_mujoco]: feed: B5 put on the table at (0.554, 0.183), 5 still waiting
+[python-1] [INFO] [1797312141.486318364] [pbl_mujoco]: C4_2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312144.903669082] [pbl_forward_pick_sim]: placed C4 (N) in the pallet at (0.400, 0.455) in 26.6 s
+[forward_pick-5] [INFO] [1797312144.905239170] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312151.951168925] [pbl_forward_pick_sim]: 6/6 objects accepted (4 frames fused)
+[forward_pick-5] [INFO] [1797312156.281370073] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.191) F [fixed]
+[python-1] [INFO] [1797312161.013308676] [pbl_mujoco]: H3 is held by both fingers: attached in MoveIt. True pad gap 66.8 mm, closing axis at 89.4 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312161.897322418] [pbl_forward_pick_sim]: holding H3: finger gap 67 mm (expected 69)
+[forward_pick-5] [INFO] [1797312171.428018175] [pbl_forward_pick_sim]: H3 view 1/4: no sticker
+[forward_pick-5] [INFO] [1797312176.630511585] [pbl_forward_pick_sim]: H3 view 2/4: no sticker
+[forward_pick-5] [INFO] [1797312181.719522096] [pbl_forward_pick_sim]: H3 view 3/4: no sticker
+[forward_pick-5] [INFO] [1797312192.172009673] [pbl_forward_pick_sim]: H3 view 4/4: no sticker
+[forward_pick-5] [INFO] [1797312193.315738821] [pbl_forward_pick_sim]: H3 at (0.779, 0.188) label N (no sticker on any face seen, 36.9 s since the pick started)
+[python-1] [WARN] [1797312195.479199028] [pbl_mujoco]: H3 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312200.482649955] [pbl_forward_pick_sim]: REFILL OK: H3 has left the table, put one new object on it
+[python-1] [INFO] [1797312202.477967711] [pbl_mujoco]: H3 released: back in the MoveIt world
+[python-1] [INFO] [1797312204.478865665] [pbl_mujoco]: feed: C1_2 put on the table at (0.790, 0.188), 4 still waiting
+[forward_pick-5] [INFO] [1797312205.628652208] [pbl_forward_pick_sim]: H3 stacked on C4#3 (100% supported, layer 2)
+[forward_pick-5] [INFO] [1797312205.630312350] [pbl_forward_pick_sim]: placed H3 (N) in the pallet at (0.600, 0.455) in 49.2 s
+[forward_pick-5] [INFO] [1797312205.631828867] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312212.181747315] [pbl_forward_pick_sim]: 6/6 objects accepted (3 frames fused)
+[forward_pick-5] [INFO] [1797312218.229723024] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.192) F [fixed]
+[python-1] [INFO] [1797312222.975756628] [pbl_mujoco]: C1_2 is held by both fingers: attached in MoveIt. True pad gap 46.6 mm, closing axis at 147.2 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312223.969728476] [pbl_forward_pick_sim]: holding C1: finger gap 46 mm (expected 50)
+[python-1] [WARN] [1797312229.976305505] [pbl_mujoco]: C1_2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312235.097881992] [pbl_forward_pick_sim]: C1 view 1/1: no sticker
+[forward_pick-5] [INFO] [1797312235.099466945] [pbl_forward_pick_sim]: C1 at (0.789, 0.187) label N (no sticker on any face seen, 16.7 s since the pick started)
+[forward_pick-5] [INFO] [1797312242.117858625] [pbl_forward_pick_sim]: REFILL OK: C1 has left the table, put one new object on it
+[python-1] [INFO] [1797312243.996774281] [pbl_mujoco]: feed: B3 put on the table at (0.772, 0.144), 3 still waiting
+[python-1] [INFO] [1797312244.476751561] [pbl_mujoco]: C1_2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312247.210652222] [pbl_forward_pick_sim]: C1 stacked on H1#2 (98% supported, layer 2)
+[forward_pick-5] [INFO] [1797312247.211825155] [pbl_forward_pick_sim]: placed C1 (N) in the pallet at (0.610, 0.335) in 28.8 s
+[forward_pick-5] [INFO] [1797312247.213162013] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312253.611521759] [pbl_forward_pick_sim]: 6/6 objects accepted (3 frames fused)
+[forward_pick-5] [INFO] [1797312259.208114536] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.191) F [fixed]
+[python-1] [INFO] [1797312264.488776779] [pbl_mujoco]: C2 is held by both fingers: attached in MoveIt. True pad gap 59.8 mm, closing axis at 168.1 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312265.348470245] [pbl_forward_pick_sim]: holding C2: finger gap 60 mm (expected 64)
+[forward_pick-5] [INFO] [1797312274.319896799] [pbl_forward_pick_sim]: C2 view 1/1: F
+[forward_pick-5] [INFO] [1797312274.321601865] [pbl_forward_pick_sim]: C2 at (0.676, 0.005) label F (inspection, 14.9 s since the pick started)
+[python-1] [WARN] [1797312279.977912715] [pbl_mujoco]: C2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312280.748569109] [pbl_forward_pick_sim]: REFILL WAIT: F buffer beside the staging area
+[python-1] [INFO] [1797312283.477210631] [pbl_mujoco]: C2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312286.601653387] [pbl_forward_pick_sim]: placed C2 (F) in the F buffer at (0.392, 0.062) in 27.1 s
+[forward_pick-5] [INFO] [1797312294.016240847] [pbl_forward_pick_sim]: 5/5 objects accepted (4 frames fused)
+[forward_pick-5] [INFO] [1797312298.731874357] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.191) F [fixed]
+[python-1] [INFO] [1797312303.980168040] [pbl_mujoco]: B3 is held by both fingers: attached in MoveIt. True pad gap 55.9 mm, closing axis at 90.0 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312304.787838814] [pbl_forward_pick_sim]: holding B3: finger gap 56 mm (expected 58)
+[forward_pick-5] [INFO] [1797312313.871219378] [pbl_forward_pick_sim]: B3 view 1/4: no sticker
+[forward_pick-5] [INFO] [1797312319.246303742] [pbl_forward_pick_sim]: B3 view 2/4: no sticker
+[forward_pick-5] [INFO] [1797312324.427599278] [pbl_forward_pick_sim]: B3 view 3/4: no sticker
+[forward_pick-5] [INFO] [1797312332.729245023] [pbl_forward_pick_sim]: B3 view 4/4: no sticker
+[forward_pick-5] [INFO] [1797312333.877781632] [pbl_forward_pick_sim]: B3 at (0.772, 0.144) label N (no sticker on any face seen, 35.1 s since the pick started)
+[python-1] [WARN] [1797312336.977763477] [pbl_mujoco]: B3 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312340.587581329] [pbl_forward_pick_sim]: REFILL OK: B3 has left the table, put one new object on it
+[python-1] [INFO] [1797312342.491458036] [pbl_mujoco]: feed: B6 put on the table at (0.724, 0.092), 2 still waiting
+[python-1] [INFO] [1797312342.978939926] [pbl_mujoco]: B3 released: back in the MoveIt world
+[python-1] [INFO] [1797312344.492569050] [pbl_mujoco]: feed: C1 put on the table at (0.664, 0.210), 1 still waiting
+[forward_pick-5] [INFO] [1797312346.208005117] [pbl_forward_pick_sim]: B3 stacked on C4#7 (94% supported, layer 2)
+[forward_pick-5] [INFO] [1797312346.212525153] [pbl_forward_pick_sim]: placed B3 (N) in the pallet at (0.401, 0.454) in 47.4 s
+[forward_pick-5] [INFO] [1797312346.217545443] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312353.062111821] [pbl_forward_pick_sim]: 6/6 objects accepted (4 frames fused)
+[forward_pick-5] [INFO] [1797312358.389344671] [pbl_forward_pick_sim]: labels seen before picking: (0.724, 0.092) ? [wrist], (0.770, -0.191) F [fixed], (0.665, 0.209) F [fixed+wrist]
+[python-1] [INFO] [1797312363.484675778] [pbl_mujoco]: B6 is held by both fingers: attached in MoveIt. True pad gap 58.1 mm, closing axis at 0.2 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312364.206082530] [pbl_forward_pick_sim]: holding B6: finger gap 58 mm (expected 60)
+[forward_pick-5] [INFO] [1797312373.444469692] [pbl_forward_pick_sim]: B6 view 1/4: no sticker
+[forward_pick-5] [INFO] [1797312378.721490868] [pbl_forward_pick_sim]: B6 view 2/4: F
+[forward_pick-5] [INFO] [1797312379.848076355] [pbl_forward_pick_sim]: B6 at (0.724, 0.092) label F (inspection, 21.3 s since the pick started)
+[python-1] [WARN] [1797312382.476629767] [pbl_mujoco]: B6 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312387.047845628] [pbl_forward_pick_sim]: REFILL OK: B6 has left the table, put one new object on it
+[python-1] [INFO] [1797312388.978744254] [pbl_mujoco]: feed: H2 put on the table at (0.771, 0.192), 0 still waiting
+[python-1] [INFO] [1797312389.488885007] [pbl_mujoco]: B6 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312392.277127693] [pbl_forward_pick_sim]: B6 stacked on B4#6 (100% supported, layer 2)
+[forward_pick-5] [INFO] [1797312392.278784362] [pbl_forward_pick_sim]: placed B6 (F) in the pallet at (0.540, 0.340) in 33.7 s
+[forward_pick-5] [INFO] [1797312392.280528480] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312398.614191605] [pbl_forward_pick_sim]: 6/6 objects accepted (2 frames fused)
+[forward_pick-5] [INFO] [1797312404.368395511] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.191) F [fixed], (0.664, 0.209) F [fixed+wrist]
+[python-1] [INFO] [1797312408.979826556] [pbl_mujoco]: H2 is held by both fingers: attached in MoveIt. True pad gap 60.2 mm, closing axis at 30.4 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312410.047798628] [pbl_forward_pick_sim]: holding H2: finger gap 60 mm (expected 62)
+[forward_pick-5] [INFO] [1797312420.098562864] [pbl_forward_pick_sim]: H2 view 1/4: no sticker
+[forward_pick-5] [INFO] [1797312425.212178400] [pbl_forward_pick_sim]: H2 view 2/4: no sticker
+[forward_pick-5] [INFO] [1797312430.671066962] [pbl_forward_pick_sim]: H2 view 3/4: no sticker
+[forward_pick-5] [INFO] [1797312441.068593676] [pbl_forward_pick_sim]: H2 view 4/4: no sticker
+[forward_pick-5] [INFO] [1797312442.227611183] [pbl_forward_pick_sim]: H2 at (0.770, 0.191) label N (no sticker on any face seen, 37.7 s since the pick started)
+[python-1] [WARN] [1797312445.481541841] [pbl_mujoco]: H2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312448.993931892] [pbl_forward_pick_sim]: REFILL OK: H2 has left the table, put one new object on it
+[python-1] [INFO] [1797312451.485841420] [pbl_mujoco]: H2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312454.752780044] [pbl_forward_pick_sim]: H2 stacked on C3#1 (100% supported, layer 2)
+[forward_pick-5] [INFO] [1797312454.754078968] [pbl_forward_pick_sim]: placed H2 (N) in the pallet at (0.461, 0.341) in 50.3 s
+[forward_pick-5] [INFO] [1797312454.755598245] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312461.223668078] [pbl_forward_pick_sim]: 5/5 objects accepted (4 frames fused)
+[forward_pick-5] [INFO] [1797312467.146273878] [pbl_forward_pick_sim]: labels seen before picking: (0.771, -0.192) F [fixed], (0.664, 0.209) F [fixed]
+[python-1] [INFO] [1797312472.481430410] [pbl_mujoco]: B2_2 is held by both fingers: attached in MoveIt. True pad gap 39.9 mm, closing axis at 90.0 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312473.349458494] [pbl_forward_pick_sim]: holding B2: finger gap 40 mm (expected 42)
+[forward_pick-5] [INFO] [1797312483.478963317] [pbl_forward_pick_sim]: B2 view 1/4: no sticker
+[forward_pick-5] [INFO] [1797312488.987683887] [pbl_forward_pick_sim]: B2 view 2/4: no sticker
+[forward_pick-5] [INFO] [1797312493.968591566] [pbl_forward_pick_sim]: B2 view 3/4: no sticker
+[forward_pick-5] [INFO] [1797312503.897843051] [pbl_forward_pick_sim]: B2 view 4/4: no sticker
+[forward_pick-5] [INFO] [1797312505.048795045] [pbl_forward_pick_sim]: B2 at (0.571, -0.115) label N (no sticker on any face seen, 37.9 s since the pick started)
+[python-1] [WARN] [1797312509.480534927] [pbl_mujoco]: B2_2 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312511.994953092] [pbl_forward_pick_sim]: REFILL OK: B2 has left the table, put one new object on it
+[python-1] [INFO] [1797312514.981709868] [pbl_mujoco]: B2_2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312518.064945886] [pbl_forward_pick_sim]: B2 stacked on B1#5 (88% supported, layer 2)
+[forward_pick-5] [INFO] [1797312518.066163271] [pbl_forward_pick_sim]: placed B2 (N) in the pallet at (0.500, 0.466) in 50.9 s
+[forward_pick-5] [INFO] [1797312518.067343381] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312524.472778352] [pbl_forward_pick_sim]: 4/4 objects accepted (3 frames fused)
+[forward_pick-5] [INFO] [1797312528.698847222] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.191) F [fixed], (0.664, 0.209) F [fixed+wrist]
+[python-1] [INFO] [1797312533.991632388] [pbl_mujoco]: B5 is held by both fingers: attached in MoveIt. True pad gap 53.9 mm, closing axis at 90.3 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312534.880060273] [pbl_forward_pick_sim]: holding B5: finger gap 54 mm (expected 56)
+[forward_pick-5] [INFO] [1797312544.551230911] [pbl_forward_pick_sim]: B5 view 1/4: no sticker
+[forward_pick-5] [INFO] [1797312549.444781129] [pbl_forward_pick_sim]: B5 view 2/4: no sticker
+[forward_pick-5] [INFO] [1797312554.208067193] [pbl_forward_pick_sim]: B5 view 3/4: no sticker
+[forward_pick-5] [INFO] [1797312564.026879998] [pbl_forward_pick_sim]: B5 view 4/4: no sticker
+[forward_pick-5] [INFO] [1797312565.188187021] [pbl_forward_pick_sim]: B5 at (0.555, 0.182) label N (no sticker on any face seen, 36.5 s since the pick started)
+[python-1] [WARN] [1797312570.479305216] [pbl_mujoco]: B5 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312571.945105705] [pbl_forward_pick_sim]: REFILL OK: B5 has left the table, put one new object on it
+[python-1] [INFO] [1797312573.979470299] [pbl_mujoco]: B5 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312577.153719477] [pbl_forward_pick_sim]: B5 stacked on B3#10 (94% supported, layer 3)
+[forward_pick-5] [INFO] [1797312577.155052857] [pbl_forward_pick_sim]: placed B5 (N) in the pallet at (0.398, 0.453) in 48.4 s
+[forward_pick-5] [INFO] [1797312577.156423364] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312583.518027455] [pbl_forward_pick_sim]: 3/3 objects accepted (4 frames fused)
+[forward_pick-5] [INFO] [1797312588.072584031] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.192) F [fixed], (0.665, 0.209) F [fixed+wrist]
+[python-1] [INFO] [1797312592.980857207] [pbl_mujoco]: C1 is held by both fingers: attached in MoveIt. True pad gap 46.2 mm, closing axis at 63.0 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312593.951780970] [pbl_forward_pick_sim]: holding C1: finger gap 46 mm (expected 50)
+[python-1] [WARN] [1797312599.493925220] [pbl_mujoco]: C1 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312604.170160886] [pbl_forward_pick_sim]: C1 view 1/1: no sticker
+[forward_pick-5] [INFO] [1797312604.171690642] [pbl_forward_pick_sim]: C1 at (0.665, 0.209) label F (table label and forward inspection, 15.8 s since the pick started)
+[forward_pick-5] [INFO] [1797312611.298237339] [pbl_forward_pick_sim]: REFILL OK: C1 has left the table, put one new object on it
+[python-1] [INFO] [1797312613.977209757] [pbl_mujoco]: C1 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312617.373455366] [pbl_forward_pick_sim]: C1 stacked on H1#4 (98% supported, layer 2)
+[forward_pick-5] [INFO] [1797312617.374719611] [pbl_forward_pick_sim]: placed C1 (F) in the pallet at (0.385, 0.335) in 29.0 s
+[forward_pick-5] [INFO] [1797312617.375991229] [pbl_forward_pick_sim]: REFILL WAIT: going back to the table, hands off the table
+[forward_pick-5] [INFO] [1797312623.527332088] [pbl_forward_pick_sim]: 2/2 objects accepted (3 frames fused)
+[forward_pick-5] [INFO] [1797312628.010566706] [pbl_forward_pick_sim]: labels seen before picking: (0.770, -0.191) F [fixed]
+[python-1] [INFO] [1797312633.481006089] [pbl_mujoco]: B2 is held by both fingers: attached in MoveIt. True pad gap 39.9 mm, closing axis at 90.0 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312634.318271868] [pbl_forward_pick_sim]: holding B2: finger gap 40 mm (expected 42)
+[forward_pick-5] [INFO] [1797312643.052391209] [pbl_forward_pick_sim]: B2 view 1/1: no sticker
+[forward_pick-5] [INFO] [1797312643.055464792] [pbl_forward_pick_sim]: B2 at (0.770, -0.191) label F (table label and forward inspection, 15.0 s since the pick started)
+[python-1] [WARN] [1797312648.975570225] [pbl_mujoco]: B2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312649.946588183] [pbl_forward_pick_sim]: REFILL WAIT: F buffer beside the staging area
+[python-1] [INFO] [1797312652.980255853] [pbl_mujoco]: B2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312656.029084054] [pbl_forward_pick_sim]: placed B2 (F) in the F buffer at (0.336, 0.130) in 27.9 s
+[forward_pick-5] [INFO] [1797312663.013532589] [pbl_forward_pick_sim]: 1/1 objects accepted (3 frames fused)
+[python-1] [INFO] [1797312673.981761268] [pbl_mujoco]: B1 is held by both fingers: attached in MoveIt. True pad gap 44.0 mm, closing axis at 90.1 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312675.078346523] [pbl_forward_pick_sim]: holding B1: finger gap 43 mm (expected 45)
+[forward_pick-5] [INFO] [1797312684.253575614] [pbl_forward_pick_sim]: B1 view 1/4: no sticker
+[forward_pick-5] [INFO] [1797312689.017492896] [pbl_forward_pick_sim]: B1 view 2/4: no sticker
+[forward_pick-5] [INFO] [1797312694.166896604] [pbl_forward_pick_sim]: B1 view 3/4: no sticker
+[forward_pick-5] [INFO] [1797312704.297950260] [pbl_forward_pick_sim]: B1 view 4/4: no sticker
+[forward_pick-5] [INFO] [1797312705.465622896] [pbl_forward_pick_sim]: B1 at (0.680, -0.192) label N (no sticker on any face seen, 37.2 s since the pick started)
+[python-1] [WARN] [1797312708.980876310] [pbl_mujoco]: B1 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[forward_pick-5] [INFO] [1797312712.319885237] [pbl_forward_pick_sim]: REFILL OK: B1 has left the table, put one new object on it
+[python-1] [INFO] [1797312714.494817078] [pbl_mujoco]: B1 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312717.686953085] [pbl_forward_pick_sim]: B1 stacked on B2#13 (100% supported, layer 3)
+[forward_pick-5] [INFO] [1797312717.688255984] [pbl_forward_pick_sim]: placed B1 (N) in the pallet at (0.500, 0.467) in 49.4 s
+[forward_pick-5] [INFO] [1797312717.689434335] [pbl_forward_pick_sim]: REFILL WAIT: sorting is over, hands off the table
+[forward_pick-5] [INFO] [1797312717.742818749] [pbl_forward_pick_sim]: loading plan (N largest first low, F largest first low): 2 of 2 fit, planned in 0.1 s: C2:F B2:F
+[forward_pick-5] [INFO] [1797312718.585879708] [pbl_forward_pick_sim]: cross to C2 above the stacks at Z 0.235 m
+[python-1] [INFO] [1797312723.980825977] [pbl_mujoco]: C2 is held by both fingers: attached in MoveIt. True pad gap 60.2 mm, closing axis at 168.5 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312724.974560082] [pbl_forward_pick_sim]: holding C2: finger gap 60 mm (expected 64)
+[python-1] [INFO] [1797312734.031817392] [pbl_mujoco]: C2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312736.722859469] [pbl_forward_pick_sim]: C2 stacked on H2#12 (100% supported, layer 3)
+[forward_pick-5] [INFO] [1797312736.724854420] [pbl_forward_pick_sim]: loaded C2 (F) from the F buffer onto the pallet at (0.462, 0.342, layer 3) in 19.0 s
+[forward_pick-5] [INFO] [1797312737.633317551] [pbl_forward_pick_sim]: cross to B2 above the stacks at Z 0.275 m
+[python-1] [INFO] [1797312744.974193857] [pbl_mujoco]: B2 is held by both fingers: attached in MoveIt. True pad gap 41.2 mm, closing axis at 90.1 deg from the object X axis.
+[forward_pick-5] [INFO] [1797312746.098717635] [pbl_forward_pick_sim]: holding B2: finger gap 40 mm (expected 42)
+[python-1] [INFO] [1797312758.490770528] [pbl_mujoco]: B2 released: back in the MoveIt world
+[forward_pick-5] [INFO] [1797312761.778002848] [pbl_forward_pick_sim]: B2 stacked on B1#16 (88% supported, layer 4)
+[forward_pick-5] [INFO] [1797312761.779326244] [pbl_forward_pick_sim]: loaded B2 (F) from the F buffer onto the pallet at (0.500, 0.466, layer 4) in 25.1 s
+[forward_pick-5] [INFO] [1797312763.917386883] [pbl_forward_pick_sim]: summary
+[forward_pick-5]   on the pallet 18 (7 on the deck, 7 in layer 2, 3 in layer 3, 1 in layer 4): C3:H H1:H C4:H H1:N B1:H B4:N C4:N H3:N C1:N B3:N B6:F H2:N B2:N B5:N C1:F B1:N C2:F B2:F
+[forward_pick-5]   time: sorting 885 s, loading the buffers 46 s, total 931 s
+[forward_pick-5]   pallet check: all 18 objects within 15 mm of their planned place
+[forward_pick-5]   planned joint travel (deg) J1..J6 [1985.7, 2645.2, 3975.5, 7635.3, 975.4, 7063.8], sum 24281.1, max per move [50.0, 59.5, 78.1, 142.2, 63.8, 154.0]
+[forward_pick-5]   time by step: pause 320 s, carry 124 s, forward 79 s, turn 67 s, move 49 s, lower 41 s, retreat 40 s, go 39 s, lift 35 s, descend 27 s, close 18 s, wait detect 16 s, release 13 s, open 12 s

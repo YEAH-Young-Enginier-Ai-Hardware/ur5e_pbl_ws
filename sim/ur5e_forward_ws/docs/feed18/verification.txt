@@ -1,0 +1,20 @@
+UR5e · MuJoCo · seed 13 · feed18
+B1_2  H/H direct   L1 deck   100.00% edge   9.85 tilt  0.04 error  4.09 
+C4_2  N/N direct   L1 deck   100.00% edge   5.04 tilt  0.07 error  3.40 
+C4    H/H direct   L1 deck   100.00% edge   4.92 tilt  0.04 error  2.08 
+H1_2  H/H direct   L1 deck   100.00% edge   7.85 tilt  0.12 error  2.20 
+H1    N/N direct   L1 deck   100.00% edge   4.95 tilt  0.08 error  0.32 
+B4    N/N direct   L1 deck   100.00% edge   5.04 tilt  0.02 error  2.48 
+C3    H/H direct   L1 deck   100.00% edge   5.84 tilt  0.21 error  9.33 
+B2_2  N/N direct   L2 B1_2    87.50% edge  12.73 tilt  0.06 error  3.54 
+B3    N/N direct   L2 C4_2    95.74% edge  16.60 tilt  0.11 error  3.58 
+H3    N/N direct   L2 C4      99.78% edge   6.44 tilt  0.13 error  3.88 
+B1    N/N direct   L3 B2_2    93.33% edge  10.44 tilt  0.05 error  1.45 
+C1_2  N/N direct   L2 H1_2    99.93% edge  10.07 tilt  0.09 error  2.19 
+C1    F/F direct   L2 H1      99.56% edge  10.89 tilt  0.08 error  2.07 
+B5    N/N direct   L3 B3      90.82% edge  11.94 tilt  0.13 error  2.52 
+B6    F/F direct   L2 B4      99.79% edge  10.56 tilt  0.04 error  3.67 
+H2    N/N direct   L2 C3      81.19% edge   8.99 tilt  0.69 error  5.32 
+B2    F/F F buffer L4 B1      87.50% edge  13.18 tilt  0.03 error  2.07 
+C2    F/F F buffer L3 H2      97.16% edge   9.53 tilt  0.75 error  5.24 
+18 inspected (42 views), 18 labelled, 18 on deck and stacks, 0 pending 

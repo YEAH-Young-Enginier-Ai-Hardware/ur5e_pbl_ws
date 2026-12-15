@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>pbl_forward_sim</name>
+  <version>0.1.0</version>
+  <description>MuJoCo-only forward inspection and pallet loading for vertical_compact.</description>
+  <maintainer email="team@example.org">PBL team</maintainer>
+  <license>See bundled licenses</license>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>pbl_cell</exec_depend>
+  <exec_depend>pbl_perception</exec_depend>
+  <exec_depend>pbl_task</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>rqt_image_view</exec_depend>
+  <exec_depend>ur5e_ag95_moveit_config</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

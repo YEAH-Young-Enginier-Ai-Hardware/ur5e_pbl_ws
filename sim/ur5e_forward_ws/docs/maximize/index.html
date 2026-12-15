@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UR5e · 가변 공급 정면 검사와 적재 기록</title>
+<style>
+:root{color-scheme:light;--paper:#f2f5f4;--ink:#162e31;--line:#c5d4d0;--green:#00655a;--muted:#496166}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,"Noto Sans CJK KR",sans-serif;word-break:keep-all;font-variant-numeric:tabular-nums}
+main{width:min(1280px,96%);margin:0 auto;padding:23px 12px 44px}
+header,.bar,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p,figure{margin:0}h1{font-size:clamp(21px,3vw,32px);letter-spacing:-.045em}
+h2{font-size:19px}header p{font-weight:700;color:var(--green);font-size:14px;letter-spacing:.035em}
+header span{color:#834013;border-radius:6px;background:#ffead1;padding:5px 12px;font-weight:600;font-size:14px}
+a{color:var(--green);text-underline-offset:3px}
+button{appearance:none;background:#fff;border:1px solid var(--line);border-radius:7px;font:inherit;color:inherit;cursor:pointer;padding:7px 14px}
+button:hover{border-color:var(--green)}button:focus-visible,a:focus-visible{outline:3px solid #e28b1b;outline-offset:2px}
+button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:white}
+#summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;border-block:1px solid var(--line);padding:13px 0;margin:18px 0}
+#summary span{color:var(--muted);font-size:14px}#summary strong{font-size:21px;display:block;color:var(--ink)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:20px}
+figure{background:#132729;color:white;overflow:hidden;border-radius:11px}
+#photo{width:100%;aspect-ratio:16/9;display:block;object-fit:contain}
+figcaption{padding:14px 19px;border-top:1px solid #3d5352;min-height:90px}
+figcaption p{color:#d0e1e0;margin-top:4px;font-size:15px}
+nav{display:flex;gap:7px;flex-wrap:wrap}#angles{margin:12px 0;align-items:center}
+aside h2{margin-bottom:6px}aside p, small, footer{font-size:14px;color:var(--muted)}
+#objects{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:13px 0}
+#objects button{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:8px;font-weight:600;font-size:15px}
+i{font:700 13px/23px system-ui;display:inline-block;text-align:center;min-width:23px;border-radius:5px}
+.H{background:#ffdead;color:#713700}.N{background:#d9eeee;color:#134a53}.F{background:#ffd4cd;color:#8d2c26}
+#help{margin-top:14px}details{background:white;border:1px solid var(--line);border-radius:9px;margin-top:20px}
+summary{padding:12px 18px;cursor:pointer;font-weight:700}.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}
+th,td{border-top:1px solid #dce3e0;padding:8px 12px;text-align:right}
+th:first-child,td:first-child,td:nth-child(3){text-align:left}
+th{background:#e5eeeb}footer{margin-top:18px;align-items:flex-start}
+footer p{max-width:785px}footer nav{gap:14px}
+@media(max-width:960px){.split{grid-template-columns:1fr}#objects{grid-template-columns:repeat(6,1fr)}}
+@media(max-width:640px){main{padding:14px 6px}#summary{grid-template-columns:1fr 1fr;margin:12px 0}#objects{grid-template-columns:repeat(3,1fr)}button{font-size:14px;padding:7px 10px}figcaption{padding:12px}h2{font-size:17px}#angles{gap:6px}}
+#order{background:#fff;border:1px solid var(--line);border-radius:10px;margin:22px 0;padding:18px}
+.orderBody{display:grid;grid-template-columns:minmax(300px,1fr) 1fr;gap:22px;align-items:center}
+[hidden]{display:none!important}
+#map{display:block;width:100%;max-height:390px}
+#stages{justify-content:center;margin:10px 0 4px}
+#stagePic{width:100%;height:auto;display:block;border-radius:8px}
+#stageNote{display:block;margin-top:5px;text-align:center}
+#stage{min-height:350px;display:flex;flex-direction:column;justify-content:center}
+@media(max-width:640px){#stage{min-height:0}#stages button{padding:7px 9px;font-size:14px}}
+#order p{font-size:15px;color:var(--muted);margin:9px 0}
+#order .step{font-weight:700;font-size:21px;color:var(--green)}
+#order .controls{display:flex;align-items:center;gap:10px}
+#order input{width:100%;accent-color:var(--green)}
+#order .controls button{flex-shrink:0}
+#order button:disabled{opacity:.4;cursor:default}
+#routeInfo{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+#routeInfo span{font-size:13px;border:1px solid var(--line);border-radius:7px;padding:9px;color:var(--muted)}
+#routeInfo b{font-size:18px;display:block;color:var(--ink)}
+#notice{font-size:15px;font-weight:600;margin:4px 0 20px}
+#notice.fail{color:#9b3518}
+#runNotes{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:17px}
+#runNotes section{background:#e7efeb;padding:18px;border-radius:10px}
+#runNotes p{font-size:15px;margin:8px 0 0}
+#map polygon{stroke:#fff;stroke-width:1.4}
+#map polygon.hot{stroke:#142c35;stroke-width:2.3}
+#previews .picked{background:#dcf3eb;font-weight:700}
+#previews .rejected{color:#95421b}
+#order .compare{margin-top:13px;font-size:14px}
+#order .compare b{color:var(--green)}
+.distWrap{display:grid;grid-template-columns:64px minmax(0,1fr);margin:5px 0 15px}
+.distCaption{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;margin-top:16px;color:var(--muted);font-size:14px}
+.distCaption b{color:var(--ink);font-size:15px}
+#radii{overflow-x:auto;display:flex;gap:2px;padding:0 2px}
+#radii button{flex:1 0 28px;min-width:28px;border:0;min-height:140px;border-radius:4px;padding:0;background:transparent;color:#3c5352;font-size:12px;position:relative}
+#radii button:hover,#radii button[aria-pressed="true"]{background:#e1eeeb;color:#005449;font-weight:700}
+#radii button:focus-visible{outline-offset:-3px}
+#radii button b{position:absolute;bottom:4px;left:0;right:0}
+#radii button span{position:absolute;inset:9px 0 30px;background:linear-gradient(to bottom,#d4dedc 1px,transparent 1px 50%,#d4dedc 50%,#d4dedc calc(50% + 1px),transparent calc(50% + 1px) calc(100% - 1px),#d4dedc calc(100% - 1px))}
+#radii button span:before{content:"";position:absolute;left:50%;bottom:0;width:2px;background:#c4d8d4;height:var(--radius)}
+#radii button span:after,#radii button span em,.distCaption i{display:inline-block;width:10px;height:10px;min-width:0;border-radius:50%;background:var(--green)}
+#radii button span:after,#radii button span em{content:"";position:absolute;left:50%;bottom:var(--radius);transform:translate(-50%,50%)}
+#radii button[aria-pressed="true"] span:after{box-shadow:0 0 0 2px white,0 0 0 4px #00655a}
+#radii button span em,.distCaption i.alt{width:13px;height:13px;background:#fff8ec;border:2px solid #a94800;bottom:var(--far)}
+.distLabels{position:relative;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;white-space:nowrap;color:var(--muted);font-size:12px;height:120px;padding-right:7px}
+#order .scroll{border:1px solid var(--line);border-radius:8px}
+#order td:first-child{min-width:76px}
+#map text{font:700 9px system-ui,sans-serif;fill:#163437;pointer-events:none}
+#map text.hint{font-size:9.4px;fill:#536b6d}
+#map text.invert{fill:white}
+@media(max-width:800px){.orderBody,#runNotes{grid-template-columns:1fr}#order{padding:12px}.orderBody{gap:8px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><p id="experiment">UR5e · AG95 · MuJoCo</p><h1>수직 파지와 정면 검사 후 팔레트 적재</h1></div>
+<span>시뮬레이션 전용 · 손목 보호 범위 확장</span>
+</header>
+<div id="summary" aria-label="검증 결과"></div>
+<p id="notice" role="status"></p>
+<div class="split">
+<section>
+<figure>
+<a id="full" href="pallet.png" target="_blank" rel="noopener" title="원본 크기로 열기"><img id="photo" src="pallet.png" alt="최종 팔레트" width="1280" height="720" style="height:auto"></a>
+<figcaption aria-live="polite"><h2 id="title">최종 팔레트</h2><p id="caption"></p></figcaption>
+</figure>
+<nav id="angles" aria-label="화면 선택"></nav>
+<small>사진을 누르면 원본 크기로 볼 수 있습니다. ← → 키로 화면을 넘길 수 있습니다.</small>
+</section>
+<aside>
+<h2>물체별 검사 사진</h2>
+<p>처음 검사한 순서입니다. 같은 규격은 뒤에 붙은 번호로 구분합니다.</p>
+<nav id="objects" aria-label="물체 선택"></nav>
+<p><i class="H">H</i> 바닥 적재　<i class="N">N</i> 일반　<i class="F">F</i> 위에 적재 금지</p>
+<p id="help">고정카메라로 옆면과 밑면을 함께 봅니다. 윗면은 파지 전 영상에서 확인합니다. H 또는 F가 확인되면 추가 회전을 멈춥니다.</p>
+</aside>
+</div>
+<section id="order">
+<h2>로봇 베이스에서 먼 자리부터 쌓았을까?</h2>
+<p>슬라이더를 옮기면 적재한 순서대로 물체가 보입니다. 반경은 베이스 중심에서 목표까지의 수평거리입니다. 도형은 최종 자세를 위에서 투영했습니다.</p>
+<div class="orderBody">
+<div id="stage">
+<div id="drawing"><svg id="map" viewBox="-9 -15 318 237" role="img" aria-label="팔레트 위 물체 배치와 적재 순서"></svg></div>
+<a id="stageLink" target="_blank" rel="noopener" hidden><img id="stagePic" width="960" height="540" alt="적재 당시 작업대"></a>
+<nav id="stages" aria-label="적재 순간 선택">
+<button id="showMap" type="button">위에서 보기</button>
+<button id="showRelease" type="button">놓는 순간</button>
+<button id="showAfter" type="button">놓은 뒤</button>
+</nav>
+<small id="stageNote"></small>
+</div>
+<div>
+<p id="step" class="step" aria-live="polite"></p>
+<div class="controls"><button id="prev" type="button">이전</button><input type="range" id="progress" aria-label="적재 순번" min="1" step="1"><button id="next" type="button">다음</button></div>
+<div id="routeInfo"></div>
+<button id="inspect" type="button">이 물체 검사 사진 보기</button>
+<p id="chosenDistance"></p><p id="orderText"></p>
+<p id="orderCheck"></p>
+<small>다른 순서와 비교할 때는 각 물체의 최종 위치와 받침 관계를 유지했습니다. 공급 순서와 이동 경로 전체를 다시 시뮬레이션한 결과는 아닙니다.</small>
+</div></div>
+<div class="distCaption"><b>적재 순서별 거리</b><span><i></i> 실제 선택</span><span><i class="alt"></i> 더 먼 곳도 가능했던 경우</span></div>
+<div class="distWrap">
+<div class="distLabels" id="ticks"></div>
+<div id="radii" role="group" aria-label="순번을 눌러 해당 적재 단계 보기"></div>
+</div>
+<p class="compare"><b id="candidateTitle"></b>　같은 물체를 놓기 전 계산한 후보입니다. 이송과 하강은 계획상 소요 시간이고, 탐색은 경로를 계산하는 데 걸린 시간입니다.</p>
+<div class="scroll"><table>
+<thead><tr><th>판정</th><th>X · Y (mm)</th><th>반경</th><th>층</th><th>전체 관절 이동</th><th>손목 6축 이동</th><th>이송</th><th>하강</th><th>탐색</th></tr></thead>
+<tbody id="previews"></tbody>
+</table></div>
+</section>
+<div id="runNotes">
+<section><h2>이송 경로와 대기</h2><p id="routes"></p><p id="waits"></p></section>
+<section><h2>최종 적재 검사</h2><p id="quality"></p><p id="offsets" hidden></p><p id="left"></p></section>
+</div>
+<details open><summary>경로 계산과 촬영에 얼마나 걸렸을까?</summary>
+<div class="scroll"><table>
+<thead><tr><th>측정 구간</th><th>횟수</th><th>누적 시간</th><th>한 번에 걸린 최장 시간</th></tr></thead>
+<tbody id="timing"></tbody>
+</table></div>
+<small style="display:block;padding:9px 14px">공급대 촬영은 팔이 정지한 뒤 인식·판독까지의 시간입니다. 이동과 촬영 준비 등 전체 작업 시간 중 일부 구간을 비교합니다.</small>
+</details>
+<details open><summary>팔레트 위치와 수직 하강</summary>
+<div style="padding:0 18px 16px"><p id="palletLocation"></p><p id="reach"></p><p id="motion"></p></div>
+</details>
+<details><summary>물체별 판독과 최종 위치</summary>
+<div class="scroll"><table>
+<thead><tr><th>물체</th><th>판독</th><th>스티커 위치</th><th>사진</th><th>경로</th><th>층</th><th>받침</th><th>지지 면적</th><th>중심 오차</th><th>기울기</th><th>가장자리 여유</th></tr></thead>
+<tbody id="records"></tbody>
+</table></div></details>
+<footer><p>검사 사진은 실행 중 고정카메라가 발행한 RGB 영상입니다. 팔레트와 단계별 작업대 화면은 기록된 물체 좌표와 관절 상태로 MuJoCo에서 다시 그렸습니다. 라벨 판독은 시뮬레이터의 검출 정보와 깊이를 사용합니다.</p>
+<nav><a href="results.csv">적재 좌표</a><a href="routes.csv">경로별 시간</a>
+<a href="layouts.csv">팔레트 후보 31곳</a><a id="reachFile" hidden>진입 높이별 도달성</a><a href="orders.csv">순서 비교</a>
+<a href="approaches.csv">수직 하강</a><a href="settle.csv">안정성</a><a id="offsetLink" hidden>3 mm 이동 가정</a>
+<a href="summary.json">검증 수치</a><a id="pendingLink" hidden>미적재 목록</a></nav>
+</footer>
+</main>
+<script src="data.js"></script>
+<script src="gallery.js"></script>
+</body></html>

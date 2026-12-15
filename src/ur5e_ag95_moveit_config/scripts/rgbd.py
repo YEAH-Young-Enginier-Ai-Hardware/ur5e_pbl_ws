@@ -4,7 +4,9 @@ While someone subscribes, it also publishes YOLO-like 2D boxes made from the
 segmentation (``/pbl/detections_2d``, same stamp as the depth frame).
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import math
+import os
 
 import mujoco
 import numpy as np
@@ -33,6 +35,15 @@ class RgbdCamera:
         self.node = node
         self.model = model
         self.data = data
+        self._worker = self._pending = None
+        # Software EGL can spend over a second rendering a frame. Keep MoveIt
+        # joint feedback on time. One snapshot per camera, no backlog. The
+        # worker owns its GL context from construction through close().
+        if (os.getenv('MUJOCO_GL', '').lower() == 'egl'
+                and os.getenv('LIBGL_ALWAYS_SOFTWARE', '').lower() in ('1', 'true')):
+            self._live = data
+            self.data = mujoco.MjData(model)
+            self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix=camera_name)
         self.camera_name = camera_name
         self.frame = frame
         camera = model.camera(camera_name)
@@ -76,6 +87,16 @@ class RgbdCamera:
         self.tf.sendTransform(transform)
 
     def publish(self, stamp):
+        if self._worker is None:
+            return self._publish_frame(stamp)
+        if self._pending is not None:
+            if not self._pending.done():
+                return
+            self._pending.result()  # propagate renderer failures to the bridge
+        mujoco.mj_copyData(self.data, self.model, self._live)
+        self._pending = self._worker.submit(self._publish_frame, stamp)
+
+    def _publish_frame(self, stamp):
         header = Header(stamp=stamp, frame_id=self.frame)
         self.info.header = header
         for publisher in self.info_publishers:
@@ -94,11 +115,12 @@ class RgbdCamera:
         if wants_color:
             self.renderer.disable_depth_rendering()
             self.send(self.color, header, 'rgb8', self.width * 3, self.renderer.render())
-        if wants_boxes:
-            # Depth too, to drop sticker pixels the segmentation shows through the pads.
+        if wants_boxes or wants_depth:
+            # Use the same depth frame for pad occlusion and the aligned depth topic.
             self.renderer.enable_depth_rendering()
-            box_depth = self.renderer.render()
+            meters = self.renderer.render()
             self.renderer.disable_depth_rendering()
+        if wants_boxes:
             cam = self.model.camera(self.camera_name).id
             forward = -self.data.cam_xmat[cam].reshape(3, 3)[:, 2]   # MuJoCo cameras look along -Z
             geom_depth = (self.data.geom_xpos - self.data.cam_xpos[cam]) @ forward
@@ -119,11 +141,9 @@ class RgbdCamera:
                                                throttle_duration_sec=10.)
             else:
                 found = self.detector.detect(segmentation, self.rng, BOX_JITTER_PX,
-                                             depth=box_depth, geom_depth=geom_depth)
+                                             depth=meters, geom_depth=geom_depth)
                 self.boxes.publish(self.detections(header, found))
         if wants_depth:
-            self.renderer.enable_depth_rendering()
-            meters = self.renderer.render()
             valid = np.isfinite(meters) & (meters > 0) & (meters < 65.535)
             depth_mm = np.zeros(meters.shape, dtype='<u2')
             depth_mm[valid] = np.rint(meters[valid] * 1000).astype('<u2')
@@ -152,5 +172,11 @@ class RgbdCamera:
         ))
 
     def close(self):
+        if self._worker is None:
+            return self._close_renderer()
+        with self._worker:
+            self._worker.submit(self._close_renderer).result()
+
+    def _close_renderer(self):
         if self.renderer is not None:
             self.renderer.close()

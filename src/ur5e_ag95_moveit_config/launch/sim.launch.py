@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 
 import yaml
-from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS, VERTICAL_POSES
+from pbl_cell.cell_layouts import COMPACT_LAYOUTS, FRONT_INSPECTION_CENTRE, LAYOUTS, VERTICAL_POSES
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, SetEnvironmentVariable
@@ -105,6 +105,8 @@ def start(context):
         actions.append(Node(package='pbl_perception', executable='object_estimator', output='screen',
                             parameters=[{'sim_depth_noise': noise, 'detector': detector,
                                          'debug_image': camera_view,
+                                         **({'front_zoom_point': list(FRONT_INSPECTION_CENTRE)}
+                                            if layout in COMPACT_LAYOUTS else {}),
                                          'split_merged_tops': layout in COMPACT_LAYOUTS,
                                          'workspace': [x0 - .02, x1 + .02, y0 - .02, y1 + .02]}]))
         if camera_view:

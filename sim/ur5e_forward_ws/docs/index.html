@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>UR5e 정면 검사와 적재 기록</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f6;color:#18292d;font:16px/1.55 system-ui,"Noto Sans CJK KR",sans-serif;word-break:keep-all}
+main{max-width:1180px;margin:auto;padding:3vh 24px}header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1,h2,p,figure{margin:0}h1{font-size:clamp(22px,3vw,30px);letter-spacing:-.04em}h2{font-size:21px}
+button,a{color:inherit}button{font:inherit;border:1px solid #ced8da;background:white;border-radius:7px;cursor:pointer;padding:.52em .85em}
+button:hover{border-color:#007363}button[aria-pressed=true]{color:white;background:#00685e;border-color:#00685e}
+small,footer{color:#485d61;font-size:14px}.tag{font-size:14px;color:#8c3a09;background:#ffebd7;padding:6px 12px;border-radius:6px}
+nav{justify-content:flex-start;gap:6px;margin:20px 0 12px}figure{background:#122127;border-radius:12px;overflow:hidden;color:white}
+#photo{display:block;width:100%;height:min(56vh,630px);object-fit:contain}
+figcaption{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 20px;border-top:1px solid #34464b}
+figcaption p{color:#c3d4d7;font-size:15px}#counter{min-width:55px;text-align:right;color:#87dfcf;font-variant-numeric:tabular-nums}
+#steps{margin:12px 0 18px}footer a{color:#00685e}footer{border-top:1px solid #d2dcdf;padding-top:14px}
+@media(max-width:650px){main{padding:15px 12px}#photo{height:auto;aspect-ratio:16/9}button{padding:.45em .65em}figcaption{padding:12px}h2{font-size:18px}}
+</style>
+<main>
+<header><div><small>MuJoCo · UR5e + AG95 · 2026.12.14</small><h1>정면 검사와 팔레트 적재</h1></div><span class="tag">시뮬레이션 전용 · 프로젝트 케이블 제한 초과</span></header>
+<nav id="parts" aria-label="검사 대상"></nav>
+<figure><a id="full" href="seed13/B4.png"><img id="photo" src="seed13/B4.png" alt="B4의 고정카메라 화면"></a>
+<figcaption aria-live="polite"><div><h2 id="title"></h2><p id="caption"></p></div><span id="counter"></span></figcaption></figure>
+<nav id="steps" aria-label="촬영 방향"></nav>
+<footer><span>← → 키로 화면 이동 · 이미지를 누르면 원본 크기로 열립니다.</span><a href="seed13/verification.txt">시드 13 검증 기록</a><a href="seed328/verification.txt">시드 328 검증 기록</a></footer>
+</main>
+<script>
+const find = id => document.getElementById(id)
+const angles = ['0°','−90°','−180°','+90°']
+function inspection(code,label,count,explanation) {
+  return {name:code+' · '+label, heading:'시드 13 · '+code+' 정면 검사', text:explanation,
+    frames:angles.slice(0,count).map((angle,i)=>['J6 '+angle,'seed13/'+code+(i?'-view-'+(i+1):'')+'.png'])}
+}
+const cases = [
+  inspection('B6','N',4,'옆면과 밑면에서 라벨을 찾지 못해 N 버퍼를 거쳐 적재했습니다.'),
+  inspection('C1','F',1,'집기 전 윗면에서 읽은 파손 주의 표시를 유지해 F 버퍼를 거쳐 마지막에 적재했습니다.'),
+  inspection('B4','N',4,'네 방향에서 검사했습니다. 위쪽에 옆면, 아래쪽에 밑면이 보입니다.'),
+  inspection('C2','H',1,'밑면의 중량물 표시를 읽고 팔레트에 먼저 놓았습니다.'),
+  inspection('B2','N',4,'네 방향에서 라벨이 없음을 확인한 후 N 버퍼를 거쳐 적재했습니다.'),
+  {name:'팔레트',heading:'시드 13 · 5개 적재 완료',text:'팔레트와 작업대는 최종 위치 기록을 이용한 MuJoCo 재현 화면입니다. 고정카메라는 시뮬레이션에서 받은 원본입니다.',
+    frames:[['팔레트','seed13/pallet.png'],['작업대 전체','seed13/cell.png'],['고정카메라','seed13/mast-final.png']]},
+  {name:'옆면 H 예시',heading:'시드 328 · B6 옆면 검사',text:'세 번째 화면에서 중량물 표시를 읽어 네 번째 촬영을 생략하고 바로 적재했습니다.',
+    frames:[['J6 0°','seed328/B6-first.png'],['J6 −90°','seed328/B6-second.png'],['J6 −180°','seed328/B6-side.png']]}
+]
+let part=2, step=0
+function controls(parent,names,current,choose){
+ const bar=find(parent)
+ bar.replaceChildren(...names.map((label,i)=>{
+   const b=document.createElement('button')
+   b.type='button'
+   b.textContent=label
+   b.setAttribute('aria-pressed',String(i===current))
+   b.onclick=()=>{choose(i);bar.children[i].focus({preventScroll:true})}
+   return b
+ }))
+}
+function show(p,i){
+ part=p
+ step=i
+ const item=cases[p], [view,src]=item.frames[i]
+ find('full').href=src
+ find('photo').src=src
+ find('photo').alt=item.heading+' '+view
+ find('title').textContent=item.heading+' · '+view
+ find('caption').textContent=item.text
+ find('counter').textContent=(i+1)+' / '+item.frames.length
+ controls('parts',cases.map(it=>it.name),p,n=>show(n,0))
+ controls('steps',item.frames.map(it=>it[0]),i,n=>show(part,n))
+}
+document.addEventListener('keydown',ev=>{
+ const n=cases[part].frames.length
+ if(ev.key==='ArrowRight'||ev.key==='ArrowLeft'){
+   ev.preventDefault()
+   show(part,(step+(ev.key==='ArrowRight'?1:n-1))%n)
+   find('steps').children[step].focus({preventScroll:true})
+ }
+})
+show(part,step)
+</script>
+</html>

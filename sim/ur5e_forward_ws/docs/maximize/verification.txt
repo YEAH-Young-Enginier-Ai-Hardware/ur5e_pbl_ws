@@ -1,0 +1,190 @@
+B1_2  H/H direct   L1 deck   100.00% edge   9.28 tilt  0.08 error  4.50 
+C4    H/H direct   L1 deck   100.00% edge   4.89 tilt  0.10 error  2.34 
+C4_3  H/H direct   L1 deck   100.00% edge   5.19 tilt  0.12 error  3.70 
+H1_2  H/H direct   L1 deck   100.00% edge   7.67 tilt  0.22 error  2.29 
+B4    N/N direct   L1 deck   100.00% edge   4.67 tilt  0.02 error  2.45 
+C1_3  H/H direct   L1 deck   100.00% edge  11.25 tilt  0.02 error  2.31 
+C3    H/H direct   L1 deck   100.00% edge   5.88 tilt  0.08 error 10.60 
+B2_2  N/N direct   L2 B1_2    86.59% edge  12.52 tilt  0.26 error  3.79 
+C4_2  N/N direct   L2 C4      99.74% edge   5.05 tilt  0.18 error  2.76 
+B4_2  N/N direct   L2 C4_3    95.14% edge  13.73 tilt  0.34 error  2.76 
+B1    N/N direct   L3 B2_2    93.31% edge   9.91 tilt  0.34 error  1.46 
+H1    N/N direct   L2 H1_2    96.41% edge   5.88 tilt  0.43 error  3.96 
+B6    F/F direct   L2 B4      99.99% edge  10.57 tilt  0.05 error  2.62 
+H3    N/N direct   L3 C4_2    99.95% edge   6.70 tilt  0.35 error  4.04 
+H2    N/N direct   L2 C3      98.90% edge   8.48 tilt  0.14 error  3.10 
+C4_4  N/N direct   L3 B4_2    81.81% edge   4.71 tilt  1.12 error  4.62 
+B2    F/F F buffer L4 B1      87.16% edge  12.21 tilt  0.47 error  5.97 
+C1_2  N/N direct   L3 H1      96.45% edge   6.58 tilt  0.39 error  3.37 
+C1    F/F F buffer L3 H2     100.00% edge  14.55 tilt  0.14 error  2.83 
+B3    N/N direct   L4 H3      86.13% edge   9.46 tilt  0.40 error  4.16 
+B6_2  N/N direct   L4 C4_4    98.97% edge  14.97 tilt  1.66 error  4.13 
+B3_2  N/N direct   L5 B3      93.67% edge   4.96 tilt  0.42 error  4.05 
+C2    F/F F buffer L5 B6_2    91.93% edge  17.56 tilt  1.62 error  8.31 
+B5    N/N direct   L6 B3_2    92.48% edge   6.67 tilt  0.30 error  3.94 
+B5_3  N/N direct   L7 B5      96.32% edge   4.88 tilt  0.30 error  5.33 
+Other objects B5_2@supply H1_3@supply C3_2@supply B3_3@supply C4_5@supply
+25 bodies, 10.00 s, peak centre drift 2.143 mm, max tilt 1.668 deg
+126695 samples, 63 images, max deviation from forward 2.490 deg
+min J4/J6 deg [-230.116 -180.   ] off branch 0
+supply 29 max lateral mm, tilt deg 4.079 0.2
+pallet 25 max lateral mm, tilt deg 0.995 0.311
+buffer 6 max lateral mm, tilt deg 0.99 0.201
+{
+  "distance_choices": 16,
+  "farthest_selected": 11,
+  "farther_extra_joint_deg": 135.07,
+  "farther_extra_move_s": 1.89,
+  "searches": 29,
+  "checked": 54,
+  "rejected": 4,
+  "no_route": 1,
+  "transfers": 29,
+  "unable": 1,
+  "with_fallback": 0,
+  "longest_search_ms": 641.9,
+  "average_search_ms": 297.45,
+  "grouped_ms": 8626.0,
+  "rejected_slow": 1,
+  "slowest_rejected_s": 8.0,
+  "grasp_limits": 0,
+  "occlusion_skips": 7,
+  "early_buffer_attempts": 1,
+  "buffer_preflight_stops": 0,
+  "buffer_returns": 0,
+  "alternatives": 1,
+  "budget_hits": 0,
+  "mean_ms": 297.45,
+  "max_ms": 641.9,
+  "total_ms": 8626.0,
+  "joint_plans": 31,
+  "joint_max_s": 0.176,
+  "joint_sum_s": 3.11,
+  "held_s": 202.09,
+  "held_count": 63,
+  "held_max_s": 4.438,
+  "camera_at_table_s": 128.58,
+  "scans": 28,
+  "table_max_s": 5.62,
+  "scans_incl_return_s": 187.94,
+  "joint_replans": 0,
+  "max_carry_s": 7.686,
+  "max_wrist_deg": 101.16,
+  "max_excess_deg": 114.11,
+  "approach_reach": {
+    "auto": {
+      "reached": 25,
+      "tested": 25,
+      "outside_steps": [],
+      "min_elbow_deg": 39.57
+    },
+    "original": {
+      "reached": 22,
+      "tested": 25,
+      "outside_steps": [
+        21,
+        22,
+        23
+      ],
+      "min_elbow_deg": 30.04
+    }
+  },
+  "layout_comparison": {
+    "samples": 84,
+    "reached": 84,
+    "original": 79,
+    "max_height_mm": 465
+  },
+  "short_approaches": 1,
+  "tool_check": {
+    "samples": 126695,
+    "contacts": {}
+  },
+  "grasp_warnings": 27,
+  "moved_unheld": [],
+  "peak_height_mm": 376.51,
+  "min_support_pct": 81.81,
+  "min_edge_mm": 4.67,
+  "max_error_mm": 10.6,
+  "seed": 13,
+  "limit": 30,
+  "pallet": [
+    0.19,
+    0.49,
+    0.3,
+    0.5
+  ],
+  "check_tool": true,
+  "on_pallet": 25,
+  "valid": 25,
+  "arrived": 30,
+  "inspected": 27,
+  "images": 63,
+  "classified": 27,
+  "pending": 5,
+  "correct": 27,
+  "layers": {
+    "1": 7,
+    "2": 6,
+    "3": 5,
+    "4": 3,
+    "5": 2,
+    "6": 1,
+    "7": 1
+  },
+  "labels": {
+    "H": 6,
+    "N": 15,
+    "F": 4
+  },
+  "remainder": {
+    "supply": 5
+  },
+  "seconds": 1263,
+  "errors": [],
+  "motion": {
+    "samples": 126695,
+    "images": 63,
+    "max_forward_deg": 2.49,
+    "min_j4_deg": -230.116,
+    "min_j6_deg": -180.0,
+    "off_branch": 0,
+    "supply": {
+      "count": 29,
+      "lateral_mm": 4.079,
+      "tilt_deg": 0.2
+    },
+    "pallet": {
+      "count": 25,
+      "lateral_mm": 0.995,
+      "tilt_deg": 0.311
+    },
+    "buffer": {
+      "count": 6,
+      "lateral_mm": 0.99,
+      "tilt_deg": 0.201
+    }
+  },
+  "settle": {
+    "seconds": 10.0,
+    "drift_mm": 2.1426,
+    "tilt_deg": 1.6677
+  },
+  "offsets": {
+    "distance_mm": 3,
+    "worst": {
+      "name": "C4_4",
+      "on": "B4_2",
+      "observed_pct": 81.81,
+      "x_minus": 82.44,
+      "x_plus": 79.98,
+      "y_minus": 82.3,
+      "y_plus": 80.14,
+      "lowest_pct": 79.98,
+      "direction": "x_plus"
+    },
+    "below_80": [
+      "C4_4"
+    ]
+  }
+}

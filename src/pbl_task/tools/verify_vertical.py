@@ -121,10 +121,17 @@ def read_stickers(model, data, cam, detections, depth, held, check_edges=True):
     return LabelCamera.labels_of(LabelCamera.locate(camera, boxes, image, check_edges=check_edges), held)
 
 
-def inspection_target():
+def inspection_target(square=False):
+    if square:
+        return np.array(pd.FRONT_INSPECTION_CENTRE), reach.rot_rpy(
+            0., -np.radians(pd.FRONT_TILT), np.radians(pd.FRONT_AZIMUTH))
     centre, tilt = pd.PickDemo.INSPECTION_POSES[scene.CELL_LAYOUT]
     b = np.radians(pd.PickDemo.VERTICAL_AZIMUTH)
     return np.array(centre), reach.rot_rpy(0., -np.radians(tilt), b)
+
+
+def inspection_views(code, count, square):
+    return pd.front_views(count, 0.) if square else pd.vertical_views(count, 0., code=code)
 
 
 def grasp_parameters(item):
@@ -203,19 +210,19 @@ def image_detections(renderer, detector, m, data, cam):
     return depth, seg, found
 
 
-def check_occlusion():
+def check_occlusion(square=False):
     """Replay the B3/B2 overlap recorded during the seed 7 refill trial."""
     m = model([('B2_2', 'B2', ('top',)), ('B3', 'B3', None)])
     data = mj.MjData(m)
     detector = SegmentationDetector(m)
     cam = m.camera(scene.FRONT_CAMERA).id
-    centre, t = inspection_target()
+    centre, t = inspection_target(square)
     item = CATALOG['B3']
     gap, up = grasp_parameters(item)
     data.joint('B2_2_free').qpos[:] = [.5760374, .325831, .0473922, -.0003799, 0., 0., .9999999]
     tested = ghosts = 0
     with mj.Renderer(m, height=720, width=1280) as renderer:
-        for yaw in pd.vertical_views(3, 0., code='B3'):
+        for yaw in inspection_views('B3', pd.views_after_top('B3', square), square):
             r = t @ pd.down(yaw)
             tcp = centre + t[:, 2]*up
             data.qpos[:6] = vertical_ik(tcp, r[:, 0], r[:, 1])
@@ -234,7 +241,7 @@ def check_occlusion():
     print(f'Background sticker assigned to B3: {ghosts}/{tested} before, 0/{tested} with edge check')
 
 
-def check_camera(output, all_faces=False, corner=None):
+def check_camera(output, all_faces=False, corner=None, square=False):
     # The top is read while standing. The team attaches stickers only to flat
     # faces (no cylindrical walls). Names are unique for the repeated bodies.
     if all_faces:
@@ -248,14 +255,15 @@ def check_camera(output, all_faces=False, corner=None):
             m.geom(name+'_sticker').pos[:] += sticker_offset(code, face, corner)
     data = mj.MjData(m)
     detector = SegmentationDetector(m)
-    centre, t = inspection_target()
+    centre, t = inspection_target(square)
     cam = m.camera(scene.FRONT_CAMERA).id
     pixels, confirmed = [], 0
     with mj.Renderer(m, height=720, width=1280) as renderer:
         for i, (name, code, face) in enumerate(fixtures):
             item = CATALOG[code]
             gap, up = grasp_parameters(item)
-            angles = pd.vertical_views(pd.views_after_top(code) if all_faces else 2, 0., code=code)
+            count = pd.views_after_top(code, square) if all_faces else 2
+            angles = inspection_views(code, count, square)
             readings = []
             for view, yaw in enumerate(angles):
                 mj.mj_resetData(m, data)
@@ -302,11 +310,8 @@ def check_camera(output, all_faces=False, corner=None):
     return confirmed, len(fixtures)
 
 
-def check_calibrated(snapshot):
+def check_calibrated(snapshot, square=False):
     """Offline reach and corner projection with the calibrated URDF. No drivers."""
-    import yaml
-    from scipy.spatial.transform import Rotation
-
     root = SRC / 'ur5e_ag95_moveit_config'
     config = root / 'config/real'
     xml = subprocess.check_output(['xacro', str(root/'urdf/ur5e_ag95_real.urdf.xacro'),
@@ -336,16 +341,21 @@ def check_calibrated(snapshot):
                 q[5] += flip
                 usage.append(fraction(pd.down(yaw+flip), np.array([x, y, z]), q))
             print(f'Calibrated {name}: {len(usage)} poses, peak cable fraction {max(usage):.3f}')
-        centre, t = inspection_target()
+        centre, t = inspection_target(square)
         usage = []
         for code, item in CATALOG.items():
             _, up = grasp_parameters(item)
             tcp = centre + t[:, 2]*up
             for count in range(1, 5):
-                for yaw in pd.vertical_views(count, 0., code=code):
+                for yaw in inspection_views(code, count, square):
                     r = t @ pd.down(yaw)
                     usage.append(fraction(r, tcp, vertical_ik(tcp, r[:, 0], r[:, 1])))
         print(f'Calibrated inspection: {len(usage)} poses, peak cable fraction {max(usage):.3f}')
+
+    if snapshot is None:
+        return
+    import yaml
+    from scipy.spatial.transform import Rotation
 
     wrist = yaml.safe_load((config/'cameras.yaml').read_text())['cameras']['wrist']
     with patch.object(reach, 'CHAIN', chain(wrist['parent'])):
@@ -369,6 +379,8 @@ def check_calibrated(snapshot):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--square', action='store_true', help='use the compact simulator side-and-bottom views')
+    parser.add_argument('--calibrated', action='store_true', help='also check IK with the calibrated URDF offline')
     parser.add_argument('--output', type=Path, help='save the B6 camera frames')
     parser.add_argument('--faces', action='store_true', help='also test every flat side and bottom in automatic mode')
     parser.add_argument('--offsets', action='store_true',
@@ -380,15 +392,15 @@ if __name__ == '__main__':
     print('Layout:', scene.CELL_LAYOUT)
     check_areas()
     check_capacity()
-    check_camera(args.output)
+    check_camera(args.output, square=args.square)
     if args.faces:
-        check_camera(args.output, all_faces=True)
-        check_occlusion()
-    if args.wrist_snapshot:
-        check_calibrated(args.wrist_snapshot)
+        check_camera(args.output, all_faces=True, square=args.square)
+        check_occlusion(args.square)
+    if args.calibrated or args.wrist_snapshot:
+        check_calibrated(args.wrist_snapshot, args.square)
     if args.offsets:
         total = np.zeros(2, dtype=int)
         for corner in product((-1, 1), repeat=2):
             print('Sticker offset signs', corner, flush=True)
-            total += check_camera(None, all_faces=True, corner=corner)
+            total += check_camera(None, all_faces=True, corner=corner, square=args.square)
         print(f'Near-edge stickers read: {total[0]}/{total[1]}')

@@ -1,0 +1,13 @@
+126695 samples, 1266.9 s, longest interval 0.010 s, max joint step 1.29 deg
+J1..J6 max offset from vertical (deg): [ 61.27  42.87 115.74 186.75  37.92 165.89]
+J1..J6 fraction of nominal limits: [0.408 0.373 0.827 1.494 0.361 1.106]
+Samples on a different arm branch: 0
+Gripper within 5 deg of down: 52.7% of simulation time, maximum tilt 89.83 deg
+Within 5 deg while moving (>1 deg/s): 51.5%
+126695 model poses
+forearm to bracket: 78.04 mm at 171.570 s
+forearm to gripper_body: 75.94 mm at 171.300 s
+forearm to housing: 108.99 mm at 1121.610 s
+wrist_1 to bracket: 61.68 mm at 1113.070 s
+wrist_1 to gripper_body: 64.14 mm at 171.640 s
+wrist_1 to housing: 66.68 mm at 1113.070 s

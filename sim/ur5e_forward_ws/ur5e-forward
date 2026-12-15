@@ -1,0 +1,110 @@
+#!/bin/bash
+# Local simulation overlay. All environment changes end with this process.
+set -eo pipefail
+root="$(dirname "$(readlink -f "$0")")"
+# Prefer this checkout even when a different workspace is installed in $HOME.
+base="$(cd "$root/../.." && pwd -P)"
+if [[ ! -f "$base/src/pbl_cell/cell_layouts.py" ]]; then
+  base="$HOME/ur5e_pbl_ws"
+fi
+base=${UR5E_PBL_WS:-"$base"}
+base="$(cd "$base" && pwd -P)"
+if [[ ! -r "$base/install/local_setup.bash" ]]; then
+  echo "먼저 $base 에서 기본 ROS 패키지 5개를 빌드하세요. $root/README.md 참고" >&2
+  exit 1
+fi
+export UR5E_PBL_WS="$base"
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin PYTHONNOUSERSITE=1
+unset PYTHONHOME PYTHONPATH VIRTUAL_ENV CONDA_PREFIX AMENT_PREFIX_PATH COLCON_PREFIX_PATH CMAKE_PREFIX_PATH LD_LIBRARY_PATH
+unset ROS_NAMESPACE ROS_DISTRO ROS_VERSION ROS_PYTHON_VERSION
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=93 OPENBLAS_NUM_THREADS=1 MUJOCO_GL=egl
+export MUJOCO_PYTHON="${MUJOCO_PYTHON:-$HOME/venvs/ur5e_sim/bin/python}"
+source /opt/ros/humble/setup.bash
+if [[ ! -d /opt/ros/humble/share/vision_msgs && -f "$HOME/ur5e_deps/install/local_setup.bash" ]]; then
+  source "$HOME/ur5e_deps/install/local_setup.bash"
+fi
+source "$base/install/local_setup.bash"
+cd "$root"
+mode=${1:-pick}
+if (( $# )); then shift; fi
+launch=forward_pick.launch.py
+lock="$root/.running.lock"
+case "$mode" in
+  build) exec colcon build --base-paths src --packages-select pbl_forward_sim "$@" ;;
+  maximize|record)
+    export ROS_DOMAIN_ID="${PBL_CAPACITY_DOMAIN-95}"
+    case "$ROS_DOMAIN_ID" in
+      95|96) ;;
+      *) echo 'PBL_CAPACITY_DOMAIN은 시뮬레이션 전용 95 또는 96만 가능합니다.' >&2; exit 2 ;;
+    esac
+    lock="$root/.running-maximize.lock"
+    if [[ $ROS_DOMAIN_ID == 96 ]]; then lock="$root/.running-maximize-96.lock"; fi
+    launch=maximize.launch.py
+    ;;
+  feed18)
+    export ROS_DOMAIN_ID=94
+    lock="$root/.running-feed18.lock"
+    ;;
+  status) exec /usr/bin/python3 "$root/tools/capacity_status.py" "$@" ;;
+  hold) exec "$MUJOCO_PYTHON" "$root/tools/hold_check.py" "$@" ;;
+  audit)
+    run=${1:-"$root/docs/maximize/record"}
+    if (( $# )); then shift; fi
+    exec "$MUJOCO_PYTHON" "$root/tools/capacity_report.py" "$run" --check "$@"
+    ;;
+  audit18)
+    # Recompute from a saved experiment offline, without a ROS graph.
+    run=${1:-"$root/docs/feed18/record"}
+    seed=${2:-13}
+    echo "저장된 실행 기록을 검사합니다.  $run"
+    exec "$MUJOCO_PYTHON" "$root/tools/feed_report.py" "$run" --seed "$seed" --check
+    ;;
+  pick|test) ;;
+  *) echo '사용법  ./ur5e-forward [pick|feed18|maximize|record|status|audit|hold|audit18|build|test] [옵션]' >&2; exit 2 ;;
+esac
+source "$root/install/local_setup.bash"
+if [[ $mode == test ]]; then
+  exec /usr/bin/python3 -m pytest -q src/pbl_forward_sim/test "$@"
+fi
+# The simulator uses background camera workers for CPU rendering. Keep
+# hardware acceleration when a GPU is present or the user chose the backend.
+if [[ -z ${LIBGL_ALWAYS_SOFTWARE+x} && ! -e /dev/nvidiactl ]] && ! compgen -G '/dev/dri/renderD*' >/dev/null; then
+  export LIBGL_ALWAYS_SOFTWARE=1
+fi
+if [[ ${LIBGL_ALWAYS_SOFTWARE:-} == 1 || ${LIBGL_ALWAYS_SOFTWARE:-} == true ]]; then
+  export LP_NUM_THREADS=${LP_NUM_THREADS:-3}
+fi
+if [[ $mode != record && $# == 1 && $1 == --show-args ]]; then
+  exec ros2 launch pbl_forward_sim "$launch" --show-args
+fi
+if [[ $mode == record && $# == 1 && $1 == --help ]]; then
+  exec /usr/bin/python3 "$root/tools/record_run.py" --help
+fi
+
+# A checkout-local lock alone cannot see other copies of the workspace.
+# Keep it for older launchers and also lock the domain across checkouts.
+busy() {
+  echo "ROS 도메인 $ROS_DOMAIN_ID 에서 다른 작업이 실행 중입니다. 기존 작업은 그대로 두고 시작을 취소합니다." >&2
+  exit 1
+}
+lock_dir="${XDG_RUNTIME_DIR:-$HOME/.cache}/ur5e-forward"
+mkdir -p -m 700 "$lock_dir"
+exec 8>>"$lock_dir/domain-$ROS_DOMAIN_ID.lock"
+flock -n 8 || busy
+exec 9>>"$lock"
+flock -n 9 || busy
+# A launcher already running before the shared lock was introduced, or a
+# direct ros2 launch, may already own the graph. Probe without a ROS daemon.
+if ! peers=$(ros2 node list --no-daemon --spin-time 2 2>&1) ||
+   [[ "$peers" == *"Operation not permitted"* || "$peers" == *"Error]"* ]]; then
+  echo "로컬 ROS 도메인 $ROS_DOMAIN_ID 확인 실패. 실행을 취소합니다." >&2
+  echo "$peers" >&2
+  exit 1
+fi
+if grep -Eq '/(pbl_mujoco|pbl_capacity_sim|pbl_forward_pick_sim|move_group|controller_manager|robot_state_publisher)$' <<< "$peers"; then
+  busy
+fi
+if [[ $mode == record ]]; then
+  exec /usr/bin/python3 "$root/tools/record_run.py" "$@"
+fi
+exec ros2 launch pbl_forward_sim "$launch" "$@"

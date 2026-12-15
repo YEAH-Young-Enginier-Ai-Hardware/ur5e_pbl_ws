@@ -1,0 +1,134 @@
+MuJoCo, ROS 2 Humble | 2026-12-14 | pbl_forward_sim | local domain 93
+vertical_compact, random, seed 13, sort, inset 5 mm, viewer=false, camera_view=false
+Headless EGL, software renderer, 3 LP threads, shared memory ROS transport
+Colour capture from /front_camera/camera/color/image_raw and arm feedback at /pbl/labels/status.
+Pallet re-rendered from /planning_scene poses and final arm feedback.
+
+15:55:32 B6 view 1/4: no sticker [ -14.77  -52.66  102.96 -230.11  -75.23   -0.  ]
+15:55:37 B6 view 2/4: no sticker [ -14.77  -52.61  103.   -230.03  -75.23  -90.  ]
+15:55:41 B6 view 3/4: no sticker [ -14.77  -52.55  103.04 -229.94  -75.23 -180.  ]
+15:55:51 B6 view 4/4: no sticker [ -14.77  -52.32  103.2  -229.59  -75.23   90.1 ]
+15:55:52 B6: label N (no sticker on any face seen) [ -14.77  -52.26  103.24 -229.5   -75.24   60.73]
+15:56:29 C1 view 1/1: no sticker [ -14.41  -51.48  100.55 -228.9   -75.59    0.  ]
+15:56:29 C1: label F (table label and forward inspection) [ -14.41  -51.48  100.55 -228.9   -75.59    0.  ]
+15:57:05 B4 view 1/4: no sticker [ -14.18  -50.67   98.93 -228.08  -75.82   -0.  ]
+15:57:09 B4 view 2/4: no sticker [ -14.18  -50.62   98.97 -227.99  -75.82  -90.  ]
+15:57:14 B4 view 3/4: no sticker [ -14.18  -50.56   99.01 -227.91  -75.82 -180.  ]
+15:57:23 B4 view 4/4: no sticker [ -14.18  -50.33   99.16 -227.58  -75.83   90.13]
+15:57:24 B4: label N (no sticker on any face seen) [ -14.18  -50.27   99.2  -227.5   -75.83   60.73]
+15:58:00 C2 view 1/1: H [ -14.07  -50.31   98.19 -227.7   -75.93   -0.  ]
+15:58:00 C2: label H (inspection) [ -14.07  -50.31   98.19 -227.7   -75.93   -0.  ]
+15:58:34 B2 view 1/4: no sticker [ -13.97  -49.94   97.44 -227.32  -76.03   -0.  ]
+15:58:39 B2 view 2/4: no sticker [ -13.97  -49.88   97.48 -227.24  -76.03  -90.  ]
+15:58:43 B2 view 3/4: no sticker [ -13.97  -49.83   97.52 -227.16  -76.03 -180.  ]
+15:58:53 B2 view 4/4: no sticker [ -13.97  -49.59   97.67 -226.84  -76.03   90.13]
+15:58:54 B2: label N (no sticker on any face seen) [ -13.97  -49.54   97.71 -226.76  -76.03   60.66]
+
+on the pallet 5 (5 on the deck): C2:H B4:N B6:N B2:N C1:F
+time: sorting 253 s, loading the buffers 65 s, total 319 s
+pallet check: all 5 objects within 15 mm of their planned place
+planned joint travel (deg) J1..J6 [802.9, 1052.6, 1543.6, 2500.0, 180.9, 2224.1], sum 8304.1, max per move [60.3, 53.2, 78.4, 142.9, 26.9, 90.0]
+Measured J1..J6 min in degrees [ -23.19 -104.15   46.28 -230.11  -96.33 -180.  ]
+Measured J1..J6 max in degrees [ 46.32 -44.44 132.02 -61.5  -74.65  90.13]
+Objects measured by name in the last world update, mm (targets from rounded log XY)
+B2 plan [600.  396.   47.5] actual [604.2 395.7  47.4] error 4.21
+B4 plan [463. 343.  60.] actual [466.  342.5  59.9] error 3.05
+B6 plan [535. 340.  80.] actual [536.  339.6  79.9] error 1.1
+C1 plan [385. 465.  65.] actual [387.8 464.6  64.9] error 2.83
+C2 plan [392. 342.  55.] actual [393.9 342.4  54.9] error 1.91
+
+Bridge observations
+B6 moved in the grasp: 5 mm, 1 deg
+C1 moved in the grasp: 5 mm, 2 deg
+B4 moved in the grasp: 5 mm, 1 deg
+C2 moved in the grasp: 5 mm, 0 deg
+B2 moved in the grasp: 5 mm, 1 deg
+Held-frame and label snapshot timeouts 0
+Staging depth retries 3 (recovered)
+Joint state timeouts 0
+Software cable settings are for this simulated inspection only.
+No cable geometry or tension is simulated.
+
+Arm replay and rigid-body distances
+31836 samples, 318.4 s, longest interval 0.010 s, max joint step 1.29 deg
+J1..J6 max offset from vertical (deg): [ 60.42  36.89 111.41 186.75  15.36 165.89]
+J1..J6 fraction of nominal limits: [0.403 0.321 0.796 1.494 0.146 1.106]
+Samples on a different arm branch: 0
+Gripper within 5 deg of down: 60.8% of simulation time, maximum tilt 89.83 deg
+Within 5 deg while moving (>1 deg/s): 59.3%
+18 low descents of at least 50 mm
+31836 model poses
+forearm to bracket: 102.61 mm at 223.940 s
+forearm to gripper_body: 105.02 mm at 176.910 s
+forearm to housing: 109.15 mm at 223.940 s
+wrist_1 to bracket: 61.69 mm at 216.100 s
+wrist_1 to gripper_body: 75.30 mm at 231.370 s
+wrist_1 to housing: 66.69 mm at 216.100 s
+
+Package tests and original pbl_task tests
+50 passed in 5.37s
+
+Static label coverage, centred stickers on every eligible bottom/side
+B1_1 bottom [8978, 8978, 8978, 8978] ['H', 'H', 'H', 'H']
+B1_2 side [7374, 0, 0, 0] ['F', None, None, None]
+B1_3 side [0, 0, 0, 3202] [None, None, None, 'H']
+B1_4 side [0, 0, 7374, 0] [None, None, 'F', None]
+B1_5 side [0, 3202, 0, 0] [None, 'H', None, None]
+B2_1 bottom [9028, 9028, 9028, 9028] ['F', 'F', 'F', 'F']
+B2_2 side [7350, 0, 0, 0] ['H', None, None, None]
+B2_3 side [0, 0, 0, 3320] [None, None, None, 'F']
+B2_4 side [0, 0, 7350, 0] [None, None, 'H', None]
+B2_5 side [0, 3318, 0, 0] [None, 'F', None, None]
+B3_1 bottom [9134, 9134, 9134, 9134] ['H', 'H', 'H', 'H']
+B3_2 side [7282, 0, 0, 0] ['F', None, None, None]
+B3_3 side [0, 0, 0, 4056] [None, None, None, 'H']
+B3_4 side [0, 0, 7282, 0] [None, None, 'F', None]
+B3_5 side [0, 4056, 0, 0] [None, 'H', None, None]
+B4_1 bottom [9306, 9306, 9306, 9306] ['F', 'F', 'F', 'F']
+B4_2 side [7342, 0, 0, 0] ['H', None, None, None]
+B4_3 side [0, 0, 0, 5148] [None, None, None, 'F']
+B4_4 side [0, 0, 7342, 0] [None, None, 'H', None]
+B4_5 side [0, 5148, 0, 0] [None, 'F', None, None]
+B5_1 bottom [9028, 9028, 9028, 9028] ['H', 'H', 'H', 'H']
+B5_2 side [7430, 0, 0, 0] ['F', None, None, None]
+B5_3 side [0, 0, 0, 3386] [None, None, None, 'H']
+B5_4 side [0, 0, 7430, 0] [None, None, 'F', None]
+B5_5 side [0, 3386, 0, 0] [None, 'H', None, None]
+B6_1 bottom [9784, 9784, 9784, 9784] ['F', 'F', 'F', 'F']
+B6_2 side [7396, 0, 0, 0] ['H', None, None, None]
+B6_3 side [0, 0, 0, 7396] [None, None, None, 'F']
+B6_4 side [0, 0, 7396, 0] [None, None, 'H', None]
+B6_5 side [0, 7396, 0, 0] [None, 'F', None, None]
+C1_1 bottom [9302] ['H']
+C2_1 bottom [9190] ['F']
+C3_1 bottom [9784] ['H']
+C4_1 bottom [9028] ['F']
+H1_1 bottom [9273] ['H']
+H2_1 bottom [9043, 9043, 9043, 9043] ['F', 'F', 'F', 'F']
+H2_2 side [0, 0, 0, 3766] [None, None, None, 'H']
+H2_3 side [0, 0, 6012, 2682] [None, None, 'F', 'F']
+H2_4 side [0, 2682, 6012, 0] [None, 'H', 'H', None]
+H2_5 side [0, 3766, 0, 0] [None, 'F', None, None]
+H2_6 side [6012, 2682, 0, 0] ['H', 'H', None, None]
+H2_7 side [6012, 0, 0, 2682] ['F', None, None, 'F']
+H3_1 bottom [9512, 9513, 9512, 9513] ['H', 'H', 'H', 'H']
+H3_2 side [0, 0, 0, 6464] [None, None, None, 'F']
+H3_3 side [0, 0, 5974, 2583] [None, None, 'H', 'H']
+H3_4 side [0, 2583, 5974, 0] [None, 'F', 'F', None]
+H3_5 side [0, 6464, 0, 0] [None, 'H', None, None]
+H3_6 side [5974, 2583, 0, 0] ['F', 'F', None, None]
+H3_7 side [5974, 0, 0, 2583] ['H', None, None, 'H']
+49/49 labels read in 181 frames
+
+Approach from near vertical (<1 deg tilt) to forward (>89 deg)
+B6 4.17 640.0 -31.3 211.0 814.7 -0.5 297.6 0.13 -128.4 1.65
+C1 4.34 786.7 -70.7 182.5 828.7 -0.8 297.3 0.53 -135.46 1.12
+B4 4.26 776.3 120.1 170.3 837.1 0.8 297.2 -13.04 -132.36 1.24
+C2 3.85 528.4 90.0 163.4 838.9 0.5 297.3 -9.19 -115.93 1.68
+B2 4.0 705.8 -153.4 150.7 844.2 -1.6 297.0 8.98 -122.68 1.38
+Minimum clearance from each placed footprint to pallet edge (mm)
+B2 5.76 [214.16   5.76  74.66  83.18]
+B4 8.96 [ 82.46 150.44   8.96 123.94]
+B6 9.51 [155.91  83.86   9.51 130.27]
+C1 10.38 [ 12.79 237.2  139.58  10.38]
+C2 10.41 [ 11.86 224.14  10.41 125.57]

@@ -1,0 +1,11 @@
+/build/
+/install/
+/log/
+/.running.lock
+/.running-feed18.lock
+/runs/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+/.running-maximize.lock
+/.running-maximize-96.lock

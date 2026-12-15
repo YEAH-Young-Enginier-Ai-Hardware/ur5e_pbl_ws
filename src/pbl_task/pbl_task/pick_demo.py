@@ -70,7 +70,7 @@ from geometry_msgs.msg import Pose, PoseStamped
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
 from moveit_msgs.msg import Constraints, JointConstraint, PlanningSceneComponents
 from moveit_msgs.srv import GetCartesianPath, GetPlanningScene, GetPositionIK, GetStateValidity
-from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS as CELL_LAYOUTS, VERTICAL_POSES
+from pbl_cell.cell_layouts import COMPACT_LAYOUTS, FRONT_INSPECTION_CENTRE, LAYOUTS as CELL_LAYOUTS, VERTICAL_POSES
 from pbl_interfaces.msg import DetectedObjectArray
 from pbl_perception.catalog import CATALOG
 from rclpy.action import ActionClient
@@ -161,9 +161,25 @@ def down(closing_yaw):
 TILT = np.array([[0., 0., -1.], [0., 1., 0.], [1., 0., 0.]])
 
 
-def views_after_top(code):
+def views_after_top(code, square=False):
     """35 mm flat stickers fit only on the two ends of cylinders and H1."""
-    return 1 if code in ('C1', 'C2', 'C3', 'C4', 'H1') else 3
+    return 1 if code in ('C1', 'C2', 'C3', 'C4', 'H1') else (4 if square else 3)
+
+
+# With the CAD camera, the projected tool axis is horizontal. At 211 degrees
+# the closing direction is perpendicular to the sightline. Keep 391 unwrapped:
+# the sweep must stay on one continuous wrist_3 interval.
+FRONT_TILT = 104.36
+FRONT_AZIMUTH = 67.58
+FRONT_SEED_DEG = (-49., -20., 28., 22., -30., 244.)  # subtract the view yaw from J6
+
+
+def front_views(count, wrist):
+    """Square-on side and bottom, then quarter turns, nearer endpoint first."""
+    angles = np.radians(((), (211,), (211, 301), (121, 211, 301), (121, 211, 301, 391))[count])
+    if count > 1 and wrist < math.radians(FRONT_SEED_DEG[-1]) - (angles[0] + angles[-1])/2:
+        return angles[::-1]
+    return angles
 
 
 def vertical_views(count, wrist, closing=None, code=None):
@@ -265,6 +281,7 @@ class Stored:
 
 
 class PickDemo(Node):
+    square_inspection = False  # enabled by sim_pick.launch.py for compact layouts only
     REQUIRE_CABLE_LIMITS = False
     MOTION_DEFAULTS = (.6, .4, .35)
     INSPECTION_DEFAULTS = (4, 3.)
@@ -327,16 +344,22 @@ class PickDemo(Node):
         self.read_labels = bool(self.declare_parameter('read_labels', True).value)
         # Object centre while it is shown to the fixed camera, tilted (see README).
         centre, tilt_deg = self.INSPECTION_POSES.get(self.scan_pose, self.INSPECTION_POSE)
+        self.square_inspection = (self.cell_layout in COMPACT_LAYOUTS and
+                                  self.declare_parameter('square_inspection', False).value)
+        if self.square_inspection:
+            centre, tilt_deg = list(FRONT_INSPECTION_CENTRE), FRONT_TILT
         self.inspection_centre = np.array(self.declare_parameter('inspection_centre', centre).value)
         # How far the object is tilted towards the camera (90: bottom facing +X).
         self.vertical = self.scan_pose in VERTICAL_POSES
         default_azimuth = self.VERTICAL_AZIMUTH if self.vertical else 0.
+        if self.square_inspection:
+            default_azimuth = FRONT_AZIMUTH
         azimuth = math.radians(float(self.declare_parameter('inspection_azimuth', default_azimuth).value))
         ca, sa = math.cos(azimuth), math.sin(azimuth)
         self.inspection_tilt = (np.array([[ca, -sa, 0.], [sa, ca, 0.], [0., 0., 1.]]) @
                                 tilt(float(self.declare_parameter('inspection_tilt', tilt_deg).value)))
-        # An explicit count always wins. For a vertical scan use three views
-        # when reading unknown labels and two for the operator's manual check.
+        # An explicit count wins. Automatic coverage depends on the camera
+        # geometry and on whether the wrist camera has already checked the top.
         views, wrist_speed = self.INSPECTION_DEFAULTS
         requested = int(self.declare_parameter('inspect_views', -1).value)
         self.auto_views = requested == -1
@@ -891,8 +914,8 @@ class PickDemo(Node):
     def inspection_count(self, code=None):
         if self.auto_views and self.vertical and self.label_camera is not None:
             if self.cell_layout in COMPACT_LAYOUTS and self.top_checked:
-                return views_after_top(code)
-            return 3
+                return views_after_top(code, self.square_inspection)
+            return 4 if self.square_inspection else 3
         return self.inspect_views
 
     def upright_roll(self, spot):
@@ -928,19 +951,23 @@ class PickDemo(Node):
         view to the upright pre-place pose, including for 'back' and recovery.
         """
         wrist = self.arm()[5]
-        angles = vertical_views(self.inspection_count(grasp.obj.code), wrist, closing, grasp.obj.code)
+        count = self.inspection_count(grasp.obj.code)
+        angles = (front_views(count, wrist) if self.square_inspection else
+                  vertical_views(count, wrist, closing, grasp.obj.code))
         if not len(angles):
             return None
-        if (self.cell_layout in COMPACT_LAYOUTS and self.auto_views and self.label_camera is not None
-                and self.flow == 'sort' and self.top_checked and len(angles) == 3 and closing is None):
+        if (not self.square_inspection and self.cell_layout in COMPACT_LAYOUTS
+                and self.auto_views and self.label_camera is not None and self.flow == 'sort'
+                and self.top_checked and len(angles) == 3 and closing is None):
             angles = self.sort_view_order(grasp, angles, wrist)
         up = grasp.tcp_z - TABLE_Z - CATALOG[grasp.obj.code].height / 2
         t = self.inspection_tilt
         target = pose_of(t @ down(angles[0]), self.inspection_centre + t[:, 2] * up)
         # Seed the entire arm from the nominal inspection solution. Just
         # changing wrist_3 in the pick pose can let KDL flip the other wrist.
-        seed = np.radians([21., -60., 87., -151., -139., 0.]).tolist()
-        seed[5] = math.radians(138.) - angles[0]
+        nominal = FRONT_SEED_DEG if self.square_inspection else (21., -60., 87., -151., -139., 138.)
+        seed = np.radians(nominal).tolist()
+        seed[5] -= angles[0]
         joints = self.solve_ik(target, True, seed)
         if joints is None:
             raise Failure('tilt for inspection: no IK solution')
@@ -955,26 +982,32 @@ class PickDemo(Node):
         seen = None
         for i, yaw in enumerate(angles):
             if i:
-                step = float(angles[i - 1] - yaw)
-                # The controller sweeps only wrist_3. Check its path with the
-                # attached part and camera bracket before sending the turn.
-                if not self.validity.wait_for_service(timeout_sec=2.):
-                    raise Failure('cannot check the inspection turn')
-                q = self.arm()
-                for offset in np.linspace(0., step, 19):
-                    req = GetStateValidity.Request()
-                    req.group_name = GROUP
-                    req.robot_state.is_diff = True
-                    req.robot_state.joint_state = JointState(name=ARM_JOINTS, position=q[:5] + [float(q[5]+offset)])
-                    if not self.wait(self.validity.call_async(req), 2., 'inspection clearance').valid:
-                        raise Failure('inspection turn blocked')
-                self.turn_wrist(step)
+                self.checked_inspection_turn(float(angles[i - 1] - yaw))
             label = self.look_at_held(grasp)
             self.status(f'{grasp.obj.code} view {i + 1}/{len(angles)}: {label or "no sticker"}')
             if label in ('H', 'F'):
-                return label
+                seen = label
+                break
             seen = label or seen
+        # Leave from an inner view. Otherwise a transfer to the opposite
+        # buffer can need more than 180 degrees of J6 in a single move.
+        if self.square_inspection and (yaw < math.pi or yaw > 2*math.pi):
+            self.checked_inspection_turn(-math.pi/2 if yaw < math.pi else math.pi/2)
         return seen
+
+    def checked_inspection_turn(self, step):
+        """Check the attached part and camera bracket at most 5 degrees apart."""
+        if not self.validity.wait_for_service(timeout_sec=2.):
+            raise Failure('cannot check the inspection turn')
+        q = self.arm()
+        for offset in np.linspace(0., step, 19):
+            req = GetStateValidity.Request()
+            req.group_name = GROUP
+            req.robot_state.is_diff = True
+            req.robot_state.joint_state = JointState(name=ARM_JOINTS, position=q[:5] + [float(q[5]+offset)])
+            if not self.wait(self.validity.call_async(req), 2., 'inspection clearance').valid:
+                raise Failure('inspection turn blocked')
+        self.turn_wrist(step)
 
     def inspect_held(self, grasp, closing=None):
         """Show the object to the fixed camera. Only legacy poses rewind."""
@@ -1084,7 +1117,7 @@ class PickDemo(Node):
             return '?', 'no wrist view of the top', grasp
         if self.vertical:
             code = grasp.obj.code
-            required = views_after_top(code) if self.cell_layout in COMPACT_LAYOUTS else 3
+            required = views_after_top(code, self.square_inspection) if self.cell_layout in COMPACT_LAYOUTS else 3
             if self.inspection_count(code) < required:
                 return '?', 'insufficient views to rule out a sticker', grasp
         return 'N', 'no sticker on any face seen', grasp

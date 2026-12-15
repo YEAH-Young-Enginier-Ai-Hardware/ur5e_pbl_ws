@@ -1,0 +1,1 @@
+18 bodies, 10.00 s, peak centre drift 0.120 mm, max tilt 0.759 deg

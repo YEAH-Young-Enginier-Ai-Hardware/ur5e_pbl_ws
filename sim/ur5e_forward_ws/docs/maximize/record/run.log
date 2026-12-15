@@ -1,0 +1,564 @@
+[python-1] MuJoCo supply limit 30, pallet (0.19, 0.49, 0.3, 0.5)
+[python-1] [INFO] [1797328624.097707981] [pbl_mujoco]: feed: 6 objects on the table, 24 waiting
+[capacity_pick-5] [WARN] [1797328624.183413931] [pbl_capacity_sim]: MuJoCo only | inspection bounds J4 >= -235, J6 >= -182 deg | supply ceiling 30 | pallet (0.19, 0.49, 0.3, 0.5)
+[capacity_pick-5] [INFO] [1797328624.184813178] [pbl_capacity_sim]: move_group, gripper and perception are up; starting (flow sort)
+[capacity_pick-5] [INFO] [1797328628.539116641] [pbl_capacity_sim]: 6/6 objects accepted (3 frames fused)
+[capacity_pick-5] [INFO] [1797328629.803497078] [pbl_capacity_sim]: labels seen before picking: (0.593, -0.162) H [fixed+wrist], (0.679, 0.076) H [fixed+wrist], (0.770, -0.191) F [fixed]
+[capacity_pick-5] [INFO] [1797328629.804472624] [pbl_capacity_sim]: SCAN 5.62 s incl. return, 6 objects, camera 5.62 s
+[python-1] [INFO] [1797328634.542435053] [pbl_mujoco]: C3 is held by both fingers: attached in MoveIt. True pad gap 67.7 mm, closing axis at 30.6 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328635.332560965] [pbl_capacity_sim]: holding C3: finger gap 68 mm (expected 72)
+[capacity_pick-5] [INFO] [1797328645.672286917] [pbl_capacity_sim]: HELD_CAMERA 4.179 s C3
+[capacity_pick-5] [INFO] [1797328645.673756330] [pbl_capacity_sim]: C3 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797328645.674919267] [pbl_capacity_sim]: C3 at (0.679, 0.076) label H (table label and forward inspection, 15.8 s since the pick started)
+[capacity_pick-5] [INFO] [1797328645.956980504] [pbl_capacity_sim]: ROUTE {"code":"C3","area":"pallet","choices":3,"ms":253.7,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.301,0.341],"layer":1,"yaw":90,"carry":6.18,"lower":1.23,"height":0.2163,"descent_mm":112.0,"travel":335.33,"excess":64.73,"wrist":36.82,"score":8.73,"ms":124.6},{"rank":1,"xy":[0.441,0.456],"layer":1,"yaw":90,"carry":6.221,"lower":1.134,"height":0.2163,"descent_mm":112.0,"travel":345.91,"excess":76.91,"wrist":37.44,"score":12.274,"ms":128.7}]}
+[python-1] [WARN] [1797328646.545991202] [pbl_mujoco]: C3 moved in the grasp: 5 mm, 5 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797328652.480362189] [pbl_capacity_sim]: REFILL OK: C3 has left the table, put one new object on it
+[python-1] [INFO] [1797328654.045114497] [pbl_mujoco]: feed: H1_2 put on the table at (0.661, -0.056), 23 still waiting
+[python-1] [INFO] [1797328655.043052087] [pbl_mujoco]: C3 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797328658.038145900] [pbl_capacity_sim]: placed C3 (H) in the pallet at (0.301, 0.341) in 28.1 s
+[capacity_pick-5] [INFO] [1797328658.039508278] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797328658.142382980] [pbl_capacity_sim]: JOINT_PLAN 0.100 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797328664.942038489] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797328664.946080793] [pbl_capacity_sim]: labels seen before picking: (0.593, -0.162) H [fixed+wrist], (0.770, -0.191) F [fixed], (0.661, -0.056) H [fixed+wrist]
+[capacity_pick-5] [INFO] [1797328664.947389851] [pbl_capacity_sim]: SCAN 6.91 s incl. return, 6 objects, camera 4.41 s
+[python-1] [INFO] [1797328669.542034179] [pbl_mujoco]: H1_2 is held by both fingers: attached in MoveIt. True pad gap 50.5 mm, closing axis at 152.3 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328670.571091431] [pbl_capacity_sim]: holding H1: finger gap 50 mm (expected 52)
+[capacity_pick-5] [INFO] [1797328679.074861690] [pbl_capacity_sim]: HELD_CAMERA 2.594 s H1
+[capacity_pick-5] [INFO] [1797328679.075855729] [pbl_capacity_sim]: H1 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797328679.076750969] [pbl_capacity_sim]: H1 at (0.661, -0.056) label H (table label and forward inspection, 14.1 s since the pick started)
+[capacity_pick-5] [INFO] [1797328679.428242120] [pbl_capacity_sim]: ROUTE {"code":"H1","area":"pallet","choices":6,"ms":325.2,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.45,0.336],"layer":1,"yaw":90,"carry":5.843,"lower":1.171,"height":0.1811,"descent_mm":112.0,"travel":291.96,"excess":63.56,"wrist":27.91,"score":8.157,"ms":108.0},{"rank":1,"xy":[0.225,0.336],"layer":1,"yaw":90,"reject":"preview lower: straight path only 21% feasible","ms":216.8}]}
+[python-1] [WARN] [1797328683.542291576] [pbl_mujoco]: H1_2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797328685.606692126] [pbl_capacity_sim]: REFILL OK: H1 has left the table, put one new object on it
+[python-1] [INFO] [1797328687.568368921] [pbl_mujoco]: feed: B1 put on the table at (0.681, -0.193), 22 still waiting
+[python-1] [INFO] [1797328688.044775199] [pbl_mujoco]: H1_2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797328690.908493321] [pbl_capacity_sim]: placed H1 (H) in the pallet at (0.450, 0.336) in 25.9 s
+[capacity_pick-5] [INFO] [1797328690.909918889] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797328691.008094909] [pbl_capacity_sim]: JOINT_PLAN 0.096 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797328697.479994514] [pbl_capacity_sim]: 6/6 objects accepted (2 frames fused)
+[capacity_pick-5] [INFO] [1797328697.874663652] [pbl_capacity_sim]: labels seen before picking: (0.593, -0.162) H [fixed+wrist], (0.770, -0.191) F [fixed]
+[capacity_pick-5] [INFO] [1797328697.875975877] [pbl_capacity_sim]: SCAN 6.97 s incl. return, 6 objects, camera 4.82 s
+[python-1] [INFO] [1797328703.043149367] [pbl_mujoco]: C4 is held by both fingers: attached in MoveIt. True pad gap 76.0 mm, closing axis at 94.3 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328703.992320078] [pbl_capacity_sim]: holding C4: finger gap 76 mm (expected 80)
+[python-1] [WARN] [1797328709.043220715] [pbl_mujoco]: C4 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797328713.623112093] [pbl_capacity_sim]: HELD_CAMERA 3.946 s C4
+[capacity_pick-5] [INFO] [1797328713.623990034] [pbl_capacity_sim]: C4 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797328713.624773586] [pbl_capacity_sim]: C4 at (0.593, -0.162) label H (table label and forward inspection, 15.6 s since the pick started)
+[capacity_pick-5] [INFO] [1797328713.930317670] [pbl_capacity_sim]: ROUTE {"code":"C4","area":"pallet","choices":2,"ms":291.8,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.44,0.455],"layer":1,"yaw":90,"carry":5.714,"lower":1.12,"height":0.1482,"descent_mm":112.0,"travel":322.58,"excess":81.41,"wrist":37.21,"score":8.319,"ms":145.7},{"rank":1,"xy":[0.24,0.455],"layer":1,"yaw":90,"carry":5.923,"lower":1.406,"height":0.1732,"descent_mm":137.0,"travel":374.23,"excess":87.54,"wrist":50.78,"score":8.976,"ms":145.8}]}
+[capacity_pick-5] [INFO] [1797328719.991341845] [pbl_capacity_sim]: REFILL OK: C4 has left the table, put one new object on it
+[python-1] [INFO] [1797328721.543976104] [pbl_mujoco]: feed: B2_2 put on the table at (0.572, -0.115), 21 still waiting
+[python-1] [INFO] [1797328722.042489857] [pbl_mujoco]: C4 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797328725.110693373] [pbl_capacity_sim]: placed C4 (H) in the pallet at (0.440, 0.455) in 27.1 s
+[capacity_pick-5] [INFO] [1797328725.112104651] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797328725.203268688] [pbl_capacity_sim]: JOINT_PLAN 0.089 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797328731.711321707] [pbl_capacity_sim]: 6/6 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797328731.714311952] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.192) F [fixed]
+[capacity_pick-5] [INFO] [1797328731.715765910] [pbl_capacity_sim]: SCAN 6.60 s incl. return, 6 objects, camera 4.46 s
+[python-1] [INFO] [1797328736.044393900] [pbl_mujoco]: H1 is held by both fingers: attached in MoveIt. True pad gap 50.9 mm, closing axis at 148.7 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328737.152389865] [pbl_capacity_sim]: holding H1: finger gap 50 mm (expected 52)
+[capacity_pick-5] [INFO] [1797328746.824503755] [pbl_capacity_sim]: HELD_CAMERA 3.527 s H1
+[capacity_pick-5] [INFO] [1797328746.825850759] [pbl_capacity_sim]: H1 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797328746.827156996] [pbl_capacity_sim]: H1 at (0.772, 0.005) label N (no sticker on any face seen, 15.0 s since the pick started)
+[capacity_pick-5] [INFO] [1797328747.178122123] [pbl_capacity_sim]: ROUTE {"code":"H1","area":"pallet","choices":7,"ms":306.8,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.45,0.336],"layer":2,"yaw":90,"carry":6.192,"lower":1.079,"height":0.2386,"descent_mm":100.0,"travel":306.35,"excess":61.41,"wrist":27.91,"score":9.19,"ms":95.7},{"rank":1,"xy":[0.225,0.336],"layer":1,"yaw":90,"reject":"preview lower: straight path only 21% feasible","ms":210.8}]}
+[python-1] [WARN] [1797328750.041551285] [pbl_mujoco]: H1 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797328753.711435742] [pbl_capacity_sim]: REFILL OK: H1 has left the table, put one new object on it
+[python-1] [INFO] [1797328755.057282127] [pbl_mujoco]: feed: C2 put on the table at (0.676, 0.005), 20 still waiting
+[python-1] [INFO] [1797328756.044381567] [pbl_mujoco]: H1 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797328758.812592522] [pbl_capacity_sim]: H1 stacked on H1#2 (100% supported, layer 2)
+[capacity_pick-5] [INFO] [1797328758.813925887] [pbl_capacity_sim]: placed H1 (N) in the pallet at (0.450, 0.336) in 27.0 s
+[capacity_pick-5] [INFO] [1797328758.815176474] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797328758.993010078] [pbl_capacity_sim]: JOINT_PLAN 0.176 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797328765.304749119] [pbl_capacity_sim]: 6/6 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797328765.308074013] [pbl_capacity_sim]: labels seen before picking: (0.771, -0.192) F [fixed]
+[capacity_pick-5] [INFO] [1797328765.309384688] [pbl_capacity_sim]: SCAN 6.49 s incl. return, 6 objects, camera 4.45 s
+[python-1] [INFO] [1797328770.545484847] [pbl_mujoco]: B1_2 is held by both fingers: attached in MoveIt. True pad gap 43.4 mm, closing axis at 89.2 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328771.554628693] [pbl_capacity_sim]: holding B1: finger gap 43 mm (expected 45)
+[capacity_pick-5] [INFO] [1797328780.152734879] [pbl_capacity_sim]: HELD_CAMERA 2.877 s B1
+[capacity_pick-5] [INFO] [1797328780.153691075] [pbl_capacity_sim]: B1 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797328784.406175527] [pbl_capacity_sim]: HELD_CAMERA 2.691 s B1
+[capacity_pick-5] [INFO] [1797328784.407449525] [pbl_capacity_sim]: B1 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797328788.623666052] [pbl_capacity_sim]: HELD_CAMERA 2.644 s B1
+[capacity_pick-5] [INFO] [1797328788.624993964] [pbl_capacity_sim]: B1 view 3/4: H
+[capacity_pick-5] [INFO] [1797328791.331872787] [pbl_capacity_sim]: B1 at (0.572, 0.090) label H (inspection, 26.0 s since the pick started)
+[capacity_pick-5] [INFO] [1797328791.651949142] [pbl_capacity_sim]: ROUTE {"code":"B1","area":"pallet","choices":3,"ms":301.0,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.34,0.4675],"layer":1,"yaw":90,"carry":6.36,"lower":1.553,"height":0.2079,"descent_mm":167.0,"travel":429.45,"excess":99.76,"wrist":101.16,"score":9.733,"ms":152.1},{"rank":1,"xy":[0.24,0.4525],"layer":1,"yaw":90,"carry":6.568,"lower":1.631,"height":0.2079,"descent_mm":167.0,"travel":449.72,"excess":100.85,"wrist":107.48,"score":13.496,"ms":148.6}]}
+[python-1] [WARN] [1797328795.541279686] [pbl_mujoco]: B1_2 moved in the grasp: 5 mm, 2 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797328798.373863808] [pbl_capacity_sim]: REFILL OK: B1 has left the table, put one new object on it
+[python-1] [INFO] [1797328799.545569084] [pbl_mujoco]: feed: B4 put on the table at (0.525, 0.084), 19 still waiting
+[python-1] [INFO] [1797328801.042426568] [pbl_mujoco]: B1_2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797328804.443280214] [pbl_capacity_sim]: placed B1 (H) in the pallet at (0.340, 0.467) in 39.1 s
+[capacity_pick-5] [INFO] [1797328804.444588506] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797328804.521156000] [pbl_capacity_sim]: JOINT_PLAN 0.074 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797328811.377022555] [pbl_capacity_sim]: 6/6 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797328811.380329953] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.192) F [fixed]
+[capacity_pick-5] [INFO] [1797328811.381616855] [pbl_capacity_sim]: SCAN 6.94 s incl. return, 6 objects, camera 4.60 s
+[python-1] [INFO] [1797328816.542486223] [pbl_mujoco]: B4 is held by both fingers: attached in MoveIt. True pad gap 64.0 mm, closing axis at 0.1 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328817.552380306] [pbl_capacity_sim]: holding B4: finger gap 64 mm (expected 66)
+[python-1] [WARN] [1797328823.047561601] [pbl_mujoco]: B4 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797328826.646346343] [pbl_capacity_sim]: HELD_CAMERA 3.166 s B4
+[capacity_pick-5] [INFO] [1797328826.647797523] [pbl_capacity_sim]: B4 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797328830.873748918] [pbl_capacity_sim]: HELD_CAMERA 2.647 s B4
+[capacity_pick-5] [INFO] [1797328830.875098080] [pbl_capacity_sim]: B4 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797328835.352449039] [pbl_capacity_sim]: HELD_CAMERA 2.911 s B4
+[capacity_pick-5] [INFO] [1797328835.353356465] [pbl_capacity_sim]: B4 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797328844.154335128] [pbl_capacity_sim]: HELD_CAMERA 3.423 s B4
+[capacity_pick-5] [INFO] [1797328844.155333967] [pbl_capacity_sim]: B4 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797328845.273801526] [pbl_capacity_sim]: B4 at (0.525, 0.084) label N (no sticker on any face seen, 33.8 s since the pick started)
+[capacity_pick-5] [INFO] [1797328845.615042488] [pbl_capacity_sim]: ROUTE {"code":"B4","area":"pallet","choices":3,"ms":313.2,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.378,0.338],"layer":1,"yaw":90,"carry":6.161,"lower":1.624,"height":0.2328,"descent_mm":167.0,"travel":334.53,"excess":78.12,"wrist":40.3,"score":8.987,"ms":131.0},{"rank":1,"xy":[0.238,0.453],"layer":1,"yaw":90,"carry":6.315,"lower":1.619,"height":0.2328,"descent_mm":167.0,"travel":379.55,"excess":123.23,"wrist":40.11,"score":13.19,"ms":181.9}]}
+[capacity_pick-5] [INFO] [1797328852.112147063] [pbl_capacity_sim]: REFILL OK: B4 has left the table, put one new object on it
+[python-1] [INFO] [1797328853.560705480] [pbl_mujoco]: feed: C4_2 put on the table at (0.542, 0.198), 18 still waiting
+[python-1] [INFO] [1797328855.044119757] [pbl_mujoco]: B4 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797328858.322300770] [pbl_capacity_sim]: placed B4 (N) in the pallet at (0.378, 0.338) in 46.9 s
+[capacity_pick-5] [INFO] [1797328858.323560687] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797328858.467565692] [pbl_capacity_sim]: JOINT_PLAN 0.141 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797328865.199946331] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797328865.203864179] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.192) F [fixed]
+[capacity_pick-5] [INFO] [1797328865.205142503] [pbl_capacity_sim]: SCAN 6.88 s incl. return, 6 objects, camera 4.60 s
+[python-1] [INFO] [1797328870.543020454] [pbl_mujoco]: C4_2 is held by both fingers: attached in MoveIt. True pad gap 76.1 mm, closing axis at 103.4 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328871.445790694] [pbl_capacity_sim]: holding C4: finger gap 76 mm (expected 80)
+[python-1] [WARN] [1797328876.541347899] [pbl_mujoco]: C4_2 moved in the grasp: 6 mm, 0 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797328879.997079128] [pbl_capacity_sim]: HELD_CAMERA 2.838 s C4
+[capacity_pick-5] [INFO] [1797328879.998465220] [pbl_capacity_sim]: C4 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797328879.999776039] [pbl_capacity_sim]: C4 at (0.543, 0.197) label N (no sticker on any face seen, 14.6 s since the pick started)
+[capacity_pick-5] [INFO] [1797328880.282245457] [pbl_capacity_sim]: ROUTE {"code":"C4","area":"pallet","choices":2,"ms":259.9,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.44,0.455],"layer":2,"yaw":90,"carry":6.034,"lower":1.199,"height":0.2039,"descent_mm":122.0,"travel":336.14,"excess":79.39,"wrist":37.21,"score":9.158,"ms":109.4},{"rank":1,"xy":[0.24,0.455],"layer":1,"yaw":90,"carry":6.093,"lower":1.63,"height":0.2039,"descent_mm":167.0,"travel":381.46,"excess":92.5,"wrist":50.78,"score":12.924,"ms":150.3}]}
+[capacity_pick-5] [INFO] [1797328886.671577910] [pbl_capacity_sim]: REFILL OK: C4 has left the table, put one new object on it
+[python-1] [INFO] [1797328888.058880256] [pbl_mujoco]: feed: B5 put on the table at (0.554, 0.183), 17 still waiting
+[python-1] [INFO] [1797328889.048043486] [pbl_mujoco]: C4_2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797328891.985699777] [pbl_capacity_sim]: C4 stacked on C4#3 (100% supported, layer 2)
+[capacity_pick-5] [INFO] [1797328891.986564160] [pbl_capacity_sim]: placed C4 (N) in the pallet at (0.440, 0.455) in 26.6 s
+[capacity_pick-5] [INFO] [1797328891.987374042] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797328892.082860531] [pbl_capacity_sim]: JOINT_PLAN 0.094 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797328898.699520065] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797328898.703185827] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.191) F [fixed]
+[capacity_pick-5] [INFO] [1797328898.704475060] [pbl_capacity_sim]: SCAN 6.72 s incl. return, 6 objects, camera 4.54 s
+[python-1] [INFO] [1797328903.049490560] [pbl_mujoco]: H3 is held by both fingers: attached in MoveIt. True pad gap 67.8 mm, closing axis at 89.0 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328904.194691845] [pbl_capacity_sim]: holding H3: finger gap 67 mm (expected 69)
+[python-1] [WARN] [1797328910.046246378] [pbl_mujoco]: H3 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797328913.912266483] [pbl_capacity_sim]: HELD_CAMERA 3.313 s H3
+[capacity_pick-5] [INFO] [1797328913.913795661] [pbl_capacity_sim]: H3 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797328918.252430447] [pbl_capacity_sim]: HELD_CAMERA 2.775 s H3
+[capacity_pick-5] [INFO] [1797328918.253782855] [pbl_capacity_sim]: H3 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797328922.425432995] [pbl_capacity_sim]: HELD_CAMERA 2.599 s H3
+[capacity_pick-5] [INFO] [1797328922.426922727] [pbl_capacity_sim]: H3 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797328931.372320423] [pbl_capacity_sim]: HELD_CAMERA 3.581 s H3
+[capacity_pick-5] [INFO] [1797328931.373223181] [pbl_capacity_sim]: H3 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797328932.494272123] [pbl_capacity_sim]: H3 at (0.780, 0.188) label N (no sticker on any face seen, 33.7 s since the pick started)
+[capacity_pick-5] [INFO] [1797328932.823247323] [pbl_capacity_sim]: ROUTE {"code":"H3","area":"pallet","choices":3,"ms":287.7,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.4398,0.4545],"layer":3,"yaw":90,"carry":6.529,"lower":1.067,"height":0.2748,"descent_mm":100.0,"travel":349.09,"excess":72.61,"wrist":31.2,"score":10.024,"ms":125.6},{"rank":1,"xy":[0.2398,0.4545],"layer":1,"yaw":90,"carry":6.431,"lower":1.607,"height":0.2518,"descent_mm":167.0,"travel":384.49,"excess":120.34,"wrist":39.78,"score":13.492,"ms":161.9}]}
+[capacity_pick-5] [INFO] [1797328939.691857121] [pbl_capacity_sim]: REFILL OK: H3 has left the table, put one new object on it
+[python-1] [INFO] [1797328941.548024666] [pbl_mujoco]: feed: C1_2 put on the table at (0.790, 0.188), 16 still waiting
+[python-1] [INFO] [1797328942.045090666] [pbl_mujoco]: H3 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797328944.765876158] [pbl_capacity_sim]: H3 stacked on C4#7 (100% supported, layer 3)
+[capacity_pick-5] [INFO] [1797328944.766865128] [pbl_capacity_sim]: placed H3 (N) in the pallet at (0.440, 0.455) in 46.0 s
+[capacity_pick-5] [INFO] [1797328944.767773105] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797328944.865062637] [pbl_capacity_sim]: JOINT_PLAN 0.096 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797328951.355821152] [pbl_capacity_sim]: 6/6 objects accepted (3 frames fused)
+[capacity_pick-5] [INFO] [1797328951.613993921] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.191) F [fixed]
+[capacity_pick-5] [INFO] [1797328951.618688114] [pbl_capacity_sim]: SCAN 6.85 s incl. return, 6 objects, camera 4.70 s
+[python-1] [INFO] [1797328956.547642817] [pbl_mujoco]: C1_2 is held by both fingers: attached in MoveIt. True pad gap 46.9 mm, closing axis at 147.0 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328957.560028482] [pbl_capacity_sim]: holding C1: finger gap 46 mm (expected 50)
+[python-1] [WARN] [1797328963.542172402] [pbl_mujoco]: C1_2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797328967.653360476] [pbl_capacity_sim]: HELD_CAMERA 3.624 s C1
+[capacity_pick-5] [INFO] [1797328967.654230873] [pbl_capacity_sim]: C1 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797328967.655091830] [pbl_capacity_sim]: C1 at (0.789, 0.188) label N (no sticker on any face seen, 15.7 s since the pick started)
+[capacity_pick-5] [INFO] [1797328967.967513614] [pbl_capacity_sim]: ROUTE {"code":"C1","area":"pallet","choices":6,"ms":246.0,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.455,0.335],"layer":3,"yaw":90,"carry":6.721,"lower":1.09,"height":0.3191,"descent_mm":100.0,"travel":328.59,"excess":59.26,"wrist":27.45,"score":10.604,"ms":101.9},{"rank":1,"xy":[0.225,0.335],"layer":1,"yaw":90,"carry":6.491,"lower":1.711,"height":0.2461,"descent_mm":167.0,"travel":365.19,"excess":66.15,"wrist":42.34,"score":13.025,"ms":143.8}]}
+[capacity_pick-5] [INFO] [1797328975.043759588] [pbl_capacity_sim]: REFILL OK: C1 has left the table, put one new object on it
+[python-1] [INFO] [1797328976.565894968] [pbl_mujoco]: feed: B3 put on the table at (0.772, 0.144), 15 still waiting
+[python-1] [INFO] [1797328977.542293913] [pbl_mujoco]: C1_2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797328980.172220868] [pbl_capacity_sim]: C1 stacked on H1#4 (98% supported, layer 3)
+[capacity_pick-5] [INFO] [1797328980.173132384] [pbl_capacity_sim]: placed C1 (N) in the pallet at (0.455, 0.335) in 28.2 s
+[capacity_pick-5] [INFO] [1797328980.173999791] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797328980.270068977] [pbl_capacity_sim]: JOINT_PLAN 0.094 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797328986.449468382] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797328986.452610061] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.192) F [fixed]
+[capacity_pick-5] [INFO] [1797328986.454021357] [pbl_capacity_sim]: SCAN 6.28 s incl. return, 6 objects, camera 4.44 s
+[python-1] [INFO] [1797328991.044663163] [pbl_mujoco]: C2 is held by both fingers: attached in MoveIt. True pad gap 62.9 mm, closing axis at 168.1 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797328992.223571570] [pbl_capacity_sim]: holding C2: finger gap 60 mm (expected 64)
+[python-1] [WARN] [1797328997.541475109] [pbl_mujoco]: C2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329001.555361807] [pbl_capacity_sim]: HELD_CAMERA 3.456 s C2
+[capacity_pick-5] [INFO] [1797329001.556760567] [pbl_capacity_sim]: C2 view 1/1: F
+[capacity_pick-5] [INFO] [1797329001.558146582] [pbl_capacity_sim]: C2 at (0.677, 0.005) label F (inspection, 14.9 s since the pick started)
+[capacity_pick-5] [INFO] [1797329002.038060085] [pbl_capacity_sim]: ROUTE {"code":"C2","area":"F","choices":3,"ms":387.5,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.392,0.062],"layer":1,"yaw":90,"carry":5.821,"lower":1.562,"height":0.1685,"descent_mm":137.0,"travel":237.39,"excess":12.64,"wrist":13.37,"score":7.519,"ms":139.8},{"rank":1,"xy":[0.357,0.062],"layer":1,"yaw":90,"carry":5.933,"lower":1.606,"height":0.1685,"descent_mm":137.0,"travel":247.05,"excess":10.91,"wrist":14.12,"score":8.414,"ms":107.7},{"rank":2,"xy":[0.392,0.062],"layer":1,"yaw":0,"carry":5.96,"lower":1.562,"height":0.1685,"descent_mm":137.0,"travel":354.36,"excess":61.1,"wrist":79.25,"score":10.501,"ms":139.6}]}
+[capacity_pick-5] [INFO] [1797329008.225011251] [pbl_capacity_sim]: REFILL WAIT: F buffer beside the staging area
+[python-1] [INFO] [1797329011.042715466] [pbl_mujoco]: C2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329013.960056195] [pbl_capacity_sim]: placed C2 (F) in the F buffer at (0.392, 0.062) in 27.3 s
+[capacity_pick-5] [INFO] [1797329014.100065272] [pbl_capacity_sim]: JOINT_PLAN 0.099 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329021.291222051] [pbl_capacity_sim]: 5/5 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797329021.294117687] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.192) F [fixed]
+[capacity_pick-5] [INFO] [1797329021.295384985] [pbl_capacity_sim]: SCAN 7.30 s incl. return, 5 objects, camera 4.44 s
+[capacity_pick-5] [INFO] [1797329021.331563233] [pbl_capacity_sim]: KEEP_CLEAR B3: try other visible parts first
+[capacity_pick-5] [INFO] [1797329021.352631391] [pbl_capacity_sim]: KEEP_CLEAR B5: try other visible parts first
+[python-1] [INFO] [1797329026.542362998] [pbl_mujoco]: B2_2 is held by both fingers: attached in MoveIt. True pad gap 39.9 mm, closing axis at 90.2 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329027.375299193] [pbl_capacity_sim]: holding B2: finger gap 40 mm (expected 42)
+[capacity_pick-5] [INFO] [1797329037.295206748] [pbl_capacity_sim]: HELD_CAMERA 4.107 s B2
+[capacity_pick-5] [INFO] [1797329037.296555201] [pbl_capacity_sim]: B2 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329041.713523129] [pbl_capacity_sim]: HELD_CAMERA 2.842 s B2
+[capacity_pick-5] [INFO] [1797329041.714491318] [pbl_capacity_sim]: B2 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797329046.326162101] [pbl_capacity_sim]: HELD_CAMERA 2.993 s B2
+[capacity_pick-5] [INFO] [1797329046.327453110] [pbl_capacity_sim]: B2 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797329055.133476100] [pbl_capacity_sim]: HELD_CAMERA 3.439 s B2
+[capacity_pick-5] [INFO] [1797329055.134730487] [pbl_capacity_sim]: B2 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797329056.260423490] [pbl_capacity_sim]: B2 at (0.572, -0.115) label N (no sticker on any face seen, 34.9 s since the pick started)
+[capacity_pick-5] [INFO] [1797329056.662368302] [pbl_capacity_sim]: ROUTE {"code":"B2","area":"pallet","choices":4,"ms":336.1,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.345,0.466],"layer":2,"yaw":90,"carry":6.567,"lower":1.842,"height":0.2924,"descent_mm":207.0,"travel":367.33,"excess":93.59,"wrist":33.77,"score":10.848,"ms":180.8},{"rank":1,"xy":[0.295,0.341],"layer":2,"yaw":90,"carry":6.606,"lower":1.384,"height":0.2924,"descent_mm":137.0,"travel":368.97,"excess":94.12,"wrist":43.36,"score":15.065,"ms":154.9}]}
+[python-1] [WARN] [1797329061.043824133] [pbl_mujoco]: B2_2 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329063.574304398] [pbl_capacity_sim]: REFILL OK: B2 has left the table, put one new object on it
+[python-1] [INFO] [1797329065.562093544] [pbl_mujoco]: feed: B6 put on the table at (0.594, -0.064), 14 still waiting
+[python-1] [INFO] [1797329066.542482996] [pbl_mujoco]: B2_2 released: back in the MoveIt world
+[python-1] [INFO] [1797329067.558611357] [pbl_mujoco]: feed: C1 put on the table at (0.710, 0.049), 13 still waiting
+[capacity_pick-5] [INFO] [1797329070.231220134] [pbl_capacity_sim]: B2 stacked on B1#5 (88% supported, layer 2)
+[capacity_pick-5] [INFO] [1797329070.232592553] [pbl_capacity_sim]: placed B2 (N) in the pallet at (0.345, 0.466) in 48.8 s
+[capacity_pick-5] [INFO] [1797329070.274338197] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329070.370398035] [pbl_capacity_sim]: JOINT_PLAN 0.093 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329077.157675059] [pbl_capacity_sim]: 6/6 objects accepted (3 frames fused)
+[capacity_pick-5] [INFO] [1797329077.161533281] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.192) F [fixed], (0.709, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329077.162820867] [pbl_capacity_sim]: SCAN 6.89 s incl. return, 6 objects, camera 4.53 s
+[python-1] [INFO] [1797329082.044974698] [pbl_mujoco]: B6 is held by both fingers: attached in MoveIt. True pad gap 57.9 mm, closing axis at 0.2 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329082.912244627] [pbl_capacity_sim]: holding B6: finger gap 58 mm (expected 60)
+[python-1] [WARN] [1797329088.544175111] [pbl_mujoco]: B6 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329092.823464995] [pbl_capacity_sim]: HELD_CAMERA 3.771 s B6
+[capacity_pick-5] [INFO] [1797329092.824433027] [pbl_capacity_sim]: B6 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329097.314292310] [pbl_capacity_sim]: HELD_CAMERA 2.921 s B6
+[capacity_pick-5] [INFO] [1797329097.315241987] [pbl_capacity_sim]: B6 view 2/4: F
+[capacity_pick-5] [INFO] [1797329098.442395648] [pbl_capacity_sim]: B6 at (0.595, -0.064) label F (inspection, 21.2 s since the pick started)
+[capacity_pick-5] [INFO] [1797329098.792384090] [pbl_capacity_sim]: ROUTE {"code":"B6","area":"pallet","choices":4,"ms":304.3,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.38,0.34],"layer":2,"yaw":90,"carry":7.014,"lower":1.68,"height":0.3543,"descent_mm":177.0,"travel":423.79,"excess":73.44,"wrist":87.27,"score":9.987,"ms":144.5},{"rank":1,"xy":[0.24,0.455],"layer":1,"yaw":90,"carry":7.325,"lower":2.21,"height":0.3543,"descent_mm":247.0,"travel":493.53,"excess":102.14,"wrist":107.78,"score":18.299,"ms":159.4}]}
+[capacity_pick-5] [INFO] [1797329106.194109325] [pbl_capacity_sim]: REFILL OK: B6 has left the table, put one new object on it
+[python-1] [INFO] [1797329107.560837293] [pbl_mujoco]: feed: H2 put on the table at (0.537, -0.098), 12 still waiting
+[python-1] [INFO] [1797329109.046389622] [pbl_mujoco]: B6 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329112.669307067] [pbl_capacity_sim]: B6 stacked on B4#6 (100% supported, layer 2)
+[capacity_pick-5] [INFO] [1797329112.670550869] [pbl_capacity_sim]: placed B6 (F) in the pallet at (0.380, 0.340) in 35.4 s
+[capacity_pick-5] [INFO] [1797329112.693308957] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329112.780542644] [pbl_capacity_sim]: JOINT_PLAN 0.085 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329119.229205384] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797329119.233618869] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.192) F [fixed], (0.709, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329119.235060524] [pbl_capacity_sim]: SCAN 6.54 s incl. return, 6 objects, camera 4.57 s
+[python-1] [INFO] [1797329124.542680795] [pbl_mujoco]: B3 is held by both fingers: attached in MoveIt. True pad gap 55.9 mm, closing axis at 89.6 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329125.297112749] [pbl_capacity_sim]: holding B3: finger gap 56 mm (expected 58)
+[capacity_pick-5] [INFO] [1797329135.046828548] [pbl_capacity_sim]: HELD_CAMERA 3.614 s B3
+[capacity_pick-5] [INFO] [1797329135.048119451] [pbl_capacity_sim]: B3 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329139.828795515] [pbl_capacity_sim]: HELD_CAMERA 3.207 s B3
+[capacity_pick-5] [INFO] [1797329139.829778535] [pbl_capacity_sim]: B3 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797329144.393533127] [pbl_capacity_sim]: HELD_CAMERA 2.990 s B3
+[capacity_pick-5] [INFO] [1797329144.394475352] [pbl_capacity_sim]: B3 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797329153.045499183] [pbl_capacity_sim]: HELD_CAMERA 3.244 s B3
+[capacity_pick-5] [INFO] [1797329153.046767484] [pbl_capacity_sim]: B3 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797329154.171698130] [pbl_capacity_sim]: B3 at (0.772, 0.144) label N (no sticker on any face seen, 34.9 s since the pick started)
+[capacity_pick-5] [INFO] [1797329154.520771346] [pbl_capacity_sim]: ROUTE {"code":"B3","area":"pallet","choices":3,"ms":323.0,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.441,0.454],"layer":4,"yaw":90,"carry":6.856,"lower":1.123,"height":0.333,"descent_mm":100.0,"travel":362.14,"excess":71.71,"wrist":30.79,"score":12.146,"ms":157.8},{"rank":1,"xy":[0.241,0.454],"layer":1,"yaw":90,"carry":6.71,"lower":2.208,"height":0.3,"descent_mm":247.0,"travel":393.88,"excess":119.15,"wrist":38.85,"score":14.093,"ms":164.9}]}
+[python-1] [WARN] [1797329157.543080656] [pbl_mujoco]: B3 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329161.715559883] [pbl_capacity_sim]: REFILL OK: B3 has left the table, put one new object on it
+[python-1] [INFO] [1797329163.560383424] [pbl_mujoco]: feed: B6_2 put on the table at (0.700, -0.075), 11 still waiting
+[python-1] [INFO] [1797329164.043792270] [pbl_mujoco]: B3 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329167.029376424] [pbl_capacity_sim]: B3 stacked on H3#8 (83% supported, layer 4)
+[capacity_pick-5] [INFO] [1797329167.030344078] [pbl_capacity_sim]: placed B3 (N) in the pallet at (0.441, 0.454) in 47.7 s
+[capacity_pick-5] [INFO] [1797329167.054567719] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329167.169052630] [pbl_capacity_sim]: JOINT_PLAN 0.112 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329173.771571910] [pbl_capacity_sim]: 6/6 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797329173.775519727] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.192) F [fixed], (0.709, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329173.776654432] [pbl_capacity_sim]: SCAN 6.72 s incl. return, 6 objects, camera 4.54 s
+[capacity_pick-5] [INFO] [1797329173.828655716] [pbl_capacity_sim]: KEEP_CLEAR B6: try other visible parts first
+[python-1] [INFO] [1797329179.047643705] [pbl_mujoco]: H2 is held by both fingers: attached in MoveIt. True pad gap 60.6 mm, closing axis at 92.4 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329180.165585575] [pbl_capacity_sim]: holding H2: finger gap 60 mm (expected 62)
+[python-1] [WARN] [1797329185.549470211] [pbl_mujoco]: H2 moved in the grasp: 6 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329190.224403889] [pbl_capacity_sim]: HELD_CAMERA 4.193 s H2
+[capacity_pick-5] [INFO] [1797329190.225726757] [pbl_capacity_sim]: H2 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329194.537010324] [pbl_capacity_sim]: HELD_CAMERA 2.710 s H2
+[capacity_pick-5] [INFO] [1797329194.538037090] [pbl_capacity_sim]: H2 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797329198.877693780] [pbl_capacity_sim]: HELD_CAMERA 2.725 s H2
+[capacity_pick-5] [INFO] [1797329198.878987595] [pbl_capacity_sim]: H2 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797329207.645720649] [pbl_capacity_sim]: HELD_CAMERA 3.392 s H2
+[capacity_pick-5] [INFO] [1797329207.647253625] [pbl_capacity_sim]: H2 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797329208.776697398] [pbl_capacity_sim]: H2 at (0.538, -0.097) label N (no sticker on any face seen, 34.9 s since the pick started)
+[capacity_pick-5] [INFO] [1797329209.140009022] [pbl_capacity_sim]: ROUTE {"code":"H2","area":"pallet","choices":3,"ms":314.9,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.2908,0.341],"layer":2,"yaw":90,"carry":6.617,"lower":1.384,"height":0.2934,"descent_mm":137.0,"travel":370.35,"excess":94.51,"wrist":43.59,"score":11.361,"ms":157.8},{"rank":1,"xy":[0.2408,0.456],"layer":1,"yaw":90,"carry":6.739,"lower":2.322,"height":0.3084,"descent_mm":262.0,"travel":395.4,"excess":119.14,"wrist":38.85,"score":17.584,"ms":156.8}]}
+[capacity_pick-5] [INFO] [1797329216.092845035] [pbl_capacity_sim]: REFILL OK: H2 has left the table, put one new object on it
+[python-1] [INFO] [1797329217.562336185] [pbl_mujoco]: feed: B4_2 put on the table at (0.568, -0.198), 10 still waiting
+[python-1] [INFO] [1797329218.543058173] [pbl_mujoco]: H2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329221.959416434] [pbl_capacity_sim]: H2 stacked on C3#1 (87% supported, layer 2)
+[capacity_pick-5] [INFO] [1797329221.960656804] [pbl_capacity_sim]: placed H2 (N) in the pallet at (0.291, 0.341) in 48.0 s
+[capacity_pick-5] [INFO] [1797329221.987959305] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329222.084264549] [pbl_capacity_sim]: JOINT_PLAN 0.094 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329228.687410448] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797329228.691774279] [pbl_capacity_sim]: labels seen before picking: (0.770, -0.191) F [fixed], (0.709, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329228.693071643] [pbl_capacity_sim]: SCAN 6.71 s incl. return, 6 objects, camera 4.51 s
+[capacity_pick-5] [INFO] [1797329228.767876591] [pbl_capacity_sim]: KEEP_CLEAR B4: try other visible parts first
+[capacity_pick-5] [INFO] [1797329228.848752951] [pbl_capacity_sim]: KEEP_CLEAR B6: try other visible parts first
+[capacity_pick-5] [INFO] [1797329228.883775673] [pbl_capacity_sim]: KEEP_CLEAR B5: try other visible parts first
+[python-1] [INFO] [1797329234.049991346] [pbl_mujoco]: B2 is held by both fingers: attached in MoveIt. True pad gap 40.4 mm, closing axis at 90.5 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329235.046198539] [pbl_capacity_sim]: holding B2: finger gap 40 mm (expected 42)
+[capacity_pick-5] [INFO] [1797329243.913432991] [pbl_capacity_sim]: HELD_CAMERA 2.692 s B2
+[capacity_pick-5] [INFO] [1797329243.914841386] [pbl_capacity_sim]: B2 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797329243.916261130] [pbl_capacity_sim]: B2 at (0.770, -0.191) label F (table label and forward inspection, 15.0 s since the pick started)
+[capacity_pick-5] [INFO] [1797329244.398243811] [pbl_capacity_sim]: ROUTE {"code":"B2","area":"F","choices":3,"ms":373.7,"budget_hit":false,"selected":1,"trials":[{"rank":0,"xy":[0.336,0.13],"layer":1,"yaw":0,"carry":6.05,"lower":1.634,"height":0.1575,"descent_mm":137.0,"travel":383.07,"excess":58.14,"wrist":89.32,"score":9.259,"ms":135.0},{"rank":1,"xy":[0.385,0.161],"layer":1,"yaw":90,"carry":5.712,"lower":1.55,"height":0.1575,"descent_mm":137.0,"travel":247.51,"excess":21.87,"wrist":15.22,"score":8.354,"ms":123.7},{"rank":2,"xy":[0.406,0.165],"layer":1,"yaw":180,"carry":5.861,"lower":1.518,"height":0.1575,"descent_mm":137.0,"travel":373.42,"excess":72.06,"wrist":85.71,"score":10.403,"ms":114.7}]}
+[python-1] [WARN] [1797329248.542986322] [pbl_mujoco]: B2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329250.474947904] [pbl_capacity_sim]: REFILL WAIT: F buffer beside the staging area
+[python-1] [INFO] [1797329253.045415926] [pbl_mujoco]: B2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329256.261717835] [pbl_capacity_sim]: placed B2 (F) in the F buffer at (0.385, 0.161) in 27.3 s
+[capacity_pick-5] [INFO] [1797329256.375980103] [pbl_capacity_sim]: JOINT_PLAN 0.072 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329263.582394451] [pbl_capacity_sim]: 5/5 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797329263.586055051] [pbl_capacity_sim]: labels seen before picking: (0.710, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329263.587559866] [pbl_capacity_sim]: SCAN 7.28 s incl. return, 5 objects, camera 4.46 s
+[capacity_pick-5] [INFO] [1797329263.662201230] [pbl_capacity_sim]: KEEP_CLEAR B4: try other visible parts first
+[python-1] [INFO] [1797329269.549629138] [pbl_mujoco]: B1 is held by both fingers: attached in MoveIt. True pad gap 43.0 mm, closing axis at 89.7 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329270.494953242] [pbl_capacity_sim]: holding B1: finger gap 43 mm (expected 45)
+[capacity_pick-5] [INFO] [1797329280.056859473] [pbl_capacity_sim]: HELD_CAMERA 2.904 s B1
+[capacity_pick-5] [INFO] [1797329280.058264849] [pbl_capacity_sim]: B1 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329285.155983042] [pbl_capacity_sim]: HELD_CAMERA 2.878 s B1
+[capacity_pick-5] [INFO] [1797329285.156980183] [pbl_capacity_sim]: B1 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797329290.043193235] [pbl_capacity_sim]: HELD_CAMERA 3.311 s B1
+[capacity_pick-5] [INFO] [1797329290.044399789] [pbl_capacity_sim]: B1 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797329298.913816823] [pbl_capacity_sim]: HELD_CAMERA 3.291 s B1
+[capacity_pick-5] [INFO] [1797329298.915053731] [pbl_capacity_sim]: B1 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797329300.042224588] [pbl_capacity_sim]: B1 at (0.681, -0.193) label N (no sticker on any face seen, 36.3 s since the pick started)
+[capacity_pick-5] [INFO] [1797329300.458502411] [pbl_capacity_sim]: ROUTE {"code":"B1","area":"pallet","choices":4,"ms":379.9,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.35,0.4675],"layer":3,"yaw":90,"carry":6.579,"lower":1.63,"height":0.3029,"descent_mm":177.0,"travel":366.39,"excess":89.35,"wrist":32.74,"score":10.539,"ms":172.6},{"rank":1,"xy":[0.24,0.4525],"layer":1,"yaw":90,"carry":6.654,"lower":2.329,"height":0.3029,"descent_mm":262.0,"travel":392.57,"excess":117.55,"wrist":39.29,"score":17.479,"ms":207.0}]}
+[python-1] [WARN] [1797329305.549470903] [pbl_mujoco]: B1 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329307.399331209] [pbl_capacity_sim]: REFILL OK: B1 has left the table, put one new object on it
+[python-1] [INFO] [1797329309.055420468] [pbl_mujoco]: feed: C4_3 put on the table at (0.714, 0.145), 9 still waiting
+[python-1] [INFO] [1797329310.043636907] [pbl_mujoco]: B1 released: back in the MoveIt world
+[python-1] [INFO] [1797329311.048063964] [pbl_mujoco]: feed: C1_3 put on the table at (0.530, 0.068), 8 still waiting
+[capacity_pick-5] [INFO] [1797329313.618820560] [pbl_capacity_sim]: B1 stacked on B2#10 (100% supported, layer 3)
+[capacity_pick-5] [INFO] [1797329313.620914133] [pbl_capacity_sim]: placed B1 (N) in the pallet at (0.350, 0.467) in 49.9 s
+[capacity_pick-5] [INFO] [1797329313.681308900] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329313.797788488] [pbl_capacity_sim]: JOINT_PLAN 0.114 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329320.649463671] [pbl_capacity_sim]: 6/6 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797329320.654906097] [pbl_capacity_sim]: labels seen before picking: (0.714, 0.144) H [fixed+wrist], (0.531, 0.068) H [fixed+wrist], (0.709, 0.048) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329320.662902116] [pbl_capacity_sim]: SCAN 6.98 s incl. return, 6 objects, camera 4.60 s
+[python-1] [INFO] [1797329325.543844347] [pbl_mujoco]: C4_3 is held by both fingers: attached in MoveIt. True pad gap 75.9 mm, closing axis at 141.0 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329326.497688998] [pbl_capacity_sim]: holding C4: finger gap 76 mm (expected 80)
+[capacity_pick-5] [INFO] [1797329335.856932852] [pbl_capacity_sim]: HELD_CAMERA 2.832 s C4
+[capacity_pick-5] [INFO] [1797329335.858017507] [pbl_capacity_sim]: C4 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797329335.859009322] [pbl_capacity_sim]: C4 at (0.714, 0.144) label H (table label and forward inspection, 15.1 s since the pick started)
+[capacity_pick-5] [INFO] [1797329336.060028906] [pbl_capacity_sim]: ROUTE {"code":"C4","area":"pallet","choices":1,"ms":188.5,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.24,0.455],"layer":1,"yaw":90,"carry":6.582,"lower":2.327,"height":0.2985,"descent_mm":262.0,"travel":402.75,"excess":98.43,"wrist":50.59,"score":10.282,"ms":188.1}]}
+[python-1] [WARN] [1797329340.049544903] [pbl_mujoco]: C4_3 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329343.002315655] [pbl_capacity_sim]: REFILL OK: C4 has left the table, put one new object on it
+[python-1] [INFO] [1797329344.545747620] [pbl_mujoco]: feed: B5_2 put on the table at (0.673, 0.155), 7 still waiting
+[python-1] [INFO] [1797329346.552048257] [pbl_mujoco]: C4_3 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329350.830515710] [pbl_capacity_sim]: placed C4 (H) in the pallet at (0.240, 0.455) in 30.0 s
+[capacity_pick-5] [INFO] [1797329350.879284765] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329350.970415540] [pbl_capacity_sim]: JOINT_PLAN 0.089 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329357.995050713] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797329357.997900906] [pbl_capacity_sim]: labels seen before picking: (0.673, 0.155) F [fixed], (0.530, 0.067) H [fixed+wrist], (0.709, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329357.999212863] [pbl_capacity_sim]: SCAN 7.12 s incl. return, 6 objects, camera 4.56 s
+[python-1] [INFO] [1797329363.046004203] [pbl_mujoco]: C1_3 is held by both fingers: attached in MoveIt. True pad gap 48.5 mm, closing axis at 101.3 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329364.178902475] [pbl_capacity_sim]: holding C1: finger gap 46 mm (expected 50)
+[python-1] [WARN] [1797329369.543106318] [pbl_mujoco]: C1_3 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329373.226710092] [pbl_capacity_sim]: HELD_CAMERA 3.019 s C1
+[capacity_pick-5] [INFO] [1797329373.227984784] [pbl_capacity_sim]: C1 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797329373.229391813] [pbl_capacity_sim]: C1 at (0.530, 0.067) label H (table label and forward inspection, 15.1 s since the pick started)
+[capacity_pick-5] [INFO] [1797329373.451017882] [pbl_capacity_sim]: ROUTE {"code":"C1","area":"pallet","choices":1,"ms":197.8,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.225,0.335],"layer":1,"yaw":90,"carry":6.951,"lower":2.312,"height":0.3258,"descent_mm":247.0,"travel":382.74,"excess":80.34,"wrist":42.11,"score":10.363,"ms":197.5}]}
+[capacity_pick-5] [INFO] [1797329380.792653649] [pbl_capacity_sim]: REFILL OK: C1 has left the table, put one new object on it
+[python-1] [INFO] [1797329382.060837588] [pbl_mujoco]: feed: B3_2 put on the table at (0.566, -0.021), 6 still waiting
+[python-1] [INFO] [1797329384.544618509] [pbl_mujoco]: C1_3 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329388.748466683] [pbl_capacity_sim]: placed C1 (H) in the pallet at (0.225, 0.335) in 30.6 s
+[capacity_pick-5] [INFO] [1797329388.793633280] [pbl_capacity_sim]: LOAD_EARLY B2: protect a low release from a rising neighbour
+[capacity_pick-5] [INFO] [1797329388.794872150] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329388.899934222] [pbl_capacity_sim]: JOINT_PLAN 0.103 s return to scan before buffer
+[capacity_pick-5] [INFO] [1797329391.895717104] [pbl_capacity_sim]: cross to B2 above the stacks at Z 0.290 m
+[python-1] [INFO] [1797329397.545590610] [pbl_mujoco]: B2 is held by both fingers: attached in MoveIt. True pad gap 40.1 mm, closing axis at 90.8 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329398.532848225] [pbl_capacity_sim]: holding B2: finger gap 40 mm (expected 42)
+[capacity_pick-5] [INFO] [1797329400.777281974] [pbl_capacity_sim]: ROUTE {"code":"B2","area":"pallet","choices":3,"ms":265.1,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.35,0.466],"layer":4,"yaw":90,"carry":3.611,"lower":1.347,"height":0.3075,"descent_mm":137.0,"travel":168.3,"excess":10.39,"wrist":35.83,"score":5.637,"ms":93.5},{"rank":1,"xy":[0.245,0.456],"layer":2,"yaw":90,"carry":3.506,"lower":1.565,"height":0.2525,"descent_mm":162.0,"travel":146.41,"excess":10.26,"wrist":42.78,"score":8.96,"ms":171.3}]}
+[python-1] [INFO] [1797329407.554397739] [pbl_mujoco]: B2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329410.576381931] [pbl_capacity_sim]: B2 stacked on B1#14 (88% supported, layer 4)
+[capacity_pick-5] [INFO] [1797329410.577657333] [pbl_capacity_sim]: loaded B2 (F) from the F buffer onto the pallet at (0.350, 0.466, layer 4) in 19.5 s
+[capacity_pick-5] [INFO] [1797329410.683640332] [pbl_capacity_sim]: JOINT_PLAN 0.104 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329417.480400791] [pbl_capacity_sim]: 6/6 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797329417.484830728] [pbl_capacity_sim]: labels seen before picking: (0.673, 0.155) F [fixed], (0.710, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329417.486137678] [pbl_capacity_sim]: SCAN 6.91 s incl. return, 6 objects, camera 4.55 s
+[python-1] [INFO] [1797329422.543916702] [pbl_mujoco]: B4_2 is held by both fingers: attached in MoveIt. True pad gap 63.9 mm, closing axis at 0.9 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329423.693583095] [pbl_capacity_sim]: holding B4: finger gap 64 mm (expected 66)
+[python-1] [WARN] [1797329429.049002359] [pbl_mujoco]: B4_2 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329432.714735376] [pbl_capacity_sim]: HELD_CAMERA 2.929 s B4
+[capacity_pick-5] [INFO] [1797329432.715700983] [pbl_capacity_sim]: B4 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329437.084629961] [pbl_capacity_sim]: HELD_CAMERA 2.772 s B4
+[capacity_pick-5] [INFO] [1797329437.085908833] [pbl_capacity_sim]: B4 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797329441.555176129] [pbl_capacity_sim]: HELD_CAMERA 2.882 s B4
+[capacity_pick-5] [INFO] [1797329441.556100629] [pbl_capacity_sim]: B4 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797329450.408418430] [pbl_capacity_sim]: HELD_CAMERA 3.406 s B4
+[capacity_pick-5] [INFO] [1797329450.409764665] [pbl_capacity_sim]: B4 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797329451.552946832] [pbl_capacity_sim]: B4 at (0.568, -0.197) label N (no sticker on any face seen, 34.0 s since the pick started)
+[capacity_pick-5] [INFO] [1797329451.958746376] [pbl_capacity_sim]: ROUTE {"code":"B4","area":"pallet","choices":2,"ms":351.5,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.243,0.453],"layer":2,"yaw":90,"carry":6.843,"lower":1.971,"height":0.3283,"descent_mm":217.0,"travel":398.51,"excess":114.11,"wrist":38.68,"score":14.736,"ms":202.4},{"rank":1,"xy":[0.443,0.453],"layer":5,"yaw":90,"carry":7.412,"lower":1.293,"height":0.4013,"descent_mm":100.0,"travel":383.19,"excess":68.77,"wrist":30.72,"score":20.664,"ms":148.7}]}
+[capacity_pick-5] [INFO] [1797329459.194758190] [pbl_capacity_sim]: REFILL OK: B4 has left the table, put one new object on it
+[python-1] [INFO] [1797329461.060998104] [pbl_mujoco]: feed: C4_4 put on the table at (0.533, -0.177), 5 still waiting
+[python-1] [INFO] [1797329462.543533429] [pbl_mujoco]: B4_2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329466.366618842] [pbl_capacity_sim]: B4 stacked on C4#15 (92% supported, layer 2)
+[capacity_pick-5] [INFO] [1797329466.367930178] [pbl_capacity_sim]: placed B4 (N) in the pallet at (0.243, 0.453) in 48.8 s
+[capacity_pick-5] [INFO] [1797329466.404438626] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329466.509774489] [pbl_capacity_sim]: JOINT_PLAN 0.103 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329473.583420077] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797329473.587443029] [pbl_capacity_sim]: labels seen before picking: (0.673, 0.155) F [fixed], (0.710, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329473.588716006] [pbl_capacity_sim]: SCAN 7.18 s incl. return, 6 objects, camera 4.62 s
+[python-1] [INFO] [1797329479.051792825] [pbl_mujoco]: C4_4 is held by both fingers: attached in MoveIt. True pad gap 76.0 mm, closing axis at 9.5 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329479.964013103] [pbl_capacity_sim]: holding C4: finger gap 76 mm (expected 80)
+[python-1] [WARN] [1797329485.044926142] [pbl_mujoco]: C4_4 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329488.604265207] [pbl_capacity_sim]: HELD_CAMERA 2.790 s C4
+[capacity_pick-5] [INFO] [1797329488.605216637] [pbl_capacity_sim]: C4 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797329488.606195742] [pbl_capacity_sim]: C4 at (0.533, -0.176) label N (no sticker on any face seen, 14.8 s since the pick started)
+[capacity_pick-5] [INFO] [1797329488.938286945] [pbl_capacity_sim]: ROUTE {"code":"C4","area":"pallet","choices":1,"ms":260.8,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.245,0.455],"layer":3,"yaw":90,"carry":6.633,"lower":1.436,"height":0.2989,"descent_mm":147.0,"travel":403.86,"excess":99.6,"wrist":50.37,"score":11.625,"ms":260.4}]}
+[capacity_pick-5] [INFO] [1797329495.932939100] [pbl_capacity_sim]: REFILL OK: C4 has left the table, put one new object on it
+[python-1] [INFO] [1797329497.548278387] [pbl_mujoco]: feed: H1_3 put on the table at (0.640, -0.160), 4 still waiting
+[python-1] [INFO] [1797329498.550094656] [pbl_mujoco]: C4_4 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329501.907337599] [pbl_capacity_sim]: C4 stacked on B4#18 (88% supported, layer 3)
+[capacity_pick-5] [INFO] [1797329501.908169601] [pbl_capacity_sim]: placed C4 (N) in the pallet at (0.245, 0.455) in 28.1 s
+[capacity_pick-5] [INFO] [1797329501.940208543] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329502.046942333] [pbl_capacity_sim]: JOINT_PLAN 0.105 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329509.067437405] [pbl_capacity_sim]: 6/6 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797329509.071617631] [pbl_capacity_sim]: labels seen before picking: (0.672, 0.155) F [fixed], (0.709, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329509.072942870] [pbl_capacity_sim]: SCAN 7.13 s incl. return, 6 objects, camera 4.54 s
+[python-1] [INFO] [1797329514.046890388] [pbl_mujoco]: H1_3 is held by both fingers: attached in MoveIt. True pad gap 50.0 mm, closing axis at 151.6 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329514.861573694] [pbl_capacity_sim]: holding H1: finger gap 50 mm (expected 52)
+[capacity_pick-5] [INFO] [1797329524.555205188] [pbl_capacity_sim]: HELD_CAMERA 3.692 s H1
+[capacity_pick-5] [INFO] [1797329524.556541618] [pbl_capacity_sim]: H1 view 1/1: H
+[capacity_pick-5] [INFO] [1797329524.557941538] [pbl_capacity_sim]: H1 at (0.641, -0.159) label H (inspection, 15.4 s since the pick started)
+[capacity_pick-5] [WARN] [1797329524.603184545] [pbl_capacity_sim]: H1 (H): no legal support or free space
+[capacity_pick-5] [WARN] [1797329524.604327299] [pbl_capacity_sim]: H1: no legal support or free space (leaving it)
+[capacity_pick-5] [WARN] [1797329524.605304667] [pbl_capacity_sim]: still holding H1: putting it back where it was
+[python-1] [WARN] [1797329529.044784489] [pbl_mujoco]: H1_3 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[python-1] [INFO] [1797329533.543210873] [pbl_mujoco]: H1_3 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329537.484082762] [pbl_capacity_sim]: JOINT_PLAN 0.093 s return to scan pose
+[capacity_pick-5] [INFO] [1797329539.087724491] [pbl_capacity_sim]: JOINT_PLAN 0.075 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329543.930686225] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797329543.935034807] [pbl_capacity_sim]: labels seen before picking: (0.673, 0.155) F [fixed], (0.710, 0.050) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329543.936352140] [pbl_capacity_sim]: SCAN 4.92 s incl. return, 6 objects, camera 4.50 s
+[python-1] [INFO] [1797329548.543923099] [pbl_mujoco]: B6_2 is held by both fingers: attached in MoveIt. True pad gap 57.8 mm, closing axis at 0.2 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329549.395715630] [pbl_capacity_sim]: holding B6: finger gap 58 mm (expected 60)
+[python-1] [WARN] [1797329555.044264285] [pbl_mujoco]: B6_2 moved in the grasp: 5 mm, 0 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329559.355446894] [pbl_capacity_sim]: HELD_CAMERA 3.700 s B6
+[capacity_pick-5] [INFO] [1797329559.356784673] [pbl_capacity_sim]: B6 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329563.674299604] [pbl_capacity_sim]: HELD_CAMERA 2.701 s B6
+[capacity_pick-5] [INFO] [1797329563.675148484] [pbl_capacity_sim]: B6 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797329568.046384520] [pbl_capacity_sim]: HELD_CAMERA 2.774 s B6
+[capacity_pick-5] [INFO] [1797329568.047269347] [pbl_capacity_sim]: B6 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797329576.895348402] [pbl_capacity_sim]: HELD_CAMERA 3.423 s B6
+[capacity_pick-5] [INFO] [1797329576.896318416] [pbl_capacity_sim]: B6 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797329578.041520432] [pbl_capacity_sim]: B6 at (0.700, -0.074) label N (no sticker on any face seen, 34.1 s since the pick started)
+[capacity_pick-5] [INFO] [1797329578.571047646] [pbl_capacity_sim]: ROUTE {"code":"B6","area":"pallet","choices":3,"ms":394.2,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.25,0.455],"layer":4,"yaw":90,"carry":7.156,"lower":1.148,"height":0.3691,"descent_mm":102.0,"travel":405.87,"excess":104.26,"wrist":37.82,"score":15.389,"ms":215.6},{"rank":1,"xy":[0.295,0.34],"layer":3,"yaw":90,"carry":7.119,"lower":1.126,"height":0.3671,"descent_mm":100.0,"travel":382.07,"excess":80.07,"wrist":42.41,"score":18.562,"ms":178.3}]}
+[capacity_pick-5] [INFO] [1797329586.099406651] [pbl_capacity_sim]: REFILL OK: B6 has left the table, put one new object on it
+[python-1] [INFO] [1797329588.543893595] [pbl_mujoco]: B6_2 released: back in the MoveIt world
+[python-1] [INFO] [1797329590.051580840] [pbl_mujoco]: feed: C3_2 put on the table at (0.541, -0.181), 3 still waiting
+[capacity_pick-5] [INFO] [1797329591.458622781] [pbl_capacity_sim]: B6 stacked on C4#19 (99% supported, layer 4)
+[capacity_pick-5] [INFO] [1797329591.459879154] [pbl_capacity_sim]: placed B6 (N) in the pallet at (0.250, 0.455) in 47.5 s
+[capacity_pick-5] [INFO] [1797329591.497346234] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329591.613361672] [pbl_capacity_sim]: JOINT_PLAN 0.114 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329598.702926082] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797329598.708126244] [pbl_capacity_sim]: labels seen before picking: (0.541, -0.181) H [fixed], (0.673, 0.155) F [fixed], (0.710, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329598.709675390] [pbl_capacity_sim]: SCAN 7.21 s incl. return, 6 objects, camera 4.65 s
+[python-1] [INFO] [1797329604.074203355] [pbl_mujoco]: B3_2 is held by both fingers: attached in MoveIt. True pad gap 57.0 mm, closing axis at 89.0 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329605.229681227] [pbl_capacity_sim]: holding B3: finger gap 56 mm (expected 58)
+[python-1] [WARN] [1797329610.543758939] [pbl_mujoco]: B3_2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329614.495749856] [pbl_capacity_sim]: HELD_CAMERA 3.401 s B3
+[capacity_pick-5] [INFO] [1797329614.496990839] [pbl_capacity_sim]: B3 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329618.875686301] [pbl_capacity_sim]: HELD_CAMERA 2.757 s B3
+[capacity_pick-5] [INFO] [1797329618.876999032] [pbl_capacity_sim]: B3 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797329623.476220861] [pbl_capacity_sim]: HELD_CAMERA 2.915 s B3
+[capacity_pick-5] [INFO] [1797329623.477176096] [pbl_capacity_sim]: B3 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797329633.315894405] [pbl_capacity_sim]: HELD_CAMERA 4.197 s B3
+[capacity_pick-5] [INFO] [1797329633.317169184] [pbl_capacity_sim]: B3 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797329634.453292647] [pbl_capacity_sim]: B3 at (0.566, -0.021) label N (no sticker on any face seen, 35.5 s since the pick started)
+[capacity_pick-5] [INFO] [1797329634.909426814] [pbl_capacity_sim]: ROUTE {"code":"B3","area":"pallet","choices":2,"ms":410.5,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.446,0.454],"layer":5,"yaw":90,"carry":7.286,"lower":1.255,"height":0.388,"descent_mm":100.0,"travel":377.73,"excess":68.95,"wrist":30.76,"score":16.72,"ms":189.0},{"rank":1,"xy":[0.251,0.454],"layer":5,"yaw":90,"carry":7.497,"lower":1.228,"height":0.423,"descent_mm":100.0,"travel":411.97,"excess":100.27,"wrist":38.24,"score":18.388,"ms":221.1}]}
+[capacity_pick-5] [INFO] [1797329642.579729732] [pbl_capacity_sim]: REFILL OK: B3 has left the table, put one new object on it
+[python-1] [INFO] [1797329644.549112383] [pbl_mujoco]: feed: B5_3 put on the table at (0.562, -0.031), 2 still waiting
+[python-1] [INFO] [1797329645.047285946] [pbl_mujoco]: B3_2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329648.230941673] [pbl_capacity_sim]: B3 stacked on B3#12 (93% supported, layer 5)
+[capacity_pick-5] [INFO] [1797329648.232199409] [pbl_capacity_sim]: placed B3 (N) in the pallet at (0.446, 0.454) in 49.3 s
+[capacity_pick-5] [INFO] [1797329648.267377307] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329648.355820357] [pbl_capacity_sim]: JOINT_PLAN 0.086 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329654.949632645] [pbl_capacity_sim]: 6/6 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797329654.954145638] [pbl_capacity_sim]: labels seen before picking: (0.541, -0.180) H [fixed+wrist], (0.673, 0.155) F [fixed], (0.709, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329654.955417114] [pbl_capacity_sim]: SCAN 6.69 s incl. return, 6 objects, camera 4.51 s
+[python-1] [INFO] [1797329660.581402420] [pbl_mujoco]: B5 is held by both fingers: attached in MoveIt. True pad gap 53.9 mm, closing axis at 90.1 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329661.573593032] [pbl_capacity_sim]: holding B5: finger gap 54 mm (expected 56)
+[capacity_pick-5] [INFO] [1797329670.376323843] [pbl_capacity_sim]: HELD_CAMERA 2.289 s B5
+[capacity_pick-5] [INFO] [1797329670.377734123] [pbl_capacity_sim]: B5 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329677.025316088] [pbl_capacity_sim]: HELD_CAMERA 4.332 s B5
+[capacity_pick-5] [INFO] [1797329677.026813095] [pbl_capacity_sim]: B5 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797329681.394953591] [pbl_capacity_sim]: HELD_CAMERA 2.772 s B5
+[capacity_pick-5] [INFO] [1797329681.395880299] [pbl_capacity_sim]: B5 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797329690.174894292] [pbl_capacity_sim]: HELD_CAMERA 3.297 s B5
+[capacity_pick-5] [INFO] [1797329690.176296035] [pbl_capacity_sim]: B5 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797329691.337989685] [pbl_capacity_sim]: B5 at (0.555, 0.183) label N (no sticker on any face seen, 36.2 s since the pick started)
+[capacity_pick-5] [INFO] [1797329691.503765995] [pbl_capacity_sim]: ROUTE {"code":"B5","area":"pallet","choices":1,"ms":141.4,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.443,0.453],"layer":6,"yaw":90,"carry":7.642,"lower":1.422,"height":0.4327,"descent_mm":100.0,"travel":392.22,"excess":68.4,"wrist":30.78,"score":17.733,"ms":141.1}]}
+[python-1] [WARN] [1797329696.546303351] [pbl_mujoco]: B5 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329699.516157200] [pbl_capacity_sim]: REFILL OK: B5 has left the table, put one new object on it
+[python-1] [INFO] [1797329701.054619375] [pbl_mujoco]: feed: B3_3 put on the table at (0.768, -0.093), 1 still waiting
+[python-1] [INFO] [1797329702.046142425] [pbl_mujoco]: B5 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329705.507386796] [pbl_capacity_sim]: B5 stacked on B3#21 (94% supported, layer 6)
+[capacity_pick-5] [INFO] [1797329705.508266444] [pbl_capacity_sim]: placed B5 (N) in the pallet at (0.443, 0.453) in 50.3 s
+[capacity_pick-5] [INFO] [1797329705.534248200] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329705.619674714] [pbl_capacity_sim]: JOINT_PLAN 0.084 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329712.182525723] [pbl_capacity_sim]: 6/6 objects accepted (4 frames fused)
+[capacity_pick-5] [INFO] [1797329712.187683169] [pbl_capacity_sim]: labels seen before picking: (0.542, -0.180) H [fixed+wrist], (0.768, -0.092) H [fixed+wrist], (0.673, 0.155) F [fixed], (0.709, 0.049) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329712.188978994] [pbl_capacity_sim]: SCAN 6.65 s incl. return, 6 objects, camera 4.50 s
+[python-1] [INFO] [1797329717.544609422] [pbl_mujoco]: B5_3 is held by both fingers: attached in MoveIt. True pad gap 54.5 mm, closing axis at 89.7 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329718.658341957] [pbl_capacity_sim]: holding B5: finger gap 54 mm (expected 56)
+[python-1] [WARN] [1797329724.046145665] [pbl_mujoco]: B5_3 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329728.449174532] [pbl_capacity_sim]: HELD_CAMERA 3.879 s B5
+[capacity_pick-5] [INFO] [1797329728.450170618] [pbl_capacity_sim]: B5 view 1/4: no sticker
+[capacity_pick-5] [INFO] [1797329732.861943176] [pbl_capacity_sim]: HELD_CAMERA 2.810 s B5
+[capacity_pick-5] [INFO] [1797329732.863385000] [pbl_capacity_sim]: B5 view 2/4: no sticker
+[capacity_pick-5] [INFO] [1797329737.350477021] [pbl_capacity_sim]: HELD_CAMERA 2.907 s B5
+[capacity_pick-5] [INFO] [1797329737.351813173] [pbl_capacity_sim]: B5 view 3/4: no sticker
+[capacity_pick-5] [INFO] [1797329746.336834577] [pbl_capacity_sim]: HELD_CAMERA 3.514 s B5
+[capacity_pick-5] [INFO] [1797329746.338022847] [pbl_capacity_sim]: B5 view 4/4: no sticker
+[capacity_pick-5] [INFO] [1797329747.461647004] [pbl_capacity_sim]: B5 at (0.562, -0.031) label N (no sticker on any face seen, 35.0 s since the pick started)
+[capacity_pick-5] [INFO] [1797329747.613890381] [pbl_capacity_sim]: ROUTE {"code":"B5","area":"pallet","choices":1,"ms":134.4,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.443,0.453],"layer":7,"yaw":90,"carry":7.686,"lower":1.066,"height":0.44,"descent_mm":62.93,"travel":393.51,"excess":66.99,"wrist":28.09,"score":17.73,"ms":134.1}]}
+[capacity_pick-5] [INFO] [1797329755.673891619] [pbl_capacity_sim]: REFILL OK: B5 has left the table, put one new object on it
+[python-1] [INFO] [1797329757.550162072] [pbl_mujoco]: feed: C4_5 put on the table at (0.567, -0.037), 0 still waiting
+[python-1] [INFO] [1797329758.046177791] [pbl_mujoco]: B5_3 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329761.201962560] [pbl_capacity_sim]: B5 stacked on B5#22 (100% supported, layer 7)
+[capacity_pick-5] [INFO] [1797329761.203046351] [pbl_capacity_sim]: placed B5 (N) in the pallet at (0.443, 0.453) in 48.8 s
+[capacity_pick-5] [INFO] [1797329761.226864917] [pbl_capacity_sim]: REFILL WAIT: going back to the table, hands off the table
+[capacity_pick-5] [INFO] [1797329761.335607837] [pbl_capacity_sim]: JOINT_PLAN 0.106 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329767.839333581] [pbl_capacity_sim]: 6/6 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797329767.845155134] [pbl_capacity_sim]: labels seen before picking: (0.541, -0.180) H [fixed+wrist], (0.768, -0.092) H [fixed+wrist], (0.672, 0.155) F [fixed], (0.710, 0.048) F [fixed+wrist]
+[capacity_pick-5] [INFO] [1797329767.846692243] [pbl_capacity_sim]: SCAN 6.62 s incl. return, 6 objects, camera 4.44 s
+[python-1] [INFO] [1797329773.074232112] [pbl_mujoco]: C1 is held by both fingers: attached in MoveIt. True pad gap 46.7 mm, closing axis at 98.2 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329774.078656693] [pbl_capacity_sim]: holding C1: finger gap 46 mm (expected 50)
+[capacity_pick-5] [INFO] [1797329784.897744993] [pbl_capacity_sim]: HELD_CAMERA 4.438 s C1
+[capacity_pick-5] [INFO] [1797329784.899023099] [pbl_capacity_sim]: C1 view 1/1: no sticker
+[capacity_pick-5] [INFO] [1797329784.900335429] [pbl_capacity_sim]: C1 at (0.710, 0.048) label F (table label and forward inspection, 16.4 s since the pick started)
+[capacity_pick-5] [INFO] [1797329785.697292483] [pbl_capacity_sim]: ROUTE {"code":"C1","area":"F","choices":3,"ms":438.3,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.34,0.15],"layer":1,"yaw":90,"carry":6.105,"lower":1.548,"height":0.1915,"descent_mm":137.0,"travel":264.32,"excess":25.91,"wrist":15.73,"score":8.078,"ms":134.0},{"rank":1,"xy":[0.34,0.15],"layer":1,"yaw":180,"carry":6.296,"lower":1.548,"height":0.1915,"descent_mm":137.0,"travel":403.34,"excess":80.27,"wrist":88.46,"score":10.281,"ms":171.8},{"rank":2,"xy":[0.4,0.165],"layer":1,"yaw":90,"carry":5.952,"lower":1.487,"height":0.1915,"descent_mm":137.0,"travel":254.09,"excess":31.44,"wrist":15.45,"score":9.417,"ms":132.2}]}
+[python-1] [WARN] [1797329791.544805654] [pbl_mujoco]: C1 moved in the grasp: 5 mm, 2 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329792.209971450] [pbl_capacity_sim]: REFILL WAIT: F buffer beside the staging area
+[python-1] [INFO] [1797329795.046982279] [pbl_mujoco]: C1 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329798.172514143] [pbl_capacity_sim]: placed C1 (F) in the F buffer at (0.340, 0.150) in 29.7 s
+[capacity_pick-5] [INFO] [1797329798.428129147] [pbl_capacity_sim]: JOINT_PLAN 0.149 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329805.550984108] [pbl_capacity_sim]: 5/5 objects accepted (3 frames fused)
+[capacity_pick-5] [INFO] [1797329806.338254269] [pbl_capacity_sim]: labels seen before picking: (0.541, -0.180) H [fixed+wrist], (0.768, -0.092) H [fixed+wrist], (0.672, 0.154) F [fixed]
+[capacity_pick-5] [INFO] [1797329806.339338739] [pbl_capacity_sim]: SCAN 8.06 s incl. return, 5 objects, camera 5.07 s
+[python-1] [INFO] [1797329811.545986415] [pbl_mujoco]: B5_2 is held by both fingers: attached in MoveIt. True pad gap 54.4 mm, closing axis at 90.8 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329812.605389934] [pbl_capacity_sim]: holding B5: finger gap 54 mm (expected 56)
+[python-1] [WARN] [1797329818.046713900] [pbl_mujoco]: B5_2 moved in the grasp: 5 mm, 1 deg (MoveIt still has it where it was attached)
+[capacity_pick-5] [INFO] [1797329822.128788751] [pbl_capacity_sim]: HELD_CAMERA 3.646 s B5
+[capacity_pick-5] [INFO] [1797329822.130060582] [pbl_capacity_sim]: B5 view 1/1: F
+[capacity_pick-5] [INFO] [1797329822.131248169] [pbl_capacity_sim]: B5 at (0.672, 0.154) label F (table label and forward inspection, 15.3 s since the pick started)
+[capacity_pick-5] [INFO] [1797329822.803825313] [pbl_capacity_sim]: ROUTE {"code":"B5","area":"pallet","choices":1,"ms":641.9,"budget_hit":false,"selected":null,"trials":[{"rank":0,"xy":[0.443,0.453],"layer":8,"yaw":90,"reject":"preview carry: straight path would take 8 s","ms":188.6},{"rank":0,"xy":[0.443,0.453],"layer":8,"yaw":-90,"reject":"preview carry: straight path only 71% feasible","ms":449.9}]}
+[capacity_pick-5] [WARN] [1797329822.846289677] [pbl_capacity_sim]: B5: pallet: no short checked route among 2 previews (0.64 s) (leaving it)
+[capacity_pick-5] [WARN] [1797329822.847468009] [pbl_capacity_sim]: still holding B5: putting it back where it was
+[python-1] [INFO] [1797329832.045416159] [pbl_mujoco]: B5_2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329835.861452258] [pbl_capacity_sim]: JOINT_PLAN 0.089 s return to scan pose
+[capacity_pick-5] [INFO] [1797329837.565006673] [pbl_capacity_sim]: JOINT_PLAN 0.079 s go to vertical_compact pose
+[capacity_pick-5] [INFO] [1797329842.253784755] [pbl_capacity_sim]: 5/5 objects accepted (5 frames fused)
+[capacity_pick-5] [INFO] [1797329842.258686502] [pbl_capacity_sim]: labels seen before picking: (0.541, -0.180) H [fixed+wrist], (0.768, -0.093) H [fixed+wrist], (0.676, 0.154) F [fixed]
+[capacity_pick-5] [INFO] [1797329842.260085966] [pbl_capacity_sim]: SCAN 4.77 s incl. return, 5 objects, camera 4.35 s
+[capacity_pick-5] [INFO] [1797329842.774145157] [pbl_capacity_sim]: CAPACITY no eligible pick | 5 visible | {'no room for C3 (H)': 1, 'no room for B3 (H)': 1, 'no room for C4 (unseen)': 1}
+[capacity_pick-5] [INFO] [1797329842.775421421] [pbl_capacity_sim]: nothing new on the table for 0 s: sorting done
+[capacity_pick-5] [INFO] [1797329843.794121608] [pbl_capacity_sim]: cross to C1 above the stacks at Z 0.435 m
+[python-1] [INFO] [1797329849.545915045] [pbl_mujoco]: C1 is held by both fingers: attached in MoveIt. True pad gap 46.0 mm, closing axis at 99.8 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329850.449618439] [pbl_capacity_sim]: holding C1: finger gap 46 mm (expected 50)
+[capacity_pick-5] [INFO] [1797329852.515575960] [pbl_capacity_sim]: ROUTE {"code":"C1","area":"pallet","choices":1,"ms":88.0,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.295,0.34],"layer":3,"yaw":90,"carry":3.509,"lower":1.411,"height":0.3765,"descent_mm":137.0,"travel":139.97,"excess":8.44,"wrist":29.07,"score":8.112,"ms":87.7}]}
+[python-1] [INFO] [1797329859.574145968] [pbl_mujoco]: C1 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329862.646219802] [pbl_capacity_sim]: C1 stacked on H2#13 (100% supported, layer 3)
+[capacity_pick-5] [INFO] [1797329862.648306889] [pbl_capacity_sim]: loaded C1 (F) from the F buffer onto the pallet at (0.295, 0.340, layer 3) in 19.8 s
+[capacity_pick-5] [INFO] [1797329863.574519381] [pbl_capacity_sim]: cross to C2 above the stacks at Z 0.435 m
+[python-1] [INFO] [1797329870.545916186] [pbl_mujoco]: C2 is held by both fingers: attached in MoveIt. True pad gap 60.0 mm, closing axis at 169.2 deg from the object X axis.
+[capacity_pick-5] [INFO] [1797329871.452366141] [pbl_capacity_sim]: holding C2: finger gap 60 mm (expected 64)
+[capacity_pick-5] [INFO] [1797329873.712270172] [pbl_capacity_sim]: ROUTE {"code":"C2","area":"pallet","choices":1,"ms":108.9,"budget_hit":false,"selected":0,"trials":[{"rank":0,"xy":[0.252,0.452],"layer":5,"yaw":90,"carry":5.284,"lower":1.235,"height":0.4265,"descent_mm":100.0,"travel":235.77,"excess":12.48,"wrist":56.6,"score":13.645,"ms":108.7}]}
+[python-1] [INFO] [1797329882.048187840] [pbl_mujoco]: C2 released: back in the MoveIt world
+[capacity_pick-5] [INFO] [1797329885.134791053] [pbl_capacity_sim]: C2 stacked on B6#20 (92% supported, layer 5)
+[capacity_pick-5] [INFO] [1797329885.136128061] [pbl_capacity_sim]: loaded C2 (F) from the F buffer onto the pallet at (0.252, 0.452, layer 5) in 22.4 s
+[capacity_pick-5] [INFO] [1797329885.239578935] [pbl_capacity_sim]: JOINT_PLAN 0.101 s return to scan pose
+[capacity_pick-5] [INFO] [1797329887.685441841] [pbl_capacity_sim]: summary
+[capacity_pick-5]   on the pallet 25 (7 on the deck, 6 in layer 2, 5 in layer 3, 3 in layer 4, 2 in layer 5, 1 in layer 6, 1 in layer 7): C3:H H1:H C4:H H1:N B1:H B4:N C4:N H3:N C1:N B2:N B6:F B3:N H2:N B1:N C4:H C1:H B4:N C4:N B6:N B3:N B5:N B5:N B2:F C1:F C2:F
+[capacity_pick-5]   time: sorting 1219 s, loading the buffers 45 s, total 1263 s
+[capacity_pick-5]   left at (0.641, -0.159) H1: no legal support or free space
+[capacity_pick-5]   left at (0.672, 0.154) B5: pallet: no short checked route among 2 previews (0.64 s)
+[capacity_pick-5]   pallet check: all 25 objects within 15 mm of their planned place
+[capacity_pick-5]   planned joint travel (deg) J1..J6 [3229.5, 4105.3, 6486.6, 11795.1, 1367.7, 9797.2], sum 36781.4, max per move [61.1, 72.2, 76.7, 163.3, 67.9, 102.5]
+[capacity_pick-5]   time by step: pause 341 s, carry 191 s, forward 116 s, turn 100 s, move 73 s, lower 69 s, retreat 66 s, go 59 s, lift 48 s, descend 40 s, close 28 s, wait detect 25 s, release 19 s, open 19 s
+[capacity_pick-5] [INFO] [1797329887.686245902] [pbl_capacity_sim]: CAPACITY placed 25, ceiling 30, buffered 0 | 29 route searches, 4 rejected previews, 0 budget hits, max search 641.9 ms
+[capacity_pick-5] CAPACITY_FINISHED
+[python-1] TOOL_CHECK {"samples":126695,"contacts":{}}

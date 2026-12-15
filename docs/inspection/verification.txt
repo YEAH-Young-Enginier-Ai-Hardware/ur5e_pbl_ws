@@ -1,0 +1,151 @@
+UR5e / AG95 | 2026-12-14 | MuJoCo 3.17.0 | ROS 2 Humble
+vertical_compact | random | seed 13 | sort | viewer and camera_view disabled
+Software EGL | LIBGL_ALWAYS_SOFTWARE=1 | LP_NUM_THREADS=3
+RGB topic /front_camera/camera/color/image_raw
+
+15:05:04 B6 view 1/4: no sticker [-50.28 -18.39  25.4   21.64 -30.96 123.78]
+15:05:11 B6 view 2/4: no sticker [-50.28 -18.34  25.41  21.59 -30.92  33.78]
+15:05:18 B6 view 3/4: no sticker [-50.28 -18.3   25.43  21.54 -30.88 -56.22]
+15:05:23 B6 view 4/4: no sticker [ -50.28  -18.26   25.44   21.48  -30.85 -146.22]
+15:05:24 B6: label N (no sticker on any face seen) [-50.28 -18.22  25.46  21.43 -30.81 -56.95]
+15:05:50 C1: label F (seen before picking) [-14.94 -47.66  48.2  -90.48 -90.   -14.94]
+15:06:23 B4 view 1/4: no sticker [ -48.85  -19.83   27.74   22.01  -29.79 -147.52]
+15:06:31 B4 view 2/4: no sticker [-48.85 -19.79  27.75  21.96 -29.76 -57.52]
+15:06:38 B4 view 3/4: no sticker [-48.85 -19.75  27.77  21.91 -29.72  32.48]
+15:06:45 B4 view 4/4: no sticker [-48.85 -19.7   27.78  21.86 -29.68 122.48]
+15:06:47 B4: label N (no sticker on any face seen) [-48.85 -19.66  27.8   21.81 -29.65  33.14]
+15:07:28 C2 view 1/1: H [-48.49 -20.13  28.26  22.11 -29.52  32.13]
+15:07:28 C2: label H (inspection) [-48.49 -20.13  28.26  22.11 -29.52  32.13]
+15:08:06 B2 view 1/4: no sticker [-48.27 -20.39  28.5   22.21 -29.23 121.84]
+15:08:14 B2 view 2/4: no sticker [-48.27 -20.35  28.52  22.16 -29.19  31.84]
+15:08:21 B2 view 3/4: no sticker [-48.27 -20.31  28.54  22.11 -29.15 -58.16]
+15:08:28 B2 view 4/4: no sticker [ -48.27  -20.26   28.55   22.06  -29.12 -148.16]
+15:08:30 B2: label N (no sticker on any face seen) [-48.27 -20.22  28.57  22.01 -29.08 -58.89]
+
+on the pallet 5 (5 on the deck): C2:H B4:N B6:N B2:N C1:F
+time: sorting 268 s, loading the buffers 65 s, total 333 s
+pallet check: all 5 objects within 15 mm of their planned place
+planned joint travel (deg) J1..J6 [1022.1, 1109.4, 1562.1, 2227.0, 495.4, 2276.7], sum 8692.6, max per move [94.5, 66.5, 77.6, 137.1, 72.1, 133.7]
+Joint feedback warnings: 0
+Extra waits for held-part frames: 11
+Missed pre-pick fixed-camera snapshots: 6
+
+Build / tests
+Summary: 5 packages finished [1min 5s]
+29 passed in 4.22s
+
+Static bottom stickers
+B1 bottom [4381, 4381] ['H', 'H']
+B2 bottom [4383, 4383] ['F', 'F']
+B3 bottom [4390, 4390] ['H', 'H']
+B4 bottom [4400, 4400] ['F', 'F']
+B5 bottom [4383, 4383] ['H', 'H']
+B6 bottom [4402, 4402] ['F', 'F']
+C1 bottom [4402, 4402] ['H', 'H']
+C2 bottom [4391, 4391] ['F', 'F']
+C3 bottom [4402, 4402] ['H', 'H']
+C4 bottom [4383, 4383] ['F', 'F']
+H1 bottom [4405, 4405] ['H', 'H']
+H2 bottom [4388, 4388] ['F', 'F']
+H3 bottom [4400, 4400] ['H', 'H']
+13/13 labels read in 26 frames
+Minimum visible bottom sticker area: 4381 pixels
+
+Side and bottom stickers
+B1_1 bottom [4381, 4381, 4381, 4381] ['H', 'H', 'H', 'H']
+B1_2 side [0, 0, 0, 4010] [None, None, None, 'F']
+B1_3 side [0, 0, 1716, 0] [None, None, 'H', None]
+B1_4 side [0, 4009, 0, 0] [None, 'F', None, None]
+B1_5 side [1716, 0, 0, 0] ['H', None, None, None]
+B2_1 bottom [4383, 4383, 4383, 4383] ['F', 'F', 'F', 'F']
+B2_2 side [0, 0, 0, 4066] [None, None, None, 'H']
+B2_3 side [0, 0, 1804, 0] [None, None, 'F', None]
+B2_4 side [0, 4066, 0, 0] [None, 'H', None, None]
+B2_5 side [1804, 0, 0, 0] ['F', None, None, None]
+B3_1 bottom [4390, 4390, 4390, 4390] ['H', 'H', 'H', 'H']
+B3_2 side [0, 0, 0, 4024] [None, None, None, 'F']
+B3_3 side [0, 0, 2200, 0] [None, None, 'H', None]
+B3_4 side [0, 4024, 0, 0] [None, 'F', None, None]
+B3_5 side [2200, 0, 0, 0] ['H', None, None, None]
+B4_1 bottom [4400, 4400, 4400, 4400] ['F', 'F', 'F', 'F']
+B4_2 side [0, 0, 0, 3981] [None, None, None, 'H']
+B4_3 side [0, 0, 2746, 0] [None, None, 'F', None]
+B4_4 side [0, 3981, 0, 0] [None, 'H', None, None]
+B4_5 side [2746, 0, 0, 0] ['F', None, None, None]
+B5_1 bottom [4383, 4383, 4383, 4383] ['H', 'H', 'H', 'H']
+B5_2 side [0, 0, 0, 4050] [None, None, None, 'F']
+B5_3 side [0, 0, 1841, 0] [None, None, 'H', None]
+B5_4 side [0, 4050, 0, 0] [None, 'F', None, None]
+B5_5 side [1841, 0, 0, 0] ['H', None, None, None]
+B6_1 bottom [4402, 4402, 4402, 4402] ['F', 'F', 'F', 'F']
+B6_2 side [0, 0, 0, 3951] [None, None, None, 'H']
+B6_3 side [0, 0, 3951, 0] [None, None, 'F', None]
+B6_4 side [0, 3951, 0, 0] [None, 'H', None, None]
+B6_5 side [3951, 0, 0, 0] ['F', None, None, None]
+C1_1 bottom [4402] ['H']
+C2_1 bottom [4391] ['F']
+C3_1 bottom [4402] ['H']
+C4_1 bottom [4383] ['F']
+H1_1 bottom [4405] ['H']
+H2_1 bottom [4388, 4388, 4388, 4388] ['F', 'F', 'F', 'F']
+H2_2 side [0, 0, 2033, 0] [None, None, 'H', None]
+H2_3 side [0, 3244, 1673, 0] [None, 'F', 'F', None]
+H2_4 side [1561, 3344, 0, 0] ['H', 'H', None, None]
+H2_5 side [2033, 0, 0, 0] ['F', None, None, None]
+H2_6 side [1673, 0, 0, 3245] ['H', None, None, 'H']
+H2_7 side [0, 0, 1561, 3344] [None, None, 'F', 'F']
+H3_1 bottom [4400, 4400, 4400, 4400] ['H', 'H', 'H', 'H']
+H3_2 side [0, 0, 3458, 0] [None, None, 'F', None]
+H3_3 side [0, 3247, 1655, 0] [None, 'H', 'H', None]
+H3_4 side [1533, 3385, 0, 0] ['F', 'F', None, None]
+H3_5 side [3458, 0, 0, 0] ['H', None, None, None]
+H3_6 side [1655, 0, 0, 3247] ['F', None, None, 'F']
+H3_7 side [0, 0, 1533, 3386] [None, None, 'H', 'H']
+49/49 labels read in 181 frames
+Background sticker assigned to B3: 0/20 before, 0/20 with edge check
+
+Near-edge stickers
+checking [ 0.695 -0.205  0.24 ]
+Sticker offset signs (-1, -1)
+49/49 labels read in 181 frames
+Sticker offset signs (-1, 1)
+49/49 labels read in 181 frames
+Sticker offset signs (1, -1)
+49/49 labels read in 181 frames
+Sticker offset signs (1, 1)
+49/49 labels read in 181 frames
+Near-edge stickers read: 196/196
+
+Calibrated IK (offline)
+Calibrated scan TCP (m) [ 0.55128 -0.0032   0.47426]
+Calibrated staging: 700 poses, peak cable fraction 0.747
+Calibrated pallet: 700 poses, peak cable fraction 0.706
+Calibrated N: 700 poses, peak cable fraction 0.680
+Calibrated F: 700 poses, peak cable fraction 0.892
+Calibrated inspection: 130 poses, peak cable fraction 0.913
+
+Inspection sweep
+d435_housing to staging +110 mm: 33.22 mm at C4 yaw 248
+3523 model poses
+forearm to bracket: 109.88 mm at B6 yaw 123
+forearm to gripper_body: 157.44 mm at B6 yaw 377
+forearm to housing: 116.36 mm at B6 yaw 124
+wrist_1 to bracket: 66.24 mm at C4 yaw 391
+wrist_1 to gripper_body: 80.57 mm at B6 yaw 128
+wrist_1 to housing: 71.80 mm at C4 yaw 391
+
+Seed 13 arm trajectory
+33282 samples, 332.8 s, longest interval 0.010 s, max joint step 1.29 deg
+J1..J6 max offset from vertical (deg): [ 61.05  49.05 111.38  86.91  66.   137.89]
+J1..J6 fraction of nominal limits: [0.407 0.427 0.796 0.695 0.629 0.919]
+Samples on a different arm branch: 0
+Gripper within 5 deg of down: 61.0% of simulation time, maximum tilt 104.36 deg
+Within 5 deg while moving (>1 deg/s): 65.9%
+19 low descents of at least 50 mm
+33282 model poses
+forearm to bracket: 91.88 mm at 20.600 s
+forearm to gripper_body: 113.58 mm at 60.680 s
+forearm to housing: 98.53 mm at 20.620 s
+wrist_1 to bracket: 66.27 mm at 229.720 s
+wrist_1 to gripper_body: 75.72 mm at 303.280 s
+wrist_1 to housing: 71.90 mm at 229.720 s

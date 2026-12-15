@@ -79,6 +79,52 @@ class TestVertical(unittest.TestCase):
                     self.assertTrue(np.all(abs(turns-self.arm.cable_centre[5]) < self.arm.cable_bounds[5]))
         self.assertEqual(len(pd.vertical_views(0, 0.)), 0)
 
+    def test_compact_sim_shows_side_and_bottom_level_in_the_mast_camera(self):
+        # The mast looks down 45 degrees. A horizontal line in its image
+        # has constant (x-z)/(x+z) along the length of the held part.
+        ray = np.array([1.084, 0., .501]) - pd.FRONT_INSPECTION_CENTRE
+        a = math.radians(pd.FRONT_AZIMUTH)
+        c, s = math.cos(a), math.sin(a)
+        tilt = np.array([[c, -s, 0.], [s, c, 0.], [0., 0., 1.]]) @ pd.tilt(pd.FRONT_TILT)
+        x, _, z = (ray[:, None] + tilt[:, 2:3] * np.array([-.055, .055]))
+        rows = 360 / math.tan(math.radians(21)) * (x-z) / (x+z)
+        self.assertLess(abs(rows[1] - rows[0]), 1.)
+        direction = ray / np.linalg.norm(ray)
+        for yaw in pd.front_views(4, 0.):
+            bottom, side_a, side_b = direction @ tilt @ pd.down(yaw)
+            self.assertGreater(bottom, .70)
+            self.assertGreater(max(abs(side_a), abs(side_b)), .60)
+            self.assertLess(min(abs(side_a), abs(side_b)), .01)
+
+    def test_compact_sim_quarter_turns_keep_one_continuous_wrist_branch(self):
+        for count in range(1, 5):
+            angles = pd.front_views(count, 1.)
+            self.assertEqual(len(angles), count)
+            np.testing.assert_allclose(angles, pd.front_views(count, -1.)[::-1])
+            np.testing.assert_allclose(np.diff(angles), math.pi/2)
+            for offset in (240., 247.):
+                rolls = math.radians(offset) - angles
+                self.assertTrue(np.all(abs(rolls-self.arm.cable_centre[5]) < self.arm.cable_bounds[5]))
+        self.assertEqual(len(pd.front_views(0, 0.)), 0)
+
+    def test_compact_sim_stops_on_label_and_leaves_from_inner_view(self):
+        arm = self.arm
+        arm.square_inspection, arm.auto_views, arm.inspect_views = True, False, 4
+        arm.inspection_centre, arm.inspection_tilt = np.array(pd.FRONT_INSPECTION_CENTRE), np.eye(3)
+        arm.speed = .3
+        arm.solve_ik = lambda target, avoid, seed: seed
+        arm.straight, arm.status = Mock(), Mock()
+        grasp = SimpleNamespace(obj=SimpleNamespace(code='B4'), tcp_z=.03)
+        for sign in (-1, 1):
+            arm.arm = lambda: arm.scan_joints[:5] + [float(sign)]
+            for labels, turns in [(['H'], [-1]), ([None, 'F'], [-1]), ([None]*4, [-1, -1, -1, 1])]:
+                arm.checked_inspection_turn = Mock()
+                arm.look_at_held = Mock(side_effect=labels)
+                self.assertEqual(arm.vertical_inspection(grasp, None), labels[-1])
+                self.assertEqual(arm.look_at_held.call_count, len(labels))
+                steps = [call.args[0] for call in arm.checked_inspection_turn.call_args_list]
+                np.testing.assert_allclose(steps, sign*np.array(turns)*math.pi/2)
+
     def test_auto_sort_roll_order_keeps_views_and_limits_the_longest_leg(self):
         arm = self.arm
         arm.direct_n = False
@@ -366,6 +412,10 @@ class TestVertical(unittest.TestCase):
         for count, label in [(0, '?'), (1, '?'), (2, '?'), (3, 'N'), (4, 'N')]:
             arm.inspect_views = count
             self.assertEqual(arm.read_label(grasp, [])[0], label)
+        arm.square_inspection = True
+        for count, label in [(3, '?'), (4, 'N')]:
+            arm.inspect_views = count
+            self.assertEqual(arm.read_label(grasp, [])[0], label)
         arm.inspect_views = 1
         arm.inspect_held.return_value = 'F'
         self.assertEqual(arm.read_label(grasp, [])[0], 'F')
@@ -381,6 +431,12 @@ class TestVertical(unittest.TestCase):
             self.assertEqual(arm.inspection_count(code), 1)
         for code in ('B1', 'B6', 'H2', 'H3'):
             self.assertEqual(arm.inspection_count(code), 3)
+        arm.square_inspection = True
+        for code in ('B1', 'B6', 'H2', 'H3'):
+            self.assertEqual(arm.inspection_count(code), 4)
+        for code in ('C1', 'C2', 'C3', 'C4', 'H1'):
+            self.assertEqual(arm.inspection_count(code), 1)
+        arm.square_inspection = False
         grasp = SimpleNamespace(obj=SimpleNamespace(shape='cylinder', code='C2'))
         self.assertEqual(arm.read_label(grasp, [])[0], 'N')
         arm.top_checked = False

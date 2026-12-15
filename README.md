@@ -1,5 +1,9 @@
 # UR5e 협동로봇설계 실습 셀
 
+[정면 검사와 수직 적재 시뮬레이션 실행 방법](sim/ur5e_forward_ws/README.md) · [적재 검증 결과](sim/ur5e_forward_ws/docs/maximize/verification.txt) · [최종 팔레트](sim/ur5e_forward_ws/docs/maximize/pallet.png)
+
+수직 파지 후 고정 카메라에 옆면과 밑면을 보여 주고 H·N·F 라벨별로 적재한다. 시드 13에서 18개 공급 시험은 18개, 최대 30개 공급 시험은 25개를 적재했다. **정면 검사 패키지는 손목의 케이블 보호 범위를 넘는 MuJoCo 전용 실험이다. 실기에서는 실행하지 않는다.**
+
 [김태현 작업 인수인계 · 2026-12-11 ~ 2026-12-14](docs/handover/handover_2026-12-11~2026-12-14_김태현.md)에서
 수직 자세를 선택한 이유, 배치별 시험 결과와 다음 실물 확인 순서를 볼 수 있다.
 

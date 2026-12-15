@@ -19,29 +19,52 @@ import verify_vertical as verify
 from vertical_layout import CABLE, FRONT, HOME, down, front_margin, vertical_ik
 
 
-def sweep(code):
+def sweep(code, square=False):
     """Union of manual and automatic inspection arcs, in whole degrees."""
-    yaws = np.concatenate([verify.pd.vertical_views(n, 0., code=code) for n in range(1, 5)])
+    yaws = np.concatenate([verify.inspection_views(code, n, square) for n in range(1, 5)])
     return range(round(np.degrees(yaws.min())), round(np.degrees(yaws.max()))+1)
 
 
-def inspections():
-    centre, tilt = verify.inspection_target()
+def inspections(square=False):
+    centre, tilt = verify.inspection_target(square)
+    if square:
+        # A conservative reference surface covering the feeding area at the
+        # height of the tallest standing part. Only this offline model changes.
+        model = verify.model([])
+        data = mj.MjData(model)
+        tools = tool_geoms(model)
+        stage = model.geom('staging')
+        height = max(part.height for part in verify.CATALOG.values())
+        stage.pos[2] += height
+        nearest = (np.inf, '', '')
     for code, item in verify.CATALOG.items():
-        _, up = verify.grasp_parameters(item)
+        gap, up = verify.grasp_parameters(item)
         tcp = centre + tilt[:, 2]*up
-        for deg in sweep(code):
+        for deg in sweep(code, square):
             r = tilt @ verify.pd.down(np.radians(deg))
-            yield f'{code} yaw {deg}', vertical_ik(tcp, r[:, 0], r[:, 1])
+            q = vertical_ik(tcp, r[:, 0], r[:, 1])
+            label = f'{code} yaw {deg}'
+            if square:
+                assert verify.pd.PickDemo.vertical_branch(q) and np.all(abs(q-HOME) < CABLE), label
+                data.qpos[:6], data.qpos[6:12] = q, gap
+                mj.mj_forward(model, data)
+                for geom in tools:
+                    distance = mj.mj_geomDistance(model, data, geom, stage.id, 1., None)
+                    nearest = min(nearest, (distance, label, model.geom(geom).name))
+            yield label, q
+    if square:
+        distance, label, geom = nearest
+        print(f'{geom} to staging +{height*1000:.0f} mm: {distance*1000:.2f} mm at {label}')
+        assert distance > 0., nearest
 
 
-def framing(output):
+def framing(output, square=False):
     """Project prism vertices into the nominal 1280x720 mast camera.
 
     Test a 6 mm shift along the closing tool's approach axis as well. This
     checks framing only. Occlusions and sticker ownership use verify_vertical.
     """
-    centre, tilt = verify.inspection_target()
+    centre, tilt = verify.inspection_target(square)
     focal = 360 / np.tan(np.radians(21))
 
     def pixels(vertices):
@@ -62,7 +85,7 @@ def framing(output):
                 a = np.arange(n)*2*np.pi/n
                 xy = item.length/2*np.column_stack([np.cos(a), np.sin(a)])
             vertices = np.array([[x, y, z] for x, y in xy for z in (-item.height/2, item.height/2)])
-            angles = sweep(code)
+            angles = sweep(code, square)
             r = np.stack([tilt @ verify.pd.down(np.radians(deg)) for deg in angles])
             axes = np.stack([r[:, :, 2], r[:, :, 1], -r[:, :, 0]], axis=1)
             points = vertices @ axes + centre
@@ -328,6 +351,7 @@ def check(samples, output=None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--square', action='store_true', help='use the compact simulator side-and-bottom views')
     parser.add_argument('--trace', type=Path, help='simulator joint samples in .npy format')
     parser.add_argument('--posture', type=Path, help='CSV of vertical posture metrics for --trace')
     parser.add_argument('--descents', type=Path, help='CSV of low approaches below Z 130 mm in --trace')
@@ -339,9 +363,9 @@ if __name__ == '__main__':
     if (args.posture or args.descents) and not args.trace:
         parser.error('--posture and --descents require --trace')
     if args.framing:
-        framing(args.framing)
+        framing(args.framing, args.square)
     if args.pairs:
         buffer_pairs(args.pairs)
     if args.refill_return:
         refill_return(args.refill_return)
-    check(trace(args.trace, args.posture, args.descents) if args.trace else inspections(), args.output)
+    check(trace(args.trace, args.posture, args.descents) if args.trace else inspections(args.square), args.output)

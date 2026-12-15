@@ -1,0 +1,12 @@
+Seed 328, max_picks=1, pallet_inset_mm=0, random, vertical_compact, 1 of 6 requested.
+MuJoCo, 2026-12-14, forward inspection.
+15:52:46 before picking: 0 sticker(s) read on the table [-14.06 -77.73  49.29 -61.56 -90.   -14.06]
+15:53:02 B6 view 1/4: no sticker [ -14.77  -52.66  102.96 -230.11  -75.23   -0.  ]
+15:53:06 B6 view 2/4: no sticker [ -14.77  -52.61  103.   -230.03  -75.23  -90.  ]
+15:53:11 B6 view 3/4: H [ -14.77  -52.55  103.04 -229.94  -75.23 -180.  ]
+15:53:14 B6: label H (inspection) [ -14.77  -52.43  103.12 -229.76  -75.23  -60.61]
+placed B6 (H) in the pallet at (0.385, 0.335) in 39.9 s
+on the pallet 1 (1 on the deck): B6:H
+time: sorting 49 s, loading the buffers 2 s, total 51 s
+pallet check: all 1 objects within 15 mm of their planned place
+planned joint travel (deg) J1..J6 [92.8, 123.2, 217.1, 415.9, 73.6, 455.7], sum 1378.2, max per move [40.6, 38.8, 52.1, 128.2, 58.3, 90.0]
