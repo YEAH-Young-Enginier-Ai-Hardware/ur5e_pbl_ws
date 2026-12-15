@@ -1,0 +1,185 @@
+{
+  "distance_choices": 11,
+  "farthest_selected": 5,
+  "farther_extra_joint_deg": -4.56,
+  "farther_extra_move_s": -0.3,
+  "searches": 22,
+  "checked": 45,
+  "rejected": 5,
+  "no_route": 1,
+  "transfers": 22,
+  "unable": 1,
+  "with_fallback": 0,
+  "longest_search_ms": 609.6,
+  "average_search_ms": 321.65,
+  "grouped_ms": 7076.3,
+  "rejected_slow": 1,
+  "slowest_rejected_s": 19.0,
+  "grasp_limits": 0,
+  "occlusion_skips": 3,
+  "early_buffer_attempts": 0,
+  "buffer_preflight_stops": 1,
+  "buffer_returns": 0,
+  "alternatives": 2,
+  "budget_hits": 0,
+  "mean_ms": 321.65,
+  "max_ms": 609.6,
+  "total_ms": 7076.3,
+  "joint_plans": 23,
+  "joint_max_s": 0.143,
+  "joint_sum_s": 2.2,
+  "held_s": 12.19,
+  "held_count": 36,
+  "held_max_s": 0.628,
+  "camera_at_table_s": 93.29,
+  "scans": 22,
+  "table_max_s": 4.5,
+  "scans_incl_return_s": 142.48,
+  "joint_replans": 0,
+  "joint_fallbacks": 0,
+  "timestamp_fallbacks": 0,
+  "max_carry_s": 7.255,
+  "max_wrist_deg": 95.02,
+  "max_excess_deg": 106.45,
+  "approach_reach": {
+    "auto": {
+      "reached": 19,
+      "tested": 19,
+      "outside_steps": [],
+      "min_elbow_deg": 54.82
+    },
+    "original": {
+      "reached": 18,
+      "tested": 19,
+      "outside_steps": [
+        17
+      ],
+      "min_elbow_deg": 29.79
+    },
+    "x290": {
+      "reached": 19,
+      "tested": 19,
+      "outside_steps": [],
+      "min_elbow_deg": 62.0
+    }
+  },
+  "layout_comparison": {
+    "samples": 84,
+    "reached": 84,
+    "original": 79,
+    "max_height_mm": 465
+  },
+  "short_approaches": 0,
+  "tool_check": {
+    "samples": 75892,
+    "contacts": {}
+  },
+  "grasp_warnings": 21,
+  "moved_unheld": [
+    "C3"
+  ],
+  "peak_height_mm": 267.85,
+  "min_support_pct": 82.13,
+  "min_edge_mm": -0.4,
+  "max_error_mm": 6.8,
+  "seed": 7,
+  "limit": 30,
+  "pallet": [
+    0.14,
+    0.44,
+    0.3,
+    0.5
+  ],
+  "pallet_mode": "x290",
+  "check_tool": true,
+  "lift_profile": "x290",
+  "scene_trace": true,
+  "on_pallet": 19,
+  "valid": 18,
+  "arrived": 24,
+  "inspected": 21,
+  "images": 36,
+  "classified": 21,
+  "pending": 11,
+  "correct": 21,
+  "layers": {
+    "1": 9,
+    "2": 6,
+    "3": 2,
+    "4": 1,
+    "5": 1
+  },
+  "labels": {
+    "N": 10,
+    "H": 5,
+    "F": 4
+  },
+  "remainder": {
+    "F": 1,
+    "supply": 4,
+    "queued": 6
+  },
+  "seconds": 759,
+  "errors": [
+    "C3 edge",
+    "unheld objects moved by more than 10 mm",
+    "unexpected contact intervals, see contacts.csv"
+  ],
+  "exit_z_mm": [
+    272.5,
+    325.0
+  ],
+  "pair_check": {
+    "samples": 75892,
+    "grasp": 85,
+    "support": 10,
+    "unexpected": 11
+  },
+  "motion": {
+    "samples": 75892,
+    "images": 36,
+    "max_forward_deg": 1.511,
+    "min_j4_deg": -230.009,
+    "min_j6_deg": -180.08,
+    "off_branch": 0,
+    "return_error_deg": 0.166,
+    "supply": {
+      "count": 22,
+      "lateral_mm": 4.451,
+      "tilt_deg": 0.183
+    },
+    "pallet": {
+      "count": 19,
+      "lateral_mm": 2.409,
+      "tilt_deg": 0.406
+    },
+    "buffer": {
+      "count": 3,
+      "lateral_mm": 0.678,
+      "tilt_deg": 0.157
+    }
+  },
+  "settle": {
+    "seconds": 10.0,
+    "drift_mm": 0.1334,
+    "tilt_deg": 0.5712
+  },
+  "offsets": {
+    "distance_mm": 3,
+    "worst": {
+      "name": "B3",
+      "on": "C3",
+      "observed_pct": 82.96,
+      "x_minus": 85.54,
+      "x_plus": 79.74,
+      "y_minus": 83.56,
+      "y_plus": 81.03,
+      "lowest_pct": 79.74,
+      "direction": "x_plus"
+    },
+    "below_80": [
+      "B3",
+      "B1_4"
+    ]
+  }
+}

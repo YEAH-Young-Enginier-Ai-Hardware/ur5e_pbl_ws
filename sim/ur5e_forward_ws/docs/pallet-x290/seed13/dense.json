@@ -1,0 +1,8 @@
+{
+  "recorded": 109711,
+  "period_ms": 2.0,
+  "poses": 548551,
+  "arrivals": 24,
+  "unexpected": {},
+  "note": "Interpolated poses. Excludes object/world, final supports and intended grasps."
+}

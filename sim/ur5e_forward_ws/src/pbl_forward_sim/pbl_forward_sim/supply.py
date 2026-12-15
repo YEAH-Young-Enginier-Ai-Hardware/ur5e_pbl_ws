@@ -30,4 +30,9 @@ def configure(scene, seed, limit, rect):
         return list(first), list(rest)
     scene.feed_plan = plan
     scene.PALLET = tuple(rect)
+    if hasattr(scene, 'FEED_PARK') and len(rest) > 20:
+        # The original waiting row was sized for 14 parts. At index 20
+        # it reaches the edge of the 4 m floor. Keep the full row below
+        # the worktables and out of view until each feed event.
+        scene.FEED_PARK = (-1.75, -1.2, .125)
     return first, rest

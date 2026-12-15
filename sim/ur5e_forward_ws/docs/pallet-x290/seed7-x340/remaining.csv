@@ -1,0 +1,12 @@
+name,code,expected,read,views,location,reason
+B1,B1,F,F,1,F,still_buffered
+B4,B4,F,F,3,F,still_buffered
+B5,B5,F,-,0,supply,not_picked
+C2,C2,H,-,0,supply,no_deck
+C3_2,C3,H,H,1,supply,no_deck
+B3_2,B3,H,-,0,supply,no_deck
+H1_3,H1,F,-,0,queued,not_supplied
+B1_6,B1,H,-,0,queued,not_supplied
+B6_2,B6,N,-,0,queued,not_supplied
+H3_2,H3,F,-,0,queued,not_supplied
+B6_3,B6,N,-,0,queued,not_supplied

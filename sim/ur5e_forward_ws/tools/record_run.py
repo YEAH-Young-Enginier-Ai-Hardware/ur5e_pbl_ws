@@ -9,7 +9,7 @@ import signal
 import subprocess
 import sys
 
-from pbl_forward_sim.capacity_layout import check_limit, check_session, choose_layout
+from pbl_forward_sim.capacity_layout import PALLET_MODES, check_limit, check_session, choose_layout
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,7 +24,12 @@ def run(args):
     # Keep machine-readable ROUTE and summary lines free of terminal escapes.
     os.environ['RCUTILS_COLORIZED_OUTPUT'] = '0'
     rect = choose_layout(args.pallet).rect
-    metadata = dict(seed=args.seed, limit=args.limit, pallet=rect, check_tool=True)
+    metadata = dict(seed=args.seed, limit=args.limit, pallet=rect, pallet_mode=args.pallet, check_tool=True)
+    if args.pallet == 'x290':
+        metadata['lift_profile'] = 'x290'
+    os.environ['PBL_CAPACITY_TRACE_SCENE'] = '1' if args.scene_trace else '0'
+    if args.scene_trace:
+        metadata['scene_trace'] = True
     (dest/'metadata.json').write_text(json.dumps(metadata)+'\n')
     print('실행 기록', dest, flush=True)
     command = ['ros2', 'launch', 'pbl_forward_sim', 'maximize.launch.py', 'viewer:=false',
@@ -73,6 +78,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seed', default=13, type=int)
     parser.add_argument('--limit', default=30, type=check_limit)
-    parser.add_argument('--pallet', choices=['auto', 'original'], default='auto')
+    parser.add_argument('--pallet', choices=PALLET_MODES, default='auto')
     parser.add_argument('--output', type=Path, help='New directory for this recording')
+    parser.add_argument('--scene-trace', action='store_true',
+                        help='Save full MuJoCo poses at 100 Hz and contact intervals for clearance analysis')
     review(run(parser.parse_args()))

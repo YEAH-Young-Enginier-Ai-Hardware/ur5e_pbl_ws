@@ -27,6 +27,50 @@ def outline(spot, shape, measured=None):
     return np.ascontiguousarray(1000*(face @ [[c, s], [-s, c]] + [x, y]), dtype=np.float32)
 
 
+def footprint_gap(a, b):
+    """Minimum planar separation of two convex outlines in mm. Contact is zero."""
+    if cv2.intersectConvexConvex(a, b)[0] > 0.:
+        return 0.
+    return max(0., min(-cv2.pointPolygonTest(poly, (float(x), float(y)), True)
+                       for poly, vertices in ((a, b), (b, a)) for x, y in vertices))
+
+
+def descent_gap(board, item, spot, observed):
+    """Separation in metres during the final vertical descent.
+
+    Use measured top centres and orientations where available. Only surfaces
+    higher than the landing plane can block a normal upright descent. The
+    support check accounts for the intended footprint at that plane.
+    """
+    closest = math.inf
+    incoming = None
+    radius = .5*math.hypot(item.along_other, item.along_closing)
+    for part in board.placed:
+        site = part.placement
+        if site.base+part.height <= spot.base+1.e-6 or part.name in spot.on:
+            continue
+        measured = observed.get(part.name)
+        x, y = measured[:2] if measured is not None else (site.x, site.y)
+        width, depth = site.box[2]-site.box[0], site.box[3]-site.box[1]
+        centre_distance = math.hypot(spot.x-x, spot.y-y)
+        if centre_distance > radius+.5*math.hypot(width, depth)+.025:
+            continue
+        if item.shape == 'cylinder' and part.shape == 'cylinder':
+            gap = centre_distance-(item.along_closing+width)/2
+        elif item.shape == 'cylinder':
+            poly = outline(site, part.shape, measured)
+            gap = -cv2.pointPolygonTest(poly, (1000*spot.x, 1000*spot.y), True)/1000-item.along_closing/2
+        else:
+            if incoming is None:
+                incoming = outline(spot, item.shape)
+            if part.shape == 'cylinder':
+                gap = -cv2.pointPolygonTest(incoming, (1000*x, 1000*y), True)/1000-width/2
+            else:
+                gap = footprint_gap(incoming, outline(site, part.shape, measured))/1000
+        closest = min(closest, gap)
+    return max(0., closest)
+
+
 def supported(board, item, spot, observed):
     """Check centred overlap and 3 mm placement uncertainty on each axis.
 

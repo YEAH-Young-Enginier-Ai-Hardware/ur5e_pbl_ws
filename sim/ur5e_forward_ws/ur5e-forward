@@ -47,6 +47,9 @@ case "$mode" in
     ;;
   status) exec /usr/bin/python3 "$root/tools/capacity_status.py" "$@" ;;
   hold) exec "$MUJOCO_PYTHON" "$root/tools/hold_check.py" "$@" ;;
+  gaps) exec "$MUJOCO_PYTHON" "$root/tools/scene_gaps.py" "$@" ;;
+  kinematics) exec "$MUJOCO_PYTHON" "$root/tools/kinematics_report.py" "$@" ;;
+  replay-contacts) exec "$MUJOCO_PYTHON" "$root/tools/replay_contacts.py" "$@" ;;
   audit)
     run=${1:-"$root/docs/maximize/record"}
     if (( $# )); then shift; fi
@@ -60,7 +63,7 @@ case "$mode" in
     exec "$MUJOCO_PYTHON" "$root/tools/feed_report.py" "$run" --seed "$seed" --check
     ;;
   pick|test) ;;
-  *) echo '사용법  ./ur5e-forward [pick|feed18|maximize|record|status|audit|hold|audit18|build|test] [옵션]' >&2; exit 2 ;;
+  *) echo '사용법  ./ur5e-forward [pick|feed18|maximize|record|status|audit|hold|kinematics|gaps|replay-contacts|audit18|build|test] [옵션]' >&2; exit 2 ;;
 esac
 source "$root/install/local_setup.bash"
 if [[ $mode == test ]]; then

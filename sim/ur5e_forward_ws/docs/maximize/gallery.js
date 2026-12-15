@@ -129,10 +129,17 @@ const edge = placed.reduce((a,b) => a.edge_mm < b.edge_mm ? a : b)
 const contact = summary.tool_check
   ? ' 100 Hz로 수집한 ' + summary.tool_check.samples.toLocaleString('ko-KR') +
     '개 표본에서 전완·손목·그리퍼 본체·손목 카메라와 물체 사이의 접촉 조합은 ' +
-    Object.keys(summary.tool_check.contacts).length + '개입니다. 그리퍼 손가락은 제외했습니다.' : ''
+    Object.keys(summary.tool_check.contacts).length + '개입니다.' +
+    (summary.pair_check ? '' : ' 그리퍼 손가락은 제외했습니다.') : ''
 el('quality').textContent = '최소 지지율 ' + minSupport.toFixed(1) + '% · 최대 중심 오차 ' +
   Math.max(...placed.map(r => r.error_mm)).toFixed(2) + ' mm · 추가 10초간 최대 이동 ' + drift.toFixed(2) +
   ' mm. 가장자리 여유가 가장 작은 물체는 ' + edge.name + '이며 ' + edge.edge_mm.toFixed(2) + ' mm입니다.' + contact
+if (summary.pair_check) {
+  el('quality').textContent += ' 그리퍼 손가락을 포함해 별도로 기록한 접촉 중 파지나 적재물 지지로 설명되지 않은 구간은 ' +
+    summary.pair_check.unexpected + '개입니다.'
+  el('contactFile').href = 'contacts.csv'
+  el('contactFile').hidden = false
+}
 if (summary.grasp_warnings) el('quality').textContent += ' 파지 중 그리퍼 내 물체 이동 경고는 ' + summary.grasp_warnings +
   '회로, 놓은 뒤 위치를 다시 확인했습니다.'
 if (summary.offsets) {
@@ -152,11 +159,21 @@ el('pendingLink').hidden = !remainder.length
 if (remainder.length) el('pendingLink').href = 'remaining.csv'
 const layout = summary.layout_comparison
 const shift = 350-box[0]
+const near = summary.pallet_mode === 'x290'
+const positionNote = near
+  ? '기본 자동 위치에서 고정 카메라 반대 방향으로 50 mm 옮겼습니다. 윗면은 X ' +
+    box[0] + '~' + box[1] + ' mm, Y ' + box[2] + '~' + box[3] + ' mm, Z +25 mm입니다. '
+  : '원래 중심 X 500 mm에서 X축으로 ' + (-shift) + ' mm 이동했습니다. '
 el('palletLocation').textContent = '팔레트 중심은 로봇 베이스 기준 X ' + (box[0]+box[1])/2 +
   ' mm, Y ' + (box[2]+box[3])/2 + ' mm입니다. ' + (shift ?
-  '기존보다 X축으로 ' + shift + ' mm 당겼습니다. 높이 ' + layout.max_height_mm + ' mm까지 31곳을 비교한 수직 자세 도달성 계산에서 기존 위치는 ' +
+  positionNote + '높이 ' + layout.max_height_mm + ' mm까지 수직 자세를 계산한 결과 원래 위치 X 500 mm는 ' +
   layout.samples + '개 중 ' + layout.original + '개, 이 위치는 ' + layout.reached + '개가 범위에 들었습니다. ' :
   '기존 위치를 유지했습니다. ') + '실행할 경로는 물체마다 MoveIt으로 다시 검사했습니다.'
+if (summary.exit_z_mm) {
+  const [start, target] = summary.exit_z_mm
+  el('palletLocation').textContent += ' 마지막 복귀 전 빈 그리퍼를 Z ' + start +
+    ' mm에서 ' + target + ' mm까지 수직으로 올렸습니다.'
+}
 const reach = summary.approach_reach
 if (reach?.auto) {
   el('reachFile').href = 'approach_reach.csv'
@@ -164,11 +181,13 @@ if (reach?.auto) {
   const original = reach.original
   el('reach').textContent = '이번 적재 순서와 진입 높이를 유지한 채 팔레트 위치만 바꿔 계산하면, 수직 자세로 도달하는 지점은 ' +
     '전체 ' + original.tested + '곳 중 원래 위치에서 ' + original.reached + '곳, 자동 선택 위치에서 ' +
-    reach.auto.reached + '곳입니다. ' +
+    reach.auto.reached + '곳' + (reach.x290 ? ', X 290 mm 위치에서 ' + reach.x290.reached + '곳' : '') + '입니다. ' +
     (original.outside_steps.length ? '원래 위치에서 범위를 벗어나는 적재 순번은 ' + original.outside_steps.join(', ') + '번입니다. ' : '') +
     '이 비교는 팔 길이와 관절 자세만 반영하며 접근 도중의 충돌은 포함하지 않습니다.'
 }
 const motion = summary.motion
+if (motion?.return_error_deg != null) el('palletLocation').textContent +=
+  ' 마지막 자세와 시작 자세의 최대 관절 차이는 ' + motion.return_error_deg.toFixed(2) + '°입니다.'
 if (motion?.pallet) el('motion').textContent = '팔레트 위 마지막 50 mm 하강에서 수평 이동은 최대 ' +
   motion.pallet.lateral_mm.toFixed(2) + ' mm, 수직에서 벗어난 각도는 최대 ' +
   motion.pallet.tilt_deg.toFixed(2) + '°였습니다. 검사 사진을 찍을 때 그리퍼의 정면 방향 오차는 최대 ' +

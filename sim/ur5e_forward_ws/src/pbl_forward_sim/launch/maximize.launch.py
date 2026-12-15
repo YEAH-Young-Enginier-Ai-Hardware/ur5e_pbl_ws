@@ -11,7 +11,7 @@ from launch.event_handlers import OnProcessExit, OnProcessIO
 from launch.events import Shutdown
 from launch_ros.actions import Node
 from pbl_cell.cell_layouts import LAYOUTS
-from pbl_forward_sim.capacity_layout import CELL, check_session, check_limit, choose_layout
+from pbl_forward_sim.capacity_layout import CELL, PALLET_MODES, check_session, check_limit, choose_layout
 from pbl_forward_sim.forward_pick import CENTRE
 
 
@@ -81,7 +81,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('limit', default_value='30', description='Supply ceiling, 1 to 30'),
         DeclareLaunchArgument('seed', default_value='13'),
-        DeclareLaunchArgument('pallet', default_value='auto', choices=('auto', 'original')),
+        DeclareLaunchArgument('pallet', default_value='auto', choices=PALLET_MODES),
         DeclareLaunchArgument('viewer', default_value='true', choices=switch),
         DeclareLaunchArgument('camera_view', default_value='true', choices=switch),
         DeclareLaunchArgument('rviz', default_value='false', choices=switch),

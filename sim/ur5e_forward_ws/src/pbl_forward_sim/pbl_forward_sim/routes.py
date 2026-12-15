@@ -8,7 +8,7 @@ import time
 import numpy as np
 from pbl_task import pick_demo as pd
 
-from .capacity_layout import approach_z, PREFERRED_ENTRY_Z
+from .capacity_layout import approach_z, PREFERRED_ENTRY_Z, X290
 from .support import mount_blocker
 
 
@@ -78,7 +78,7 @@ def clearance(board, here, spot, minimum):
     return height
 
 
-def lift_waypoint(here, goal):
+def lift_waypoint(here, goal, *, near_pallet=False):
     """Reach clearance before crossing the pallet, blending the inspection exit."""
     pose = pd.Pose()
     x, y = here.translation.x, here.translation.y
@@ -92,9 +92,14 @@ def lift_waypoint(here, goal):
         # transfer budget. Move toward the pallet during that lift, but
         # reach full clearance while still on the near side of the deck.
         high = goal.position.z >= PREFERRED_ENTRY_Z
-        t = .35 if high else .22
-        pose.position.x += t*(goal.position.x-x)
-        pose.position.y += (.43 if high else t)*(goal.position.y-y)
+        if near_pallet:
+            # At X290 turn toward the auxiliary table early. Delay the
+            # inward swing on lower entries to limit joint reversals.
+            dx, dy, t = (.50, .55, .50) if high else (.35, .55, .40)
+        else:
+            dx, dy, t = (.35, .43, .35) if high else (.22, .22, .22)
+        pose.position.x += dx*(goal.position.x-x)
+        pose.position.y += dy*(goal.position.y-y)
         a, b = [np.array([q.x, q.y, q.z, q.w]) for q in (here.rotation, goal.orientation)]
         if a @ b < 0.:
             b = -b
@@ -159,7 +164,8 @@ class RoutePlanner:
         goal = pd.tool_pose(spot.x, spot.y, float(above), yaw)
         via = []
         if where in ('pallet', 'N') and here.translation.z < above-.01:
-            via.append(lift_waypoint(here, goal))
+            via.append(lift_waypoint(here, goal,
+                                     near_pallet=where == 'pallet' and self.pallet_area == X290))
         path = self.plan_straight(goal, True, 'preview carry', self.carry_speed,
                                   max_duration=MAX_CARRY, start=start, via=via)
         travel = self.check_arm_path(path.joint_trajectory, 'preview carry', start)

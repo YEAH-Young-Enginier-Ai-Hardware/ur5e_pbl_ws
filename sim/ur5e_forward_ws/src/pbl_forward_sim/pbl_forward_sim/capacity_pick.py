@@ -9,7 +9,7 @@ import rclpy
 from pbl_task import pick_demo as pd
 
 from .buffer_plan import access, threatened
-from .capacity_layout import CELL, check_limit, check_session, choose_layout
+from .capacity_layout import CELL, PALLET_MODES, X290, check_limit, check_session, choose_layout
 from .feed import BASES
 from .forward_pick import ForwardPick, SimFrames
 from .placement import USUAL, blocks_open_column, options, buffer_options
@@ -46,6 +46,14 @@ class CapacityPick(RoutePlanner, ForwardPick):
         self.loaded_early = []
         self.tried_buffers = set()
         super().run()
+        # PickDemo logs a failed final return and still prints a pallet count.
+        # Do not emit the completion marker at a different arm pose.
+        if self.pallet_area == X290:
+            deadline = time.monotonic()+1.
+            while not np.allclose(self.arm(), self.scan_joints, rtol=0., atol=.01):
+                if time.monotonic() >= deadline:
+                    raise RuntimeError('X290 did not return to the scan pose')
+                rclpy.spin_once(self, timeout_sec=.05)
         times = [r['ms'] for r in self.route_log]
         denied = sum('reject' in t for r in self.route_log for t in r['trials'])
         budget = sum(r['budget_hit'] for r in self.route_log)
@@ -59,12 +67,13 @@ class CapacityPick(RoutePlanner, ForwardPick):
     def wait_for_servers(self):
         check_session()
         if (self.total_objects != check_limit(self.max_picks)
-                or self.pallet_area not in [choose_layout(m).rect for m in ('original', 'auto')]
+                or not any(self.pallet_area == choose_layout(m).rect for m in PALLET_MODES)
                 or self.cell_layout != CELL or self.scan_pose != CELL or self.flow != 'sort'
                 or self.place_mode != 'pallet' or not self.read_labels or not self.auto_views
                 or not self.square_inspection or not self.check_cables):
             raise RuntimeError('Use maximize.launch.py with the vertical_compact MuJoCo scene')
         pd.PickDemo.wait_for_servers(self)
+        self.wait_for_bridge_names()
         self.check_bridge()
         self.label_camera = ScanFrames(self.label_camera)
         if self.wrist_camera:
@@ -76,8 +85,40 @@ class CapacityPick(RoutePlanner, ForwardPick):
             f'MuJoCo only | inspection bounds J4 >= -235, J6 >= -182 deg | '
             f'supply ceiling {self.total_objects} | pallet {self.pallet_area}')
 
+    def wait_for_bridge_names(self):
+        """DDS can discover an endpoint before it resolves its node name."""
+        deadline = time.monotonic()+4.
+        while True:
+            pending = False
+            for topic in ('/joint_states', '/gripper/opening'):
+                names = [s.node_name for s in self.get_publishers_info_by_topic(topic)]
+                if names == ['pbl_mujoco']:
+                    continue
+                if names not in ([], ['_NODE_NAME_UNKNOWN_'], ['']):
+                    raise RuntimeError(f'{topic} has unexpected publishers: {names}')
+                pending = True
+            if not pending:
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError('MuJoCo publisher discovery timed out')
+            rclpy.spin_once(self, timeout_sec=.1)
+
     def move_to(self, joints, what, scaling=None, attempts=2, planning_time=1.):
         return super().move_to(joints, what, scaling, min(attempts, 2), min(planning_time, 1.))
+
+    def plan_straight(self, pose, avoid_collisions, what, *args, **kwargs):
+        path = super().plan_straight(pose, avoid_collisions, what, *args, **kwargs)
+        # A full Cartesian fraction can still have failed time parameterization.
+        # Reject it while present() can still ask for a checked joint plan.
+        if self.pallet_area == X290:
+            previous = -1
+            for point in path.joint_trajectory.points:
+                t = point.time_from_start
+                ns = t.sec*1_000_000_000+t.nanosec
+                if ns <= previous:
+                    raise pd.Failure(f'{what}: Cartesian timestamps do not increase')
+                previous = ns
+        return path
 
     def run_action(self, client, goal, timeout, what):
         if client != self.move:
@@ -194,7 +235,23 @@ class CapacityPick(RoutePlanner, ForwardPick):
     def plan_grasp(self, obj, objects):
         self._grasp_limit = time.monotonic()+1.5
         try:
-            return super().plan_grasp(obj, objects)
+            grasp, reason = super().plan_grasp(obj, objects)
+            if grasp is None or self.pallet_area != X290 or obj.shape != 'cylinder':
+                return grasp, reason
+            # Keep the upper rim below the inner knuckle. Recheck both
+            # poses at the raised TCP with the original time budget. The
+            # buffer, inspection and release all use this same offset.
+            # A high grip on a long cylinder gives it too much leverage
+            # to tilt while turning out of the forward inspection pose.
+            z = grasp.tcp_z + (.002 if pd.CATALOG[obj.code].height >= .100 else .005)
+            if not self.fingers_free(obj, objects, grasp.yaw, grasp.open_angle, z):
+                return None, 'cylinder approach obstructed'
+            p = obj.pose.position
+            above = pd.tool_pose(p.x, p.y, z+pd.APPROACH, grasp.yaw)
+            joints = self.solve_ik(above, True, grasp.above_joints)
+            if joints is None or self.solve_ik(pd.tool_pose(p.x, p.y, z, grasp.yaw), False, joints) is None:
+                return None, 'no IK for raised cylinder grasp'
+            return pd.Grasp(obj, grasp.yaw, grasp.open_angle, z, joints), reason
         finally:
             if time.monotonic() >= self._grasp_limit:
                 self.get_logger().warning(f'GRASP_LIMIT {obj.code}: stopped testing IK after 1.5 s')
@@ -378,6 +435,25 @@ class CapacityPick(RoutePlanner, ForwardPick):
                  if access(self.pallet, self.observed, item.grasp, option)}
         return (not sites, len(sites), -pd.CATALOG[item.obj.code].height)
 
+    def clear_stack_before_return(self):
+        """At the near pallet, leave the last low column vertically before turning."""
+        if self.pallet_area != X290 or not self.pallet.placed:
+            return
+        here = self.tf.lookup_transform(pd.WORLD, pd.TCP, pd.Time()).transform
+        x, y, z = here.translation.x, here.translation.y, here.translation.z
+        xa, xb, ya, yb = self.pallet_area
+        # Same clearance above the stack as PickDemo.buffer_waypoints().
+        high = max(self.pallet.max_height, self.buffers.max_height) + .030
+        if not (xa <= x <= xb and ya <= y <= yb) or z >= high-.001:
+            return
+        if not self.wait_attached(False, timeout=2.):
+            raise RuntimeError('Cannot lift before final return with a part attached')
+        target = pd.Pose()
+        target.position.x, target.position.y, target.position.z = x, y, high
+        target.orientation = here.rotation
+        self.get_logger().info(f'PALLET_EXIT vertical lift from Z {z:.4f} to {high:.4f} m')
+        self.straight(target, True, 'clear pallet before final return', max_duration=5.5)
+
     def load(self):
         done = list(self.loaded_early)
         for buffer in ('N', 'F'):
@@ -389,6 +465,7 @@ class CapacityPick(RoutePlanner, ForwardPick):
                 line = self.unload(buffer, item, 'low')
                 if line:
                     done.append(line)
+        self.clear_stack_before_return()
         return done
 
 

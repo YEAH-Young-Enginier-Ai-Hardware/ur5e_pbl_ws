@@ -42,7 +42,12 @@ def export(run, out):
         if abs(float(source.stem.split('-')[-1])-stamp) > 1.5:
             raise ValueError(f'missing camera observation for {event}')
         target = f'frames/{name}-{len(frames[name])+1}.png'
-        shutil.copyfile(source, out/target)
+        # An archived gallery may share its images with the original capture.
+        photo = out/target
+        if not photo.exists() or not source.samefile(photo):
+            if photo.exists() and photo.stat().st_nlink > 1:
+                raise ValueError(f'gallery path is linked to another capture: {target}')
+            shutil.copyfile(source, photo)
         code, label, face = truth[name]
         info = '이 방향에서 라벨이 보이지 않음'
         if match[2] in ('H','F'):

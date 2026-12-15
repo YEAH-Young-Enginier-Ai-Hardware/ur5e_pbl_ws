@@ -1,0 +1,14 @@
+{
+  "run": "g290-spacing",
+  "source": "C3",
+  "incoming": "C1_3",
+  "period_ms": 2.0,
+  "start_s": 638.5,
+  "through_s": 659.29,
+  "release_s": 658.14,
+  "poses": 10395,
+  "nearest_mm": 6.66649,
+  "at_s": 657.67,
+  "final_mm": 11.55986,
+  "note": "Interpolated grip window through 1 s after jaw reopening, plus final pose."
+}

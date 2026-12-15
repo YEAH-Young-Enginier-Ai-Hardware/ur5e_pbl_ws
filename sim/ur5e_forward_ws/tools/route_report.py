@@ -116,6 +116,8 @@ def report(log):
                 camera_at_table_s=round(sum(stationary), 2), scans=len(scans),
                 table_max_s=max(stationary, default=0.),
                 scans_incl_return_s=round(sum(scans), 2), joint_replans=log.count('replanning ('),
+                joint_fallbacks=log.count(', planning a joint path'),
+                timestamp_fallbacks=log.count('Cartesian timestamps do not increase, planning a joint path'),
                 max_carry_s=max((t['carry'] for t in selections), default=0.),
                 max_wrist_deg=max((t['wrist'] for t in selections), default=0.),
                 max_excess_deg=max((t['excess'] for t in selections), default=0.))

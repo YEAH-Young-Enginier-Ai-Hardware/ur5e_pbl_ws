@@ -1,0 +1,14 @@
+{
+  "run": "f290-profile",
+  "source": "C3",
+  "incoming": "C1_3",
+  "period_ms": 2.0,
+  "start_s": 632.49,
+  "through_s": 652.77,
+  "release_s": 651.6,
+  "poses": 10140,
+  "nearest_mm": -1.16646,
+  "at_s": 651.15,
+  "final_mm": 0.35189,
+  "note": "Interpolated grip window through 1 s after jaw reopening, plus final pose."
+}

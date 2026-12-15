@@ -12,6 +12,7 @@ import tempfile
 import numpy as np
 
 import feed_report as fd
+from scene_trace import load_scene
 from route_report import chosen, flatten, report, routes, write_csv
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'src/pbl_forward_sim'))
@@ -26,6 +27,8 @@ def prepare(run):
     rect = tuple(meta['pallet'])
     if not cl.fits(rect):
         raise ValueError(f'invalid pallet bounds {rect}')
+    if 'pallet_mode' in meta and cl.choose_layout(meta['pallet_mode']).rect != rect:
+        raise ValueError('recorded pallet does not match the selected mode')
     first, later = supply.configure(fd.scene, seed, limit, rect)
     return meta, first, later
 
@@ -42,18 +45,20 @@ def reach_comparison(log, rect):
     xyz = np.array([[*t['xy'], t['height']] for t in transfers])
     rows = []
     summary = {}
-    for mode in ('auto', 'original'):
-        area = (tuple(rect) if mode == 'auto' and tuple(rect) != tuple(cl.ORIGINAL)
-                else cl.choose_layout(mode).rect)
+    areas = {name: cl.choose_layout(name).rect for name in ('auto', 'original')}
+    if tuple(rect) not in areas.values():
+        areas['x290' if tuple(rect) == cl.X290 else 'recorded'] = tuple(rect)
+    for mode, area in areas.items():
         x = xyz[:, 0]+area[0]-rect[0]
-        elbow = np.degrees(cl.upright(x, xyz[:, 1], xyz[:, 2])[:, 2])
+        y = xyz[:, 1]+area[2]-rect[2]
+        elbow = np.degrees(cl.upright(x, y, xyz[:, 2])[:, 2])
         reachable = np.isfinite(elbow)
         summary[mode] = dict(reached=int(reachable.sum()), tested=len(transfers),
                              outside_steps=(np.flatnonzero(~reachable)+1).tolist(),
                              min_elbow_deg=round(float(np.nanmin(elbow)), 2) if reachable.any() else None)
-        for step, (xpos, target, q3) in enumerate(zip(x, xyz, elbow), 1):
+        for step, (xpos, ypos, z, q3) in enumerate(zip(x, y, xyz[:, 2], elbow), 1):
             rows.append(dict(placement=step, layout=mode, x_mm=round(1000*xpos, 1),
-                             y_mm=round(1000*target[1], 1), approach_mm=round(1000*target[2], 1),
+                             y_mm=round(1000*ypos, 1), approach_mm=round(1000*z, 1),
                              reachable=int(np.isfinite(q3)), elbow_deg=round(q3, 2) if np.isfinite(q3) else ''))
     return rows, summary
 
@@ -117,7 +122,7 @@ def metrics(run, meta, first, later):
     _, _, _, goals = fd.decisions(run)
     result = report(log)
     result['approach_reach'] = reach_comparison(log, meta['pallet'])[1]
-    recorded = cl.evaluate(meta['pallet'][0]-cl.ORIGINAL[0])
+    recorded = cl.evaluate(meta['pallet'][0]-cl.ORIGINAL[0], meta['pallet'][2]-cl.ORIGINAL[2])
     reference = cl.choose_layout('original')
     result['layout_comparison'] = dict(samples=recorded.probes, reached=recorded.reachable,
                                        original=reference.reachable, max_height_mm=round(1000*max(cl.HEIGHTS)))
@@ -133,6 +138,8 @@ def metrics(run, meta, first, later):
     duration = re.search(r'time: sorting (\d+) s, loading the buffers (\d+) s, total (\d+) s', log)
     summary = re.search(r'on the pallet (\d+) \(', log)
     errors = [f"{r['name']} {r['issues']}" for r in rows if r['issues']]
+    if re.search(r'\[ERROR\].*\[pbl_capacity_sim\]: return to scan pose:', log):
+        errors.append('final return to scan failed')
     if meta.get('check_tool') and (not tool or tool['samples'] <= 0):
         errors.append('missing contact samples')
     if tool and tool['contacts']:
@@ -176,6 +183,10 @@ def metrics(run, meta, first, later):
                   labels=dict(Counter(row['expected'] for row in rows)),
                   remainder=dict(Counter(u['location'] for u in undecided)),
                   seconds=int(duration[3]) if duration else None, errors=errors)
+    if meta.get('lift_profile') == 'x290':
+        lifts = re.findall(r'PALLET_EXIT vertical lift from Z ([\d.]+) to ([\d.]+) m', log)
+        if lifts:
+            result['exit_z_mm'] = [round(float(z)*1000, 1) for z in lifts[-1]]
     return rows, undecided, result
 
 
@@ -200,7 +211,8 @@ def render(run, out, meta, rows):
 def verify_motion(run, out, result, rows):
     """Independently replay the trace and let the released stack settle."""
     from settle import settle
-    from approaches import approaches
+    from approaches import approaches, events
+    from contact_review import classify
     from support_offsets import sensitivity
     errors = result['errors']
     if not rows:
@@ -212,6 +224,29 @@ def verify_motion(run, out, result, rows):
     static = settle(run, result['seed'], out/'settle.csv', [row['name'] for row in rows])
     stats = {}
     moves = approaches(run, result['pallet'], stats=stats)
+    trace = np.load(run/'arm.npy', mmap_mode='r', allow_pickle=False)
+    detail = json.loads((run/'metadata.json').read_text()).get('scene_trace', False)
+    if detail:
+        try:
+            load_scene(run, trace)
+        except (FileNotFoundError, ValueError) as exc:
+            errors.append(str(exc))
+    final_q = trace[-1, 1:]
+    scan_error = np.max(np.abs(final_q - cl.VERTICAL_POSES[cl.CELL]))
+    stats['return_error_deg'] = round(float(np.degrees(scan_error)), 3)
+    if scan_error > .01:
+        errors.append('final arm pose differs from the scan pose')
+    pairs = run/'arm.contacts.json'
+    if pairs.exists():
+        parts = set(json.loads((run/'latest.json').read_text())[5])
+        checks, spans = classify(json.loads(pairs.read_text()), len(trace), events(run, trace), parts, rows)
+        result['pair_check'] = checks
+        if spans:
+            write_csv(out/'contacts.csv', spans)
+        if checks['unexpected']:
+            errors.append('unexpected contact intervals, see contacts.csv')
+    elif detail or result.get('pallet_mode') == 'x290':
+        errors.append('missing contact recording')
     tool = result['tool_check']
     if tool and tool['samples'] != stats['samples']:
         errors.append('contact sample count differs from joint trace')
@@ -278,11 +313,14 @@ def main():
         reach_rows, _ = reach_comparison(log, meta['pallet'])
         if reach_rows:
             write_csv(out/'approach_reach.csv', reach_rows)
+        layouts = cl.layouts()
+        if not any(list(c.rect) == meta['pallet'] for c in layouts):
+            layouts.append(cl.evaluate(meta['pallet'][0]-cl.ORIGINAL[0], meta['pallet'][2]-cl.ORIGINAL[2]))
         write_csv(out/'layouts.csv', [
             dict(x0=c.rect[0], x1=c.rect[1], y0=c.rect[2], y1=c.rect[3],
                  reachable=c.reachable, probes=c.probes, minimum_elbow=round(c.minimum_elbow, 2),
                  worst_j4=round(c.worst_j4, 2), mean_travel=round(c.mean_travel, 2),
-                 cost=round(c.cost, 2), selected=int(list(c.rect) == meta['pallet'])) for c in cl.layouts()])
+                 cost=round(c.cost, 2), selected=int(list(c.rect) == meta['pallet'])) for c in layouts])
         (out/'summary.json').write_text(json.dumps(result, ensure_ascii=False, indent=2)+'\n')
         if args.render and rows:
             render(args.run, out, meta, rows)

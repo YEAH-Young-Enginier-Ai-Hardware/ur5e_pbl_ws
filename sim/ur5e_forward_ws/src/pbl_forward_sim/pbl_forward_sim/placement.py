@@ -4,8 +4,8 @@ import math
 
 from pbl_task.packing import Pallet
 
-from .capacity_layout import approach_z, centres
-from .support import supported
+from .capacity_layout import X290, approach_z, centres
+from .support import descent_gap, supported
 
 
 # Group footprints with similar top surfaces. Other supports may still be
@@ -59,13 +59,82 @@ def reachable(item, spot):
     return approach_z(spot.x, spot.y, z) is not None
 
 
+def deck_cylinder_gap(board, item, spot, observed):
+    """Distance to observed deck cylinders in the same horizontal slice."""
+    if spot.layer != 1 or item.shape != 'cylinder':
+        return math.inf
+    radius = item.along_closing / 2
+    gap = math.inf
+    for part in board.placed:
+        other = part.placement
+        if other.layer != 1 or part.shape != 'cylinder':
+            continue
+        x, y = observed.get(part.name, (other.x, other.y))[:2]
+        gap = min(gap, math.hypot(spot.x-x, spot.y-y) - radius - (other.box[2]-other.box[0])/2)
+    return gap
+
+
+def separate_cylinders(board, item, spot, observed, **cfg):
+    """Recheck nearby grid cells when a settled part encroaches on the planned gap."""
+    gap = deck_cylinder_gap(board, item, spot, observed)
+    preferred = board.GAP+.003
+    if gap >= preferred:
+        return spot
+    candidates = []
+    for i in (0, -1, 1):
+        for j in (0, -1, 1):
+            test = spot if i == j == 0 else near(
+                board, item, spot.x+i*board.CELL, spot.y+j*board.CELL, **cfg)
+            if not test or test.layer != 1 or test.closing != spot.closing:
+                continue
+            clearance = deck_cylinder_gap(board, item, test, observed)
+            if clearance+1.e-9 < board.GAP:
+                continue
+            distance = math.hypot(test.x-spot.x, test.y-spot.y)
+            candidates.append(((max(0., preferred-clearance), distance), test))
+    return min(candidates, key=lambda pair: pair[0])[1] if candidates else None
+
+
 def options(board, rect, item, code, observed=None, *, upper=False, min_layer=1, skip=()):
     """Keep the deck for H when a stable stack is possible. Do not assume later labels."""
     possible, considered = [], set()
     finer = None
     cfg = dict(upper=upper, min_layer=min_layer, skip=skip, skip_distance=.022)
+
+    def clear_descent(spot):
+        """Refine the same site or leave it for another part if the neighbours shifted."""
+        nonlocal finer
+        if not spot or not observed or rect != X290:
+            return spot
+        if descent_gap(board, item, spot, observed)+1.e-9 >= board.GAP:
+            return spot
+        alternatives = []
+        for level in range(2):
+            if level and (alternatives or spot.layer == 1):
+                break
+            if level and finer is None:
+                finer = _FinerPallet.from_board(board)
+            grid = finer if level else board
+            for i, j in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1),
+                         (1, -1), (1, 1), (-3, 0), (3, 0), (0, -3), (0, 3)):
+                if not level and max(abs(i), abs(j)) == 3:
+                    continue
+                trial = near(grid, item, spot.x+i*grid.CELL, spot.y+j*grid.CELL, **cfg)
+                if (not trial or trial.on != spot.on or trial.layer != spot.layer
+                        or trial.closing != spot.closing or abs(trial.base-spot.base) > .0001
+                        or not reachable(item, trial) or not supported(board, item, trial, observed)):
+                    continue
+                gap = descent_gap(board, item, trial, observed)
+                if gap+1.e-9 < board.GAP:
+                    continue
+                shift = math.hypot(trial.x-spot.x, trial.y-spot.y)
+                alternatives.append(((max(0., board.GAP+.003-gap), shift), trial))
+        return min(alternatives, key=lambda pair: pair[0])[1] if alternatives else None
+
     for k, (x, y) in enumerate(centres(rect)):
         spot = near(board, item, x, y, **cfg)
+        if spot and observed and rect == X290:
+            spot = separate_cylinders(board, item, spot, observed, **cfg)
         if spot is None:
             continue
         if observed and len(spot.on) == 1 and spot.on[0] in observed:
@@ -95,6 +164,9 @@ def options(board, rect, item, code, observed=None, *, upper=False, min_layer=1,
                 if (adjusted and adjusted.on == spot.on and adjusted.layer == spot.layer
                         and adjusted.closing == spot.closing and abs(adjusted.base-spot.base) < .0001):
                     spot = adjusted
+        spot = clear_descent(spot)
+        if spot is None:
+            continue
         key = (spot.x, spot.y, spot.closing)
         if key in considered or not reachable(item, spot) or not supported(board, item, spot, observed):
             continue
@@ -121,6 +193,9 @@ def options(board, rect, item, code, observed=None, *, upper=False, min_layer=1,
     if not possible or skip:
         for pref in ('low', 'high'):
             spot = find(board, item, prefer=pref, **cfg)
+            if spot and observed and rect == X290:
+                spot = separate_cylinders(board, item, spot, observed, **cfg)
+            spot = clear_descent(spot)
             if spot is None or (spot.x, spot.y, spot.closing) in considered:
                 continue
             if (not reachable(item, spot) or not supported(board, item, spot, observed)

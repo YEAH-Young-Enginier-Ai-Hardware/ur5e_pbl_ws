@@ -1,0 +1,9 @@
+{
+  "clearance_mm": 61.67,
+  "hold": {
+    "seconds": 120,
+    "min_support_pct": 81.52,
+    "max_drift_mm": 0.282,
+    "max_tilt_deg": 1.0906
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "last_release": "C2",
+  "release_s": 1089.65,
+  "max_goal_error_deg": 0.1119,
+  "returned": true,
+  "samples": 747,
+  "closest": {
+    "mm": 30.591,
+    "link": "ag95_right_finger_pad",
+    "part": "B5_2",
+    "sample": 109511,
+    "t": 1095.12
+  },
+  "to_B5_2": {
+    "mm": 30.591,
+    "link": "ag95_right_finger_pad",
+    "part": "B5_2",
+    "sample": 109511,
+    "t": 1095.12
+  }
+}

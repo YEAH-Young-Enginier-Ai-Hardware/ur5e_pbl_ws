@@ -1,0 +1,5 @@
+name,code,expected,read,views,location,reason
+H1_3,H1,H,H,1,supply,no_deck
+C3_2,C3,H,-,0,supply,no_deck
+B3_3,B3,H,-,0,supply,no_deck
+C4_5,C4,F,-,0,supply,no_compatible_spot

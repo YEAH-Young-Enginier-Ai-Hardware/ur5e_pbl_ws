@@ -73,7 +73,8 @@ def main():
           f"최장 {g['longest_search_ms']/1000:.2f}초 · 누계 {g['grouped_ms']/1000:.1f}초 · "
           f"시간 초과 {g['budget_hits']}회 · "
           f"경로 없음 {g['unable']}회")
-    print(f"관절 경로 계획 최장 {g['joint_max_s']:.2f}초 · 재계획 {g['joint_replans']}회 · "
+    print(f"관절 경로 계획 최장 {g['joint_max_s']:.2f}초 · 직선에서 관절 경로로 전환 {g['joint_fallbacks']}회 "
+          f"(시간값 오류 {g['timestamp_fallbacks']}회) · 재계획 {g['joint_replans']}회 · "
           f"파지 자세 탐색 시간 초과 {g['grasp_limits']}회")
     print(f"카메라 대기와 판독 누계  공급대 {g['camera_at_table_s']:.1f}초 · "
           f"정면 {g['held_s']:.1f}초 ({g['held_count']}장)")

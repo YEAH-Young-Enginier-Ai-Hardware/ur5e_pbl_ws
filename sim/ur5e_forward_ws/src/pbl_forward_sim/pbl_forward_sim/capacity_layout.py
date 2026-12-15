@@ -11,6 +11,10 @@ CELL = 'vertical_compact'
 DOMAIN = '95'
 MAX_PARTS = 30
 ORIGINAL = LAYOUTS[CELL]['pallet']
+PALLET_MODES = ('auto', 'original', 'x290')
+# A fixed, simulation-only option from the recorded transfer comparison.
+# Keep it out of layouts() to preserve the original auto selection.
+X290 = (.140, .440, .300, .500)
 # Include a seventh-layer approach at a 410 mm contact height. The
 # stationary layout should have room above the preferred 440 mm entry.
 PREFERRED_ENTRY_Z = .440
@@ -91,11 +95,12 @@ class Layout:
     cost: float
 
 
-def evaluate(dx):
-    rect = tuple(round(c+dx if i < 2 else c, 6) for i, c in enumerate(ORIGINAL))
+def evaluate(dx, dy=0.):
+    rect = tuple(round(c+(dx if i < 2 else dy), 6) for i, c in enumerate(ORIGINAL))
     if not fits(rect):
         return None
-    x, y, z = np.meshgrid(np.array([.385, .461, .538, .610])+dx, [.335, .400, .465], HEIGHTS)
+    x, y, z = np.meshgrid(np.array([.385, .461, .538, .610])+dx,
+                          np.array([.335, .400, .465])+dy, HEIGHTS)
     q = np.degrees(upright(x, y, z))
     home = np.degrees(VERTICAL_POSES['vertical'])
     ok = (np.abs(q-home) <= [150, 115, 140, 125, 105, 150]).all(axis=-1) & (q[..., 2] > 0)
@@ -114,6 +119,12 @@ def layouts():
 
 
 def choose_layout(mode):
+    if mode == 'x290':
+        option = evaluate(X290[0]-ORIGINAL[0])
+        if (not option or option.rect != X290 or option.reachable != option.probes
+                or option.minimum_elbow < 20. or option.worst_j4 > 180.):
+            raise ValueError('X290 is not valid in this cell')
+        return option
     if mode == 'original':
         return evaluate(0.)
     if mode != 'auto':

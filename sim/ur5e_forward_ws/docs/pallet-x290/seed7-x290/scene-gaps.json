@@ -1,0 +1,94 @@
+{
+  "samples": 75892,
+  "seconds": 758.91,
+  "sample_ms": 10,
+  "tracking_limit_mm": 60,
+  "releases": 22,
+  "last": "B1",
+  "minima": {
+    "arm_buffer_f": {
+      "gap_mm": 4.886,
+      "a": "ag95_right_finger_pad",
+      "b": "buffer_f",
+      "sample": 74340,
+      "time_s": 743.4
+    },
+    "arm_buffer_n": {
+      "gap_mm": 57.8359,
+      "a": "ag95_right_finger_pad",
+      "b": "buffer_n",
+      "sample": 25903,
+      "time_s": 259.03
+    },
+    "arm_fixed_other": {
+      "gap_mm": 3.0,
+      "a": "shoulder_link",
+      "b": "table_plus_mount_plate",
+      "sample": 1,
+      "time_s": 0.01
+    },
+    "arm_other_after_last_release": {
+      "gap_mm": 8.5716,
+      "a": "ag95_right_finger_pad",
+      "b": "B6",
+      "sample": 75202,
+      "time_s": 752.02
+    },
+    "arm_other_while_gripping": {
+      "gap_mm": 5.9407,
+      "a": "ag95_left_finger",
+      "b": "B4",
+      "sample": 74297,
+      "time_s": 742.97
+    },
+    "arm_pallet": {
+      "gap_mm": 12.3423,
+      "a": "ag95_left_finger_pad",
+      "b": "pallet_deck",
+      "sample": 33462,
+      "time_s": 334.62
+    },
+    "arm_part_outside_grasps": {
+      "gap_mm": 4.9699,
+      "a": "ag95_left_finger_pad",
+      "b": "H1",
+      "sample": 17935,
+      "time_s": 179.35
+    },
+    "arm_supply": {
+      "gap_mm": 5.4872,
+      "a": "ag95_right_finger_pad",
+      "b": "staging",
+      "sample": 67217,
+      "time_s": 672.17
+    },
+    "knuckle_part": {
+      "gap_mm": 0.7812,
+      "a": "ag95_right_inner_knuckle",
+      "b": "B2",
+      "sample": 31911,
+      "time_s": 319.11
+    },
+    "part_other_non_support": {
+      "gap_mm": -4.3296,
+      "a": "H1_2",
+      "b": "C3",
+      "sample": 36631,
+      "time_s": 366.31
+    },
+    "part_unrelated_surface": {
+      "gap_mm": 13.4333,
+      "a": "B4",
+      "b": "table_plus_deck",
+      "sample": 6158,
+      "time_s": 61.58
+    },
+    "rigid_part": {
+      "gap_mm": 8.5912,
+      "a": "ag95_ag95_body",
+      "b": "B1_3",
+      "sample": 75186,
+      "time_s": 751.86
+    }
+  }
+}
