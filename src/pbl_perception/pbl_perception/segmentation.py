@@ -26,7 +26,7 @@ import cv2
 import numpy as np
 
 from .catalog import CATALOG, match_profile
-from .geometry import KERNEL, Estimate, Params, _top_surface, finish, fit_top_face, width_profile
+from .geometry import Estimate, Params, _top_surface, finish, fit_top_face, width_profile
 
 
 @dataclass
@@ -39,7 +39,6 @@ class Workspace:
 
 
 STEEP_STEP = .008     # height change across a 3x3 window that marks an edge (m)
-MIN_TOP_AREA = .0012  # smallest top face is C1 at about 0.0020 m^2
 RING_PIXELS = 7       # neighbourhood checked around a candidate top face
 GROW_PIXELS = 4       # how far the top face may grow back past the flat seed
 NOISE_MARGIN = 4.     # steep threshold relative to the noise measured on the table
@@ -49,25 +48,38 @@ RING_HIGHER = .35     # reject a candidate when more of its ring than this is hi
                       # (a lower object 5-10 mm from a taller one sees its side face in ~25 % of the ring)
 
 
+def image_scale(shape):
+    """Pixel scale on the aligned wrist grid, relative to the 640x360 profile."""
+    rows, cols = shape[:2]
+    return max(1., min(cols / 640., rows / 360.))
+
+
+def kernel_size(size, scale):
+    """Scale radii, retaining an odd window centred on the same pixel."""
+    return 2 * round((size // 2) * scale) + 1
+
+
 def world_points(depth, intrinsics, rotation, translation):
     fx, fy, cx, cy = intrinsics
     rows, cols = depth.shape
-    u, v = np.meshgrid(np.arange(cols), np.arange(rows))
-    z = depth.astype(np.float64)
-    camera = np.stack(((u - cx) * z / fx, (v - cy) * z / fy, z), axis=-1)
-    return camera @ np.asarray(rotation).T + np.asarray(translation)
+    # Broadcast the two pixel axes instead of building two full image grids.
+    u = (np.arange(cols) - cx) / fx
+    v = ((np.arange(rows) - cy) / fy)[:, None]
+    world = np.empty((rows, cols, 3), dtype=np.float64)
+    for axis, (rx, ry, rz) in enumerate(rotation):
+        world[..., axis] = (u * rx + v * ry + rz) * depth + translation[axis]
+    return world
 
 
-def _measure_top(top, height, world, depth, fx, fy, params):
+def measure_top(top, points, pixel, level, params):
+    """Fit a metric top outline. The height is measured from valid depth samples."""
     rows, cols = np.nonzero(top)
     u0, v0, u1, v1 = cols.min(), rows.min(), cols.max() + 1, rows.max() + 1
     estimate = Estimate(shape='', box=(u0 - .5, v0 - .5, u1 - .5, v1 - .5))
     estimate.roi = (int(u0), int(v0), int(u1), int(v1))
     estimate.mask = top[v0:v1, u0:u1]
     estimate.num_points = int(top.sum())
-    estimate.height = float(np.median(height[top]))
-    points = world[top][:, :2]
-    pixel = float(np.median(depth[top])) * 2 / (fx + fy)
+    estimate.height = float(level)
     code, error = match_profile(width_profile(points, pixel, params.trim_points), estimate.height)
     estimate.shape = CATALOG[code].shape
     estimate.length, estimate.width, yaw, centre = fit_top_face(
@@ -75,7 +87,12 @@ def _measure_top(top, height, world, depth, fx, fy, params):
     return finish(estimate, code, error, yaw, centre, params)
 
 
-def _split_tops(top, smooth):
+def _measure_top(top, height, world, depth, fx, fy, params):
+    pixel = float(np.median(depth[top])) * 2 / (fx + fy)
+    return measure_top(top, world[top][:, :2], pixel, np.median(height[top]), params)
+
+
+def _split_tops(top, smooth, kernel):
     """Separate two nearby plateaus inside one rejected region, or return no split.
 
     A 5 mm height difference (e.g. B1 and B2) is below the depth edge
@@ -88,7 +105,7 @@ def _split_tops(top, smooth):
     lower = smooth < (low + high) / 2
     pieces = []
     for side in (lower, ~lower):
-        mask = cv2.morphologyEx((top & side).astype(np.uint8), cv2.MORPH_OPEN, KERNEL)
+        mask = cv2.morphologyEx((top & side).astype(np.uint8), cv2.MORPH_OPEN, kernel)
         count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
         if count <= 1:
             return []
@@ -113,9 +130,17 @@ def detect_objects(depth, intrinsics, rotation, translation, params=Params(), wo
               (world[..., 1] > workspace.y_min) & (world[..., 1] < workspace.y_max))
     above = inside & (height > params.min_height) & (height < params.max_height)
 
-    # A median filter removes noise and holes but keeps the height steps sharp.
+    scale = image_scale(depth.shape)
+
+    def window(size):
+        width = kernel_size(size, scale)
+        return np.ones((width, width), np.uint8)
+
+    kernel = window(3)
+    # Keep the 5x5 float median for local depth noise. Scale the spatial
+    # edge, ring and recovery windows on the aligned colour grid.
     smooth = cv2.medianBlur(height.astype(np.float32), 5)
-    gradient = cv2.dilate(smooth, KERNEL) - cv2.erode(smooth, KERNEL)
+    gradient = cv2.dilate(smooth, kernel) - cv2.erode(smooth, kernel)
     # Noisy depth makes even flat surfaces look a little steep. Measure that on
     # the empty table and stay well above it (black PLA is noisier than the table).
     # Only table pixels whose whole neighbourhood is at table height count: next
@@ -124,22 +149,22 @@ def detect_objects(depth, intrinsics, rotation, translation, params=Params(), wo
     # threshold rose to 0.27 m, nothing counted as steep and neighbouring
     # objects merged into one region.
     level = (inside & (np.abs(smooth) < params.min_height)).astype(np.uint8)
-    table = cv2.erode(level, np.ones((CLEAR_PIXELS, CLEAR_PIXELS), np.uint8)).astype(bool)
-    noise_step = float(np.percentile(gradient[table], 99)) if table.sum() > 500 else 0.
+    table = cv2.erode(level, window(CLEAR_PIXELS)).astype(bool)
+    noise_step = float(np.percentile(gradient[table], 99)) if table.sum() > 500 * scale**2 else 0.
     threshold = min(max(STEEP_STEP, NOISE_MARGIN * noise_step), STEEP_MAX)
     steep = gradient > threshold
     if debug is not None:
         debug.update(height=smooth, above=above, steep=steep & above, threshold=threshold)
-    flat = cv2.morphologyEx((above & ~steep).astype(np.uint8), cv2.MORPH_OPEN, KERNEL)
+    flat = cv2.morphologyEx((above & ~steep).astype(np.uint8), cv2.MORPH_OPEN, kernel)
     count, regions = cv2.connectedComponents(flat, connectivity=8)
     pixel_area = (np.where(valid, depth, 0) * 2 / (fx + fy)) ** 2
-    ring_kernel = np.ones((RING_PIXELS, RING_PIXELS), np.uint8)
+    ring_kernel = window(RING_PIXELS)
 
-    grow_kernel = np.ones((2 * GROW_PIXELS + 1, 2 * GROW_PIXELS + 1), np.uint8)
+    grow_kernel = window(2 * GROW_PIXELS + 1)
     estimates = []
     for index in range(1, count):
         region = regions == index
-        if pixel_area[region].sum() < MIN_TOP_AREA:
+        if pixel_area[region].sum() < params.min_top_area:
             continue
         level, band = _top_surface(height[region], params.top_band)
         # The steep-pixel removal also shaves the rim off the top face. Use the
@@ -147,14 +172,14 @@ def detect_objects(depth, intrinsics, rotation, translation, params=Params(), wo
         # height next to it.
         near = cv2.dilate(region.astype(np.uint8), grow_kernel).astype(bool)
         top = above & near & (np.abs(height - level) < band)
-        top = cv2.morphologyEx(top.astype(np.uint8), cv2.MORPH_OPEN, KERNEL)
+        top = cv2.morphologyEx(top.astype(np.uint8), cv2.MORPH_OPEN, kernel)
         count_top, parts = cv2.connectedComponents(top, connectivity=8)
         votes = np.bincount(parts[region], minlength=count_top)
         votes[0] = 0
         if votes.max() == 0:
             continue
         top = parts == int(np.argmax(votes))
-        if pixel_area[top].sum() < MIN_TOP_AREA:
+        if pixel_area[top].sum() < params.min_top_area:
             continue
         ring = cv2.dilate(top.astype(np.uint8), ring_kernel).astype(bool) & ~top & valid
         if ring.any() and np.mean(height[ring] > level + band) > RING_HIGHER:
@@ -164,8 +189,8 @@ def detect_objects(depth, intrinsics, rotation, translation, params=Params(), wo
         # The largest catalogue top is 80 mm long. Never replace an accepted
         # estimate, or promote just one half of a failed split.
         if params.split_merged_tops and not estimate.ok and estimate.length > .095:
-            parts = _split_tops(top, smooth)
-            if parts and all(pixel_area[p].sum() >= MIN_TOP_AREA for p in parts):
+            parts = _split_tops(top, smooth, kernel)
+            if parts and all(pixel_area[p].sum() >= params.min_top_area for p in parts):
                 pair = [_measure_top(p, height, world, depth, fx, fy, params) for p in parts]
                 if (CATALOG[pair[1].code].height > CATALOG[pair[0].code].height and
                         all(e.ok and e.match_error < .65 and abs(e.height - CATALOG[e.code].height) < .0025

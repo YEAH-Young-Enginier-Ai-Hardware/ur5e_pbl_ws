@@ -28,9 +28,14 @@ def matrix(xyz, quat_xyzw):
 
 
 class CameraTf(Node):
-    def __init__(self, config):
+    def __init__(self, config, front_calibration=None):
         super().__init__('pbl_camera_tf')
         self.cameras = yaml.safe_load(Path(config).read_text())['cameras']
+        if front_calibration:
+            from pbl_perception.front_calibration import compare_cad, load
+            measured = load(front_calibration)
+            self.get_logger().info(compare_cad(measured, config))
+            self.cameras['front']['optical_pose'] = measured
         self.buffer = Buffer()
         self.listener = TransformListener(self.buffer, self)
         self.broadcaster = StaticTransformBroadcaster(self)
@@ -68,9 +73,10 @@ class CameraTf(Node):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--config', required=True)
+    parser.add_argument('--front-calibration')
     args, ros_args = parser.parse_known_args()
     rclpy.init(args=ros_args)
-    node = CameraTf(args.config)
+    node = CameraTf(args.config, args.front_calibration)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

@@ -102,15 +102,18 @@ def camera_panel(colour_bgr, estimates, intrinsics, rotation, translation, works
     return image
 
 
-def cv_panel(debug, estimates, title=''):
+def cv_panel(debug, estimates, title='', size=None):
     """Height map of the last detection with the steep pixels and the top faces found."""
     height = debug['height']
     above, steep = debug['above'], debug['steep']
     scale = np.clip(height / HEIGHT_RANGE, 0, 1)
     image = cv2.applyColorMap((scale * 255).astype(np.uint8), cv2.COLORMAP_VIRIDIS)
     image[~above] = (image[~above] * .25).astype(np.uint8)
+    if 'foreground' in debug:
+        image[~debug['foreground']] = 0
     image[steep] = (255, 255, 255)
     overlay = image.copy()
+    labels = []
     for e in estimates:
         if e.mask is None:
             continue
@@ -127,13 +130,20 @@ def cv_panel(debug, estimates, title=''):
         colour = ACCEPTED_BGR if e.ok else REJECTED_BGR
         cv2.drawContours(image, contours, -1, colour, 2, offset=(u0, v0))
         rows, cols = np.nonzero(e.mask)
-        origin = (u0 + int(cols.mean()) - 22, v0 + int(rows.mean()) + 4)
+        centre = (u0 + cols.mean(), v0 + rows.mean())
         line = (f'{e.code} h{e.height * 1000:.0f} e{e.match_error:.2f}' if e.ok
                 else f'X {e.code or "?"} e{min(e.match_error, 99):.1f}')
-        text(image, line, origin, .4)
+        labels.append((line, centre))
+    sx = sy = 1.
+    if size and size != (image.shape[1], image.shape[0]):
+        sx, sy = size[0] / image.shape[1], size[1] / image.shape[0]
+        image = cv2.resize(image, size, interpolation=cv2.INTER_AREA)
+    for line, (u, v) in labels:
+        text(image, line, (int(u * sx) - 22, int(v * sy) + 4), .4)
+    detail = ('black: background' if 'foreground' in debug else
+              f'white: edge (step > {debug["threshold"] * 1000:.0f} mm)')
     banner(image, [title or 'depth processing',
-                   f'colour: height 0-{HEIGHT_RANGE * 1000:.0f} mm  white: edge (step > {debug["threshold"] * 1000:.0f} mm)'
-                   '  green: top face  red: rejected'])
+                   f'colour: height 0-{HEIGHT_RANGE * 1000:.0f} mm  {detail}  green: top face  red: rejected'])
     return image
 
 

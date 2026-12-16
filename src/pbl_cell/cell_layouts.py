@@ -21,7 +21,12 @@ VERTICAL_POSES = {
     'vertical_compact': [-.245430254, -1.356717949, .860299116, -1.074377494, -1.570796327, -.245430254],
     'vertical_refill': [-.250058621, -1.384513702, .894897152, -1.081179776, -1.570796327, -.250058621],
 }
-COMPACT_LAYOUTS = ('vertical_compact', 'vertical_refill')
+FORWARD_PALLETS = {
+    # sim/vertical-forward-stacking, capacity_layout.py: auto and x290.
+    'vertical_x340': (.190, .490, .300, .500),
+    'vertical_x290': (.140, .440, .300, .500),
+}
+COMPACT_LAYOUTS = ('vertical_compact', 'vertical_refill', *FORWARD_PALLETS)
 
 LAYOUTS = {
     # tools/vertical_layout.py. 350 x 500 mm supply and 300 x 200 mm pallet.
@@ -56,6 +61,12 @@ LAYOUTS = {
     'vertical_b': dict(CURRENT, pallet=(.390, .690, .300, .500), pallet_yaw=0.,
                        buffers={'N': (.190, .470, .550, .800), 'F': (.090, .230, .125, .285)}),
 }
+
+
+for name, pallet in FORWARD_PALLETS.items():
+    # Only the pallet moves. The wrist camera, supply and cable reference stay put.
+    VERTICAL_POSES[name] = list(VERTICAL_POSES['vertical_compact'])
+    LAYOUTS[name] = dict(LAYOUTS['vertical_compact'], pallet=pallet)
 
 
 def selected(name=None):

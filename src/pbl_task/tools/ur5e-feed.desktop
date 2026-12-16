@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=UR5e 정면 검사 및 적재
+Exec=/bin/bash /home/taehyun/ur5e_pbl_ws/src/pbl_task/tools/feed_panel.sh
+Terminal=false
+Icon=applications-engineering
+Categories=Utility;

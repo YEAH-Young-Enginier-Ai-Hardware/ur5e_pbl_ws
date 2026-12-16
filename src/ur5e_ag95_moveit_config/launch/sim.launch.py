@@ -1,28 +1,16 @@
 import os
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import yaml
 from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS, VERTICAL_POSES
-from ament_index_python.packages import get_package_prefix, get_package_share_directory
+from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction, SetEnvironmentVariable
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-
-
-def move_group_environment():
-    """Keep the Humble 2.5.10 controller plugin loaded until move_group exits."""
-    # In this version the trajectory execution manager can destroy a callback
-    # group after unloading the controller library (SIGSEGV on clean shutdown).
-    # Limit the workaround to this simulator process and the tested binary.
-    if os.environ.get('ROS_DISTRO') != 'humble' or os.environ.get('LD_PRELOAD'):
-        return {}
-    library = Path(get_package_prefix('moveit_simple_controller_manager')) / 'lib/libmoveit_simple_controller_manager.so'
-    if (library.is_file() and library.resolve().name == 'libmoveit_simple_controller_manager.so.2.5.10'
-            and not any(c in str(library) for c in (' ', ':'))):
-        return {'LD_PRELOAD': str(library)}
-    return {}
+from ur5e_ag95_moveit_config.move_group_env import move_group_environment
 
 
 def start(context):
@@ -54,7 +42,8 @@ def start(context):
     pose = LaunchConfiguration('start_pose').perform(context)
     if pose == 'auto':
         pose = layout if layout in VERTICAL_POSES else 'scan'
-    start = START_POSES[pose]
+    start = (observation_joints(semantic['robot_description_semantic'], pose)
+             if pose in OBSERVATION_POSES else START_POSES[pose])
     if start:
         bridge.append('--start-joints=' + ','.join(str(v) for v in start))   # '=': values start with '-'
     if viewer:
@@ -119,6 +108,18 @@ def start(context):
 # pick_demo SCAN_VERTICAL_JOINTS (another arm configuration; real_pick with
 # scan_pose:=vertical centres its cable limits there and cannot start from scan).
 START_POSES = {'scan': None, **VERTICAL_POSES}
+# Independent camera experiments. Keep these out of pick_demo's automatic scan poses.
+OBSERVATION_POSES = ('scan_30', 'scan_45')
+
+
+def observation_joints(semantic, pose):
+    """Use the simulated RViz target in the UR joint order expected by sim_bridge."""
+    state = ET.fromstring(semantic).find(f'group_state[@group="ur_manipulator"][@name="{pose}"]')
+    if state is None:
+        raise ValueError(f'Missing simulated wrist pose {pose}')
+    joints = {j.get('name'): float(j.get('value')) for j in state.findall('joint')}
+    return [joints[name] for name in ('shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint',
+                                      'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint')]
 
 
 def large_image_transport():
@@ -136,8 +137,8 @@ def generate_launch_description():
         DeclareLaunchArgument('layout',default_value='basic',choices=('basic','table','random','feed')),
         DeclareLaunchArgument('seed',default_value='42'),
         DeclareLaunchArgument('arm_trace',default_value='',description='save the simulated arm trace to a new .npy file'),
-        DeclareLaunchArgument('start_pose',default_value='auto',choices=('auto', *START_POSES),
-                              description='arm pose at start (vertical: for scan_pose:=vertical)'),
+        DeclareLaunchArgument('start_pose',default_value='auto',choices=('auto', *START_POSES, *OBSERVATION_POSES),
+                              description='initial arm pose (scan_30 and scan_45 for wrist observation)'),
         DeclareLaunchArgument('cell_layout',default_value='current',choices=tuple(LAYOUTS),
                               description='pallet and buffer positions (pbl_cell/scene.py LAYOUTS)'),
         DeclareLaunchArgument('feed_set',default_value='all',choices=('all','ag95'),
@@ -148,7 +149,7 @@ def generate_launch_description():
         DeclareLaunchArgument('anygrasp_checkpoint', default_value=''),
         DeclareLaunchArgument('perception', default_value='false'),
         DeclareLaunchArgument('depth_noise', default_value='true'),
-        DeclareLaunchArgument('detector', default_value='depth', choices=('depth', 'boxes')),
+        DeclareLaunchArgument('detector', default_value='depth', choices=('depth', 'boxes', 'cad_wrist')),
         DeclareLaunchArgument('camera_view', default_value='true',
                               description='with perception: window with the camera image and the CV processing'),
         OpaqueFunction(function=start)])

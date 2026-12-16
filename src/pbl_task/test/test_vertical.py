@@ -18,6 +18,7 @@ from pbl_task.real_pick import RealPick
 def arm_fixture():
     # Skip the Node constructor and use the same pure checks as the controller.
     arm = RealPick.__new__(RealPick)
+    arm.check_tip_model = Mock()  # TF and robot_description have separate offline tests
     arm.cell_layout = arm.scan_pose = 'vertical_compact'
     cell = pd.CELL_LAYOUTS[arm.cell_layout]
     arm.pallet_area, arm.areas = cell['pallet'], dict(cell['buffers'])

@@ -2,8 +2,37 @@
 <!-- AG95 gripper, wrist D435i and the Table_Plus cell, attached to the UR description.
      Generated from config/robot.urdf (the simulation model): every link from
      ag95_ag95_base_link on, with the gripper mount moved from wrist_3_link to tool0.
-     If the gripper, bracket or camera changes in robot.urdf, regenerate this file. -->
+     Hardware-only B_A tips, stroke and TCP must be preserved when regenerating. -->
 <robot xmlns:xacro="http://wiki.ros.org/xacro">
+  <!-- Both finger frames have +X pointing outwards. In pad-link mm,
+       (X,Y,Z) in the STL becomes (Y-10, X, 30.3-Z). The two bolt centres
+       (+/-5,10,34.5) meet the stock finger at (0,+/-5,-4.2). -->
+  <xacro:macro name="ba_tip" params="side">
+    <link name="ag95_${side}_finger_pad">
+      <visual>
+        <origin xyz="-0.010 0 0.0303" rpy="3.141592653589793 0 1.5707963267948966" />
+        <geometry>
+          <mesh filename="package://ur5e_ag95_moveit_config/urdf/B_A_Gripper_Tip.stl" scale="0.001 0.001 0.001" />
+        </geometry>
+        <material name="ag95_${side}_finger_pad_color">
+          <color rgba="0.79 0.82 0.93 1" />
+        </material>
+      </visual>
+      <!-- Bound the full head (including V recess), adapter and mounting tab. -->
+      <collision>
+        <origin xyz="0.0015 0 0.0303" />
+        <geometry><box size="0.023 0.060 0.040" /></geometry>
+      </collision>
+      <collision>
+        <origin xyz="0.003 0 0.0063" />
+        <geometry><box size="0.020 0.0358 0.012" /></geometry>
+      </collision>
+      <collision>
+        <origin xyz="-0.002 0 -0.0042" />
+        <geometry><box size="0.010 0.025 0.009" /></geometry>
+      </collision>
+    </link>
+  </xacro:macro>
   <link name="ag95_ag95_base_link">
     <visual>
       <origin xyz=".0004 .0015 .0034" rpy="3.141592653589793 0 -1.570796326794897" />
@@ -81,7 +110,7 @@
     <child link="ag95_left_inner_knuckle" />
     <origin xyz="0.0565 -0.0111 0.09116" rpy="0.0 0.790791230719317 0.0" />
     <axis xyz="0.0 -1.0 -0.0" />
-    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <limit lower="-0.01" upper="0.82" velocity="1.0" effort="1.2" />
     <mimic joint="ag95_left_outer_knuckle_joint" />
   </joint>
   <link name="ag95_left_outer_knuckle">
@@ -106,7 +135,7 @@
     <child link="ag95_left_outer_knuckle" />
     <origin xyz="0.077173 0.00555 0.083636" rpy="0.0 -0.7800050960441333 0.0" />
     <axis xyz="-0.0 -1.0 0.0" />
-    <limit lower="0.0" upper="0.93" velocity="1.0" effort="1.2" />
+    <limit lower="0.0" upper="0.82" velocity="1.0" effort="1.2" />
   </joint>
   <link name="ag95_left_finger">
     <visual>
@@ -130,26 +159,10 @@
     <child link="ag95_left_finger" />
     <origin xyz="0.055 0.0 0.0" rpy="0.0 0.7800050960441336 0.0" />
     <axis xyz="0.0 1.0 -0.0" />
-    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <limit lower="-0.01" upper="0.82" velocity="1.0" effort="1.2" />
     <mimic joint="ag95_left_outer_knuckle_joint" />
   </joint>
-  <link name="ag95_left_finger_pad">
-    <visual>
-      <origin xyz="-0.0705 0.0 -0.12056" rpy="0.0 0.0 0.0" />
-      <geometry>
-        <mesh filename="package://pbl_cell/assets/mesh_017_finger_pad.stl" scale="0.001 0.001 0.001" />
-      </geometry>
-      <material name="ag95_left_finger_pad_color">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
-      </material>
-    </visual>
-    <collision>
-      <origin xyz="-0.0009655914307 1.907348633e-09 0.008199998322" rpy="0.0 0.0 0.0" />
-      <geometry>
-        <box size="0.012068817138 0.021 0.03399999238" />
-      </geometry>
-    </collision>
-  </link>
+  <xacro:ba_tip side="left" />
   <joint name="ag95_left_finger_pad_mount" type="fixed">
     <parent link="ag95_left_finger" />
     <child link="ag95_left_finger_pad" />
@@ -177,7 +190,7 @@
     <child link="ag95_right_inner_knuckle" />
     <origin xyz="0.0245 0.0397 0.09116" rpy="0.0 0.790791230719317 -3.1415926535897927" />
     <axis xyz="0.0 -1.0 -0.0" />
-    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <limit lower="-0.01" upper="0.82" velocity="1.0" effort="1.2" />
     <mimic joint="ag95_left_outer_knuckle_joint" />
   </joint>
   <link name="ag95_right_outer_knuckle">
@@ -202,7 +215,7 @@
     <child link="ag95_right_outer_knuckle" />
     <origin xyz="0.003827 0.02305 0.083636" rpy="0.0 -0.7800050960441333 3.141592653589793" />
     <axis xyz="-0.0 -1.0 0.0" />
-    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <limit lower="-0.01" upper="0.82" velocity="1.0" effort="1.2" />
     <mimic joint="ag95_left_outer_knuckle_joint" />
   </joint>
   <link name="ag95_right_finger">
@@ -227,26 +240,10 @@
     <child link="ag95_right_finger" />
     <origin xyz="0.055 0.0 0.0" rpy="0.0 0.7800050960441336 0.0" />
     <axis xyz="0.0 1.0 -0.0" />
-    <limit lower="-0.01" upper="0.9400000000000001" velocity="1.0" effort="1.2" />
+    <limit lower="-0.01" upper="0.82" velocity="1.0" effort="1.2" />
     <mimic joint="ag95_left_outer_knuckle_joint" />
   </joint>
-  <link name="ag95_right_finger_pad">
-    <visual>
-      <origin xyz="-0.0705 0.0 -0.12056" rpy="0.0 0.0 0.0" />
-      <geometry>
-        <mesh filename="package://pbl_cell/assets/mesh_017_finger_pad.stl" scale="0.001 0.001 0.001" />
-      </geometry>
-      <material name="ag95_right_finger_pad_color">
-        <color rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
-      </material>
-    </visual>
-    <collision>
-      <origin xyz="-0.0009655914307 1.907348633e-09 0.008199998322" rpy="0.0 0.0 0.0" />
-      <geometry>
-        <box size="0.012068817138 0.021 0.03399999238" />
-      </geometry>
-    </collision>
-  </link>
+  <xacro:ba_tip side="right" />
   <joint name="ag95_right_finger_pad_mount" type="fixed">
     <parent link="ag95_right_finger" />
     <child link="ag95_right_finger_pad" />
@@ -256,7 +253,8 @@
   <joint name="ag95_grasp_link_mount" type="fixed">
     <parent link="ag95_ag95_base_link" />
     <child link="ag95_grasp_link" />
-    <origin xyz="0.0 0.0 0.19" rpy="1.5707963267948966 -1.5707963267948966 0.0" />
+    <!-- Bolt to tip 54.5 vs 29.4 mm. Move the TCP with the new ends. -->
+    <origin xyz="0.0 0.0 0.2151" rpy="1.5707963267948966 -1.5707963267948966 0.0" />
   </joint>
   <link name="d435_mount">
     <visual name="d435i_wrist">

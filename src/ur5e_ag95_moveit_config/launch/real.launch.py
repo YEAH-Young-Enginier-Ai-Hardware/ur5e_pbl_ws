@@ -12,8 +12,9 @@ both apt packages are upgraded together.
 The driver gets the combined model (urdf/ur5e_ag95_real.urdf.xacro: UR description
 with the robot's own calibration, AG95, wrist D435i, table) so a single
 robot_state_publisher publishes the whole TF tree. MoveIt uses the same model and
-the same planning groups, TCP (ag95_grasp_link) and 'scan' pose as the simulation.
+the same planning group names as simulation. The real B_A TCP is 25.1 mm longer.
 """
+import os
 import subprocess
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from ur5e_ag95_moveit_config.move_group_env import move_group_environment
 
 PACKAGE = 'ur5e_ag95_moveit_config'
 XACRO = 'ur5e_ag95_real.urdf.xacro'
@@ -58,6 +60,14 @@ def start(context):
     actions = []
     layout = arg('cell_layout')
     x0, x1, y0, y1 = LAYOUTS[layout]['staging']
+    cloud = arg('cloud_mode')
+    calibration = arg('front_calibration')
+    if cloud != 'off':
+        if arg('cameras').lower() != 'true' or arg('perception').lower() != 'true':
+            raise ValueError('cloud_mode requires cameras:=true perception:=true')
+    if calibration or cloud == 'dual':
+        from pbl_perception.front_calibration import load as load_calibration
+        load_calibration(calibration)
     if arg('driver').lower() == 'true':
         actions.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(
@@ -73,12 +83,18 @@ def start(context):
 
     if arg('cameras').lower() == 'true':
         cameras = load(config/'real/cameras.yaml')['cameras']
+        # A single 1080p RGB message exceeds the default Fast DDS SHM segment.
+        camera_env = {}
+        if ('FASTRTPS_DEFAULT_PROFILES_FILE' not in os.environ and
+                os.environ.get('RMW_IMPLEMENTATION', 'rmw_fastrtps_cpp') == 'rmw_fastrtps_cpp'):
+            camera_env['FASTRTPS_DEFAULT_PROFILES_FILE'] = str(config/'fastdds_large_images.xml')
         for cam in cameras.values():
             # Node name 'camera' under the namespace gives /<namespace>/camera/... topics
             # (as in the simulation); camera_name sets the TF frame prefix.
             actions.append(Node(
                 package='realsense2_camera', executable='realsense2_camera_node',
                 namespace=cam['namespace'], name='camera', output='screen',
+                additional_env=camera_env,
                 parameters=[{
                     'camera_name': cam['camera_name'],
                     'serial_no': cam['serial'],
@@ -97,15 +113,33 @@ def start(context):
                     'depth_module.laser_power': 150.0,
                     'pointcloud.enable': False,
                 }]))
-        actions.append(ExecuteProcess(
-            cmd=['python3', str(root/'scripts/camera_tf.py'), '--config', str(config/'real/cameras.yaml')],
-            output='screen'))
+        camera_tf = ['python3', str(root/'scripts/camera_tf.py'), '--config', str(config/'real/cameras.yaml')]
+        if calibration:
+            camera_tf += ['--front-calibration', calibration]
+        actions.append(ExecuteProcess(cmd=camera_tf, output='screen'))
         camera_view = arg('camera_view').lower() == 'true'
         if arg('perception').lower() == 'true':
+            detector = 'green' if arg('green_screen').lower() == 'true' else 'depth'
+            options = {}
+            env = {}
+            if cloud != 'off':
+                detector = 'cad_wrist' if cloud == 'multi' else 'cad_' + cloud
+                env = dict(camera_env, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
+                if cloud == 'dual':
+                    options['front_calibration'] = calibration
+                if cloud == 'multi':
+                    options['multiview_front'] = True
+                    if calibration:
+                        options['front_calibration'] = calibration
+                    preview = arg('front_preview') or config/'real/front_multi_preview.json'
+                    options['front_preview'] = str(Path(preview).expanduser().resolve())
             actions.append(Node(package='pbl_perception', executable='object_estimator', output='screen',
-                                parameters=[{'sim_depth_noise': False, 'detector': 'depth',
+                                additional_env=env,
+                                parameters=[{**options, 'sim_depth_noise': False, 'detector': detector,
                                              'debug_image': camera_view,
                                              'split_merged_tops': layout in COMPACT_LAYOUTS,
+                                             # The depth edge filter can shrink the usable C1 top.
+                                             'min_top_area': 0.0011,
                                              'workspace': [x0-.02, x1+.02, y0-.02, y1+.02],
                                              # The real deck carries no 15 mm staging board.
                                              'table_z': float(arg('table_z'))}]))
@@ -150,7 +184,8 @@ def start(context):
     actions.append(ExecuteProcess(cmd=scene_cmd, output='screen'))
 
     actions += [
-        Node(package='moveit_ros_move_group', executable='move_group', output='screen', parameters=common + [{
+        Node(package='moveit_ros_move_group', executable='move_group', output='screen',
+             additional_env=move_group_environment(), parameters=common + [{
             'moveit_controller_manager': 'moveit_simple_controller_manager/MoveItSimpleControllerManager',
             'moveit_simple_controller_manager': controllers,
             # Real hardware: tight start check, little slack on execution time.
@@ -197,4 +232,13 @@ def generate_launch_description():
                                           'the simulation has a staging board at 0'),
         DeclareLaunchArgument('perception', default_value='false',
                               description='with cameras: depth object estimator and its camera window'),
+        DeclareLaunchArgument('front_preview', default_value='',
+                              description='Override the installed 425 mm front alignment preview (multi only)'),
+        DeclareLaunchArgument('cloud_mode', default_value='off', choices=('off', 'wrist', 'dual', 'multi'),
+                              description='3D STL detection instead of green/depth, opt in with perception:=true'),
+        DeclareLaunchArgument('front_calibration', default_value='',
+                              description='validated calibrate_front JSON required for dual mode'),
+        DeclareLaunchArgument('green_screen', default_value='false', choices=('true', 'false'),
+                              description='with perception: use aligned RGB and depth for separate '
+                                          'non-green objects on a green cloth'),
         OpaqueFunction(function=start)])

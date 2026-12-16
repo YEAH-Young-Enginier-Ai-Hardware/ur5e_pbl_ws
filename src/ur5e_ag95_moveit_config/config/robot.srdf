@@ -66,6 +66,24 @@
     <joint name="wrist_2_joint" value="-1.473365243" />
     <joint name="wrist_3_joint" value="3.753250789" />
   </group_state>
+  <!-- Observation only. MuJoCo wrist optical axis, degrees from down.
+       Both aim at (0.655, 0, 0.055) m over the simulated staging board. -->
+  <group_state name="scan_30" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-0.0258764798" />
+    <joint name="shoulder_lift_joint" value="-2.2337365872" />
+    <joint name="elbow_joint" value="1.8796646450" />
+    <joint name="wrist_1_joint" value="-1.7176148696" />
+    <joint name="wrist_2_joint" value="-1.7302675987" />
+    <joint name="wrist_3_joint" value="-0.0667528058" />
+  </group_state>
+  <group_state name="scan_45" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="0.4577039272" />
+    <joint name="shoulder_lift_joint" value="-2.4862159497" />
+    <joint name="elbow_joint" value="2.3354092362" />
+    <joint name="wrist_1_joint" value="-2.0252142877" />
+    <joint name="wrist_2_joint" value="-2.1066448475" />
+    <joint name="wrist_3_joint" value="0.2867081066" />
+  </group_state>
   <group_state name="vertical" group="ur_manipulator">
     <joint name="shoulder_pan_joint" value="-0.246155" />
     <joint name="shoulder_lift_joint" value="-1.173898" />

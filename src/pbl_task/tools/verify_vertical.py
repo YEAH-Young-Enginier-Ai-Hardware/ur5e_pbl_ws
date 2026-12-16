@@ -27,7 +27,7 @@ import scene  # noqa: E402
 from sim_detections import SegmentationDetector  # noqa: E402
 from builtin_interfaces.msg import Time  # noqa: E402
 from geometry_msgs.msg import Quaternion, Transform, Vector3  # noqa: E402
-from pbl_task import gripper, pick_demo as pd  # noqa: E402
+from pbl_task import real_pick, gripper, pick_demo as pd  # noqa: E402
 from pbl_task.labels import LabelCamera, held_box  # noqa: E402
 from pbl_perception.catalog import CATALOG  # noqa: E402
 
@@ -58,7 +58,7 @@ def sample_grid(name, rect, deck=0.):
 
 def check_areas():
     assert np.allclose(HOME, pd.SCAN_POSES['vertical'])
-    assert np.allclose(CABLE, np.radians(np.fromstring(pd.CABLE_RANGE, sep=',')))
+    assert np.allclose(CABLE, np.radians(np.fromstring(real_pick.CABLE_RANGE, sep=',')))
     m = model([])
     data = mj.MjData(m)
     areas = regions()

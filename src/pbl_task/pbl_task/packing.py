@@ -96,11 +96,15 @@ class Pallet:
 
     def __init__(self, x_min, x_max, y_min, y_max, top, max_layers=0, support=.8, flat=.004,
                  finger_clearance=.004, keep_grip=False, fill='edges', carry_support=0.,
-                 slender_top=False, slender_base=None, narrow_tower=1.5, check_repick=False):
+                 slender_top=False, slender_base=None, narrow_tower=1.5, check_repick=False,
+                 fingers=gripper):
         if max_layers < 0:
             raise ValueError('max_layers must be nonnegative (0 means unlimited)')
         self.x_min, self.x_max, self.y_min, self.y_max, self.top = x_min, x_max, y_min, y_max, top
         self.max_layers, self.min_support, self.flat = max_layers, support, flat
+        # Pallet plans deep-copy the map. Retain the functions, not a module.
+        self.reach, self.repick_reach = fingers.reach, fingers.repick_reach
+        self.side_half_width, self.tip_sweep = fingers.SIDE_HALF_WIDTH, fingers.TIP_SWEEP
         self.finger_clearance = finger_clearance
         # Buffers: objects are picked up again, so a later object must stay out
         # of the fingers' way around every earlier one too (seed 13, 2026-12-02:
@@ -175,7 +179,7 @@ class Pallet:
             # Grasp a large cylinder across a narrow buffer. Closing along
             # the row can occupy the space needed to retrieve a second one.
             row = region[3] - region[2]
-            need = 1.5 * along_closing + gripper.repick_reach(open_angle) + 2*self.MARGIN + .003
+            need = 1.5 * along_closing + self.repick_reach(open_angle) + 2*self.MARGIN + .003
             if row > region[1] - region[0] and need > row:
                 directions = ('x', 'y')
         for closing in directions:
@@ -293,12 +297,12 @@ class Pallet:
         ignore: index of a placed object whose own cells do not count (checking it in place).
         """
         tcp = base + tcp_above_bottom + (0. if self.check_repick else .003)
-        extent = gripper.repick_reach if self.check_repick else gripper.reach
+        extent = self.repick_reach if self.check_repick else self.reach
         reach = extent(open_angle)   # widest, highest parts
         # Heights are sampled at cell centres. Reserve the near half of
         # a cell when checking the second pickup in a compact buffer.
         margin = .003 + (self.CELL/2 if self.check_repick else 0.)
-        side = gripper.SIDE_HALF_WIDTH + margin
+        side = self.side_half_width + margin
         zone_x, zone_y = (side, reach + margin) if closing == 'y' else (reach + margin, side)
         rows, cols = self.window(x, y, zone_x, zone_y)
         heights = self.height[rows, cols]
@@ -312,7 +316,7 @@ class Pallet:
             # The tip moves down by up to 11 mm relative to the TCP while closing.
             relevant = outside & (heights > self.top) & (above_tcp > -.011)
         else:
-            relevant = outside & (above_tcp > -.002)
+            relevant = outside & (above_tcp > -self.tip_sweep)
         if ignore is not None:
             relevant &= self.owner[rows, cols] != ignore
         if not relevant.any():

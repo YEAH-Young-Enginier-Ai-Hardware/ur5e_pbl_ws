@@ -2,6 +2,8 @@
 
 Parameter ``detector`` picks the method:
   depth  (default) objects are found from depth alone (segmentation.py). No labels.
+  cad_wrist / cad_dual  fit upright STL models to one or two aligned depth clouds.
+  green  aligned colour outlines against a green cloth, with depth verification.
   boxes  2D boxes from ``detections_topic`` select the objects (geometry.py).
 
 Input
@@ -26,11 +28,14 @@ Output
                           operator (green REFILL OK / red WAIT), once it publishes.
                           See debug_view.py.
 Service
+  /pbl/perception/detect_close  Wrist-only CAD, local support check and a stamped
+                                JSON report for the vertical task.
   /pbl/perception/detect  std_srvs/Trigger. Hold the camera still (e.g. at the
                           scan pose) and call it; it fuses the newest frames that
                           share one camera pose.
 """
 from collections import deque
+import json
 import math
 import time
 
@@ -54,6 +59,7 @@ from vision_msgs.msg import BoundingBox2D, Detection2DArray
 from . import debug_view
 from .depth_noise import d435_like
 from .geometry import Params, estimate_all, fuse
+from .green_screen import detect_green
 from .segmentation import Workspace, detect_objects, world_points
 
 LABEL_COLORS = {'N': (.15, .45, .9), 'H': (.95, .55, .1), 'F': (.9, .2, .2), '': (.6, .6, .6)}
@@ -111,8 +117,8 @@ class ObjectEstimator(Node):
         self.rng = np.random.default_rng(int(declare('noise_seed', 0).value))
         rate = float(declare('publish_rate', 0.).value)
         self.detector = declare('detector', 'depth').value
-        if self.detector not in ('depth', 'boxes'):
-            raise ValueError(f"detector must be 'depth' or 'boxes', not {self.detector!r}")
+        if self.detector not in ('depth', 'green', 'boxes', 'cad_wrist', 'cad_dual'):
+            raise ValueError(f"Unknown detector {self.detector!r}")
         self.workspace = Workspace(*declare('workspace', list(vars(Workspace()).values())).value)
         colour_topic = declare('color_topic', '/camera/camera/color/image_raw').value
         self.debug_image = bool(declare('debug_image', True).value)
@@ -124,6 +130,9 @@ class ObjectEstimator(Node):
         self.zoom_point = np.array(declare('front_zoom_point', [.84, 0., .30]).value, float)
         self.front = dict(colour=None, info=None, boxes=None, status='')
 
+        if self.detector.startswith('cad_'):
+            from .cad_runtime import CadRuntime
+            self.cad = CadRuntime(self, front)
         self.tf = Buffer()
         self.listener = TransformListener(self.tf, self)
         self.frames = deque(maxlen=max(3 * self.frames_wanted, 10))
@@ -134,17 +143,41 @@ class ObjectEstimator(Node):
         if self.detector == 'boxes':
             subscribers.append(message_filters.Subscriber(
                 self, Detection2DArray, boxes_topic, qos_profile=qos_profile_sensor_data))
-        self.sync = message_filters.ApproximateTimeSynchronizer(subscribers, 10, .02)
-        self.sync.registerCallback(self.on_frame)
+        if self.detector == 'green':
+            colour_sub = message_filters.Subscriber(self, Image, colour_topic, qos_profile=qos_profile_sensor_data)
+            subscribers.append(colour_sub)
+        # Pair RGB with the nearest aligned depth exposure (15 Hz on the wrist).
+        self.sync = message_filters.ApproximateTimeSynchronizer(
+            subscribers, 10, .034 if self.detector == 'green' else .02)
+        if self.detector == 'green':
+            self.sync.registerCallback(lambda d, info, rgb: self.on_frame(d, info, colour=rgb))
+        else:
+            self.sync.registerCallback(self.on_frame)
         self.objects = self.create_publisher(DetectedObjectArray, '/pbl/objects', 10)
         self.markers = self.create_publisher(MarkerArray, '/pbl/objects/markers', 10)
         self.create_service(Trigger, '/pbl/perception/detect', self.on_detect)
+        if self.detector == 'cad_wrist':
+            from functools import partial
+            from .multiview import STAGES
+            for stage in STAGES:
+                self.create_service(Trigger, '/pbl/perception/multiview/'+stage,
+                                    partial(self.on_detect, stage=stage))
+            # Dedicated entry point lets the panel detect an older estimator
+            # before leaving the wide view. The capture history still starts at "start".
+            self.create_service(Trigger, '/pbl/perception/multiview/start_425',
+                                partial(self.on_detect, stage='start'))
+            self.create_service(Trigger, '/pbl/perception/multiview/reset', self.cad.reset)
+            self.create_service(Trigger, '/pbl/perception/detect_close',
+                                lambda req, res: self.on_detect(req, res, close=True))
         if self.debug_image:
             self.debug_pub = self.create_publisher(Image, '/pbl/perception/debug_image', 2)
             self.refill = None   # pick demo's refill signal (None: not running)
             self.create_subscription(Bool, '/pbl/refill', lambda message: setattr(self, 'refill', message.data),
                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-            self.create_subscription(Image, colour_topic, self.on_colour, qos_profile_sensor_data)
+            if self.detector == 'green':
+                colour_sub.registerCallback(self.on_colour)
+            else:
+                self.create_subscription(Image, colour_topic, self.on_colour, qos_profile_sensor_data)
         if self.front_view:
             keep = lambda key: lambda message: self.front.__setitem__(key, message)
             self.create_subscription(Image, f'{front}/color/image_raw', keep('colour'), qos_profile_sensor_data)
@@ -156,18 +189,29 @@ class ObjectEstimator(Node):
         if rate > 0:
             self.create_timer(1 / rate, self.on_timer)
         inputs = depth_topic + (f' and {boxes_topic}' if self.detector == 'boxes' else '')
+        if self.detector == 'green':
+            inputs += f' and {colour_topic}'
         self.get_logger().info(
             f'Detector "{self.detector}". Waiting for {inputs}. Call /pbl/perception/detect '
             f'({self.frames_wanted}-frame fusion{", simulated D435 noise" if self.noise else ""}).')
 
-    def on_frame(self, image, info, boxes=None):
+    def on_frame(self, image, info, boxes=None, colour=None):
         try:
             depth = depth_metres(image)
+            bgr = colour_bgr(colour) if colour is not None else None
+            if colour is not None and (bgr.shape[:2] != depth.shape or
+                                       colour.header.frame_id != image.header.frame_id):
+                raise ValueError('Colour and aligned depth must have the same resolution and optical frame')
         except ValueError as error:
             self.get_logger().error(str(error), throttle_duration_sec=5.)
             return
         if (image.width, image.height) != (info.width, info.height):
             self.get_logger().error('Depth and CameraInfo sizes differ', throttle_duration_sec=5.)
+            return
+        if getattr(self, 'detector', '').startswith('cad_') and (
+                info.header.frame_id != image.header.frame_id or image.header.frame_id != 'camera_color_optical_frame'):
+            self.frames.clear()
+            self.get_logger().error('unexpected wrist optical frame', throttle_duration_sec=5.)
             return
         if self.noise:
             depth = d435_like(depth, self.rng)
@@ -181,12 +225,19 @@ class ObjectEstimator(Node):
             detections.append((best.class_id, best.score, (
                 cx - box.size_x / 2, cy - box.size_y / 2, cx + box.size_x / 2, cy + box.size_y / 2)))
         k = info.k
-        self.frames.append(dict(header=image.header, depth=depth, detections=detections,
-                                intrinsics=(k[0], k[4], k[2], k[5])))
+        intrinsics = (k[0], k[4], k[2], k[5])
+        if self.frames and (self.frames[-1]['depth'].shape != depth.shape or
+                            self.frames[-1]['intrinsics'] != intrinsics or
+                            self.frames[-1]['header'].frame_id != image.header.frame_id):
+            # Never fuse frames or display an overlay from a previous camera profile.
+            self.frames.clear()
+            self.last = None
+        self.frames.append(dict(header=image.header, depth=depth, colour=bgr, detections=detections,
+                                intrinsics=intrinsics))
 
     def capture(self):
         now = self.get_clock().now()
-        reference, chosen = None, []
+        reference, chosen, stamps = None, [], []
         for frame in reversed(self.frames):
             stamp = Time.from_msg(frame['header'].stamp)
             if (now - stamp).nanoseconds * 1e-9 > self.max_age:
@@ -206,21 +257,39 @@ class ObjectEstimator(Node):
                 if moved > self.max_motion or turned * .7 > self.max_motion:
                     break  # camera moved; older frames show another view
             chosen.append(frame['depth'])
+            stamps.append(stamp.nanoseconds*1e-9)
             if len(chosen) == self.frames_wanted:
                 break
         if reference is None:
+            if self.detector == 'green':
+                raise ValueError('No fresh aligned colour/depth pair with camera TF. Check both wrist streams')
             raise ValueError('No fresh depth frame with a camera TF. '
                              'Is the camera publishing and the robot still?')
         frame, rotation, translation = reference
+        if self.detector.startswith('cad_'):
+            if (len(set(stamps)) != self.frames_wanted or max(stamps) > now.nanoseconds*1e-9+.05 or
+                    max(stamps)-min(stamps) > .12*self.frames_wanted):
+                raise ValueError('need a fresh stationary wrist depth burst')
+            frame = dict(frame, stamps=stamps)
         depth = fuse(chosen) if len(chosen) > 1 else chosen[0]
         return frame, depth, rotation, translation, len(chosen)
 
-    def run(self):
+    def run(self, *, close=False, stage=None):
+        if self.detector.startswith('cad_'):
+            self.cad.snapshot = None
         frame, depth, rotation, translation, used = self.capture()
         debug = {}
-        if self.detector == 'depth':
+        if self.detector.startswith('cad_'):
+            from .cad import View
+            estimates = self.cad.estimate(View(depth, frame['intrinsics'], rotation, translation),
+                                          frame['stamps'], debug, close=close, stage=stage,
+                                          stamp_ns=Time.from_msg(frame['header'].stamp).nanoseconds)
+        elif self.detector == 'depth':
             estimates = detect_objects(depth, frame['intrinsics'], rotation, translation,
                                        self.params, self.workspace, debug)
+        elif self.detector == 'green':
+            estimates = detect_green(depth, frame['colour'], frame['intrinsics'], rotation, translation,
+                                     self.params, self.workspace, debug)
         else:
             estimates = estimate_all(depth, frame['intrinsics'], rotation, translation,
                                      frame['detections'], self.params)
@@ -232,21 +301,67 @@ class ObjectEstimator(Node):
             self.last = dict(estimates=estimates, debug=debug, used=used, time=time.monotonic())
         header = Header(stamp=frame['header'].stamp, frame_id=self.world)
         self.objects.publish(DetectedObjectArray(header=header, objects=[self.to_message(e) for e in estimates]))
-        self.markers.publish(self.to_markers(header, estimates))
-        return estimates, used
+        if self.detector.startswith('cad_'):
+            from .cad_runtime import add_stl, cloud_message
+            markers = self.to_markers(header, [])
+            add_stl(markers, header, estimates, self.params.table_z)
+            self.cad.cloud.publish(cloud_message(header, debug.pop('cloud'), debug.pop('view_ids')))
+        else:
+            markers = self.to_markers(header, estimates)
+        self.markers.publish(markers)
+        return estimates, used, header
 
-    def on_detect(self, request, response):
+    def on_detect(self, request, response, *, close=False, stage=None):
         try:
-            estimates, used = self.run()
+            estimates, used, header = self.run(close=close, stage=stage)
         except ValueError as error:
+            if stage:
+                self.cad.sequence.clear()
             response.success, response.message = False, str(error)
             self.get_logger().warning(response.message)
             return response
         lines = [self.describe(e) for e in estimates]
+        registration_error = ''
+        if self.detector.startswith('cad_'):
+            from .cad import summary
+            lines.insert(0, '3D '+self.detector)
+            if stage == 'finish':
+                snapshot = self.cad.snapshot
+                if snapshot['quality']:
+                    lines.append('3D '+snapshot['quality'])
+                registration_error = snapshot.get('registration_error', '')
+                if registration_error:
+                    lines.append('3D 정합 보류 · '+registration_error+' · 원본 점군만 표시 · 파지 차단')
+                else:
+                    shifts = snapshot['shifts_mm']
+                    if 'angles' in snapshot:
+                        lines.append('3D 좌 / 우 회전 보정 ' + ' / '.join(f'{v:.2f}°' for v in snapshot['angles']))
+                    if 'front_status' in snapshot:
+                        lines.append('3D '+snapshot['front_status'])
+                    lines.append('3D 다각도 정합 · 수직 / 좌 / 우 · ICP 이동량(mm) ' +
+                                 ' / '.join(f'{np.linalg.norm(v):.2f}' for v in shifts))
+                    for name, (median, matched, removed) in zip(('좌', '우'), snapshot['side_stats']):
+                        lines.append(f'3D {name} · 수직 기준 거리 중앙값 {median:.2f} mm · '
+                                     f'5 mm 이내 {matched:.1%} · 미확인 {removed:.0f}점 분리')
+            lines.extend('3D '+summary(e) for e in estimates if getattr(e, 'cad', None))
+        if close:
+            from .cad import close_summary
+            lines.extend('3D close '+close_summary(e) for e in estimates if hasattr(e, 'close'))
         accepted = sum(e.ok for e in estimates)
         response.success = True
         response.message = f'{accepted}/{len(estimates)} objects accepted ({used} frames fused)\n' + '\n'.join(lines)
         self.get_logger().info(response.message)
+        if close or stage:
+            from .cad import fit_metrics
+            # Bind each dedicated response to its exact exposure and scan session.
+            entries = [dict(code=e.code, accepted=bool(e.ok), fit=fit_metrics(e), close=getattr(e, 'close', None))
+                       for e in estimates]
+            response.message = json.dumps(dict(report=response.message, entries=entries,
+                                                registration_error=registration_error,
+                                                stage=stage, history_ns=self.cad.snapshot.get('history_ns', []),
+                                                oldest_ns=int(min(self.cad.snapshot['stamps'])*1e9),
+                                                stamp_ns=Time.from_msg(header.stamp).nanoseconds),
+                                          allow_nan=False)
         return response
 
     def on_colour(self, image):
@@ -267,13 +382,22 @@ class ObjectEstimator(Node):
         pose = self.tf.lookup_transform(self.world, source, stamp).transform
         rotation = rotation_matrix(pose.rotation)
         translation = np.array([pose.translation.x, pose.translation.y, pose.translation.z])
-        intrinsics = self.frames[-1]['intrinsics']  # depth is aligned to colour: same camera
+        # Only the monitor is reduced. Keep all measurements on the aligned grid.
+        frame = self.frames[-1]
+        if colour.shape[:2] != frame['depth'].shape:
+            return
+        size = (image.width, image.height)
+        intrinsics = frame['intrinsics']
+        if image.width > 640 and image.width * 9 == image.height * 16:
+            size = (640, 360)
+            colour = cv2.resize(colour, size, interpolation=cv2.INTER_AREA)
+            intrinsics = np.asarray(intrinsics) * (size[0] / image.width)
         last = self.last
         if last is None:
             title = 'camera (live) - no detection yet, call /pbl/perception/detect'
             # Until the first detection: the live depth, so a missing or wrong depth stream shows.
-            frame = self.frames[-1]
-            right = debug_view.live_height_panel(frame['depth'], intrinsics, rotation, translation,
+            depth = cv2.resize(frame['depth'], size, interpolation=cv2.INTER_NEAREST)
+            right = debug_view.live_height_panel(depth, intrinsics, rotation, translation,
                                                  self.params.table_z,
                                                  'depth (live) - processing shown after /pbl/perception/detect')
             estimates = []
@@ -282,13 +406,13 @@ class ObjectEstimator(Node):
             accepted = sum(e.ok for e in estimates)
             title = (f'camera (live) - last detect {time.monotonic() - last["time"]:.0f} s ago: '
                      f'{accepted}/{len(estimates)} accepted')
-            right = debug_view.cv_panel(last['debug'], estimates, (
-                f'depth processing at last detect ({self.detector}, {last["used"]} frames fused'
-                f'{", sim D435 noise" if self.noise else ""})'))
+            if 'panel' not in last:
+                last['panel'] = debug_view.cv_panel(last['debug'], estimates, (
+                    f'depth processing at last detect ({self.detector}, {last["used"]} frames fused'
+                    f'{", sim D435 noise" if self.noise else ""})'), size=size)
+            right = last['panel']
         left = debug_view.camera_panel(colour, estimates, intrinsics, rotation, translation,
                                        self.workspace, self.params.table_z, title)
-        if right.shape[:2] != left.shape[:2]:
-            right = cv2.resize(right, (left.shape[1], left.shape[0]), interpolation=cv2.INTER_NEAREST)
         both = np.hstack((left, right))
         if self.front_view:
             both = np.vstack((both, self.front_row((left.shape[1], left.shape[0]))))
