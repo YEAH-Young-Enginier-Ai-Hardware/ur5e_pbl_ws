@@ -1,0 +1,972 @@
+<title>UR5e AG95 작업공간</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: an engineering plot sheet. Two linked plots (plan view, side section) under a control strip. */
+:root {
+  --bg: #f4f6f5; --panel: #ffffff; --ink: #18201d; --muted: #5d6b66; --rule: #d5ddd9;
+  --deck: #e3e8e5; --reach: #b9d3cb; --partial: #e2ece8; --safe: #1f7a68; --env: #eef1ef;
+  --accent: #c2581f; --pallet: #8a5a2b; --buffer: #3f5f8f; --staging: #6c6f22;
+  --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #111614; --panel: #18201d; --ink: #e5ece9; --muted: #95a39e; --rule: #2c3733;
+  --deck: #222b28; --reach: #2f5249; --partial: #233430; --safe: #4fc3a6; --env: #1c2421;
+  --accent: #ee8a4f; --pallet: #d39a62; --buffer: #85a6dc; --staging: #c4c867; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #111614; --panel: #18201d; --ink: #e5ece9; --muted: #95a39e; --rule: #2c3733;
+  --deck: #222b28; --reach: #2f5249; --partial: #233430; --safe: #4fc3a6; --env: #1c2421;
+  --accent: #ee8a4f; --pallet: #d39a62; --buffer: #85a6dc; --staging: #c4c867; color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); font-family: var(--font-body); line-height: 1.55; }
+.wrap { max-width: 1180px; margin: 0 auto; padding-block: 28px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header h1 { font-size: 1.55rem; font-weight: 600; margin: 0 0 4px; text-wrap: balance; letter-spacing: -.01em }
+header p { margin: 0; color: var(--muted); max-width: 68ch }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 20px 0 22px }
+.fact { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 10px 12px; min-width: 0 }
+.fact b { display: block; font-family: var(--font-mono); font-size: 1.15rem; font-weight: 500; font-variant-numeric: tabular-nums }
+.fact span { color: var(--muted); font-size: .82rem }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; margin-bottom: 14px }
+.group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+.group > label.cap { font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-right: 4px }
+.seg button { font: inherit; font-size: .86rem; border: 1px solid var(--rule); background: var(--panel); color: var(--ink);
+  padding: 5px 10px; border-radius: 5px; cursor: pointer; font-variant-numeric: tabular-nums }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink) }
+.seg button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+select { font: inherit; font-size: .86rem; padding: 5px 8px; border-radius: 5px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink) }
+.plots { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 16px }
+@media (max-width: 860px) { .plots { grid-template-columns: minmax(0, 1fr) } }
+figure { margin: 0; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 12px; min-width: 0 }
+figcaption { font-size: .86rem; color: var(--muted); margin-bottom: 8px }
+figcaption strong { color: var(--ink); font-weight: 600 }
+canvas { display: block; width: 100%; height: auto; touch-action: manipulation }
+.readout { font-family: var(--font-mono); font-size: .8rem; color: var(--muted); min-height: 1.3em; margin-top: 6px; font-variant-numeric: tabular-nums }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 14px 0 4px; font-size: .84rem }
+.legend span { display: inline-flex; align-items: center; gap: 6px }
+.sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--rule); display: inline-block }
+.notes { margin-top: 26px; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px }
+.notes section { min-width: 0 }
+.notes h2 { font-size: .8rem; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; font-weight: 600 }
+.notes p, .notes li { font-size: .9rem; max-width: 65ch }
+.notes ul { padding-left: 1.1em; margin: 0 }
+table { border-collapse: collapse; font-size: .84rem; font-variant-numeric: tabular-nums; width: 100% }
+.tbl { overflow-x: auto }
+th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--rule); white-space: nowrap }
+th:first-child, td:first-child { text-align: left }
+th { color: var(--muted); font-weight: 500 }
+code { font-family: var(--font-mono); font-size: .85em }
+.grid3d { margin-top: 28px; display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 16px; align-items: start }
+@media (max-width: 860px) { .grid3d { grid-template-columns: minmax(0, 1fr) } }
+.grid3d h2 { font-size: 1.15rem; font-weight: 600; margin: 0 0 4px }
+.side-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
+.side-panel .group { align-items: center }
+.range { display: flex; flex-direction: column; gap: 4px; font-size: .86rem }
+.range input { width: 100% }
+.check { display: inline-flex; gap: 6px; align-items: center; font-size: .86rem }
+.ramp { height: 10px; border-radius: 3px; border: 1px solid var(--rule) }
+.ramp-labels { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: .74rem; color: var(--muted) }
+#g3 { cursor: grab; position: absolute; inset: 0; width: 100% !important; height: 100% !important; border-radius: 4px }
+#g3:active { cursor: grabbing }
+.poses { margin-top: 30px }
+.poses > h2 { font-size: 1.15rem; font-weight: 600; margin: 0 0 4px }
+.poses > p { margin: 0 0 14px; color: var(--muted); font-size: .9rem; max-width: 75ch }
+.pose-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px }
+.pose { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; display: flex; flex-direction: column; min-width: 0; overflow: hidden }
+.pose img, .pose .ph { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--env) }
+.pose .ph { display: grid; place-items: center; color: var(--muted); font-size: .82rem }
+.pose .body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; flex: 1 }
+.pose h3 { margin: 0; font-size: 1rem; font-family: var(--font-mono); font-weight: 500; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap }
+.pose h3 .tag { font-family: var(--font-body); font-size: .72rem; letter-spacing: .05em; color: var(--muted); border: 1px solid var(--rule); border-radius: 3px; padding: 0 5px }
+.pose .desc { font-size: .87rem; margin: 0 }
+.pose dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; margin: 2px 0 0; font-size: .8rem }
+.pose dt { color: var(--muted) }
+.pose dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.pose .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 6px }
+.btn { font: inherit; font-size: .82rem; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); padding: 4px 10px; border-radius: 5px; cursor: pointer }
+.btn:hover { border-color: var(--ink) }
+.btn.primary { background: var(--ink); color: var(--bg); border-color: var(--ink) }
+.btn.danger { color: var(--accent) }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.addpose { margin-top: 16px; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 14px; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
+@media (max-width: 760px) { .addpose { grid-template-columns: minmax(0, 1fr) } }
+.addpose h3 { grid-column: 1 / -1; margin: 0; font-size: 1rem; font-weight: 600 }
+.field { display: flex; flex-direction: column; gap: 4px; font-size: .84rem; min-width: 0 }
+.field input, .field textarea { font: inherit; font-size: .88rem; padding: 6px 8px; border: 1px solid var(--rule); border-radius: 5px; background: var(--bg); color: var(--ink); width: 100% }
+.field textarea { resize: vertical; min-height: 58px }
+.jgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px }
+.jgrid input { font-family: var(--font-mono) }
+.addpose .wide { grid-column: 1 / -1 }
+.addpose .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.msg { font-size: .84rem; color: var(--muted); min-height: 1.2em }
+.msg.err { color: var(--accent) }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>UR5e + AG95 실사용 작업공간</h1>
+    <p>그리퍼를 수직 아래로 향하고 손가락 방향 8가지(22.5° 간격)를 모두 낼 수 있는 TCP 위치입니다. 프로젝트 URDF의 기구학과 실물 <code>real_pick</code>의 케이블 범위로 계산했습니다.</p>
+  </header>
+
+  <div class="facts" id="facts"></div>
+
+  <div class="controls">
+    <div class="group seg" id="heights" role="group" aria-label="TCP 높이"><label class="cap">TCP 높이</label></div>
+    <div class="group seg" id="refs" role="group" aria-label="케이블 기준 자세"><label class="cap">케이블 기준</label></div>
+    <div class="group"><label class="cap" for="layout">셀 배치</label><select id="layout"></select></div>
+  </div>
+
+  <div class="legend" id="legend"></div>
+
+  <div class="plots">
+    <figure>
+      <figcaption><strong>위에서 본 모습</strong> · 위쪽이 +X(작업대 방향), 왼쪽이 +Y. 원점은 로봇 베이스, 격자는 0.1 m.</figcaption>
+      <canvas id="top" width="640" height="640" aria-label="위에서 본 작업공간 지도"></canvas>
+      <div class="readout" id="topReadout">지도 위에 커서를 올리면 그 지점의 분류가 표시됩니다.</div>
+    </figure>
+    <figure>
+      <figcaption><strong>옆에서 본 단면</strong> · 베이스를 지나는 X–Z 단면(오른쪽 +X, 왼쪽 −X). 가장 연한 영역은 자세 제한 없이 TCP가 닿는 범위.</figcaption>
+      <canvas id="side" width="640" height="520" aria-label="옆에서 본 작업공간 단면"></canvas>
+      <div class="readout" id="sideReadout">&nbsp;</div>
+    </figure>
+  </div>
+
+  <section class="grid3d" aria-labelledby="g3title">
+    <figure>
+      <figcaption><strong id="g3title">격자 샘플링 + URDF 로봇 (3D)</strong> · X·Y −1.0~1.1 m, Z 0~0.9 m, 5 cm 간격. 드래그로 회전, 휠로 확대, 점을 클릭하면 그 위치를 수직으로 집는 자세를 로봇에 보여 줍니다.</figcaption>
+      <div id="g3wrap" style="position:relative;width:100%;aspect-ratio:4/3.2;max-width:100%"><canvas id="g3" aria-label="격자 샘플링과 로봇 모델 3D 보기"></canvas></div>
+      <div class="readout" id="g3Readout">로봇 모델과 격자 데이터를 불러오는 중입니다.</div>
+    </figure>
+    <div class="side-panel">
+      <div>
+        <h2>격자 샘플링</h2>
+        <p style="margin:0;color:var(--muted);font-size:.88rem">점마다 수직 집기 분류(위 지도와 같은 기준)와, 접근 방향 17개(수직 아래 1, 45° 기울임 8, 수평 8) 중 충돌 없이 닿는 방향 수를 계산했습니다. 로봇은 프로젝트 <code>robot.urdf</code>의 메시입니다.</p>
+      </div>
+      <div class="group seg" id="g3color" role="group" aria-label="색 기준"><label class="cap">색</label>
+        <button type="button" data-k="dex" aria-pressed="true">접근 방향 수</button>
+        <button type="button" data-k="cls" aria-pressed="false">수직 집기 분류</button>
+        <button type="button" data-k="pose" aria-pressed="false">현재 자세 기준</button>
+      </div>
+      <div id="g3ramp"></div>
+      <div class="group seg" id="g3views" role="group" aria-label="시점"><label class="cap">시점</label>
+        <button type="button" data-v="iso">사선</button><button type="button" data-v="top">위</button>
+        <button type="button" data-v="front">앞(+X에서)</button><button type="button" data-v="left">옆(+Y에서)</button>
+      </div>
+      <div class="range"><label for="g3z">보이는 Z 상한 <b id="g3zv"></b></label><input type="range" id="g3z" min="0" max="18" step="1" value="18"></div>
+      <label class="check"><input type="checkbox" id="g3slice"> 그 높이 한 층만</label>
+      <label class="check"><input type="checkbox" id="g3hide" checked> 도달 불가 점 숨기기</label>
+      <label class="check"><input type="checkbox" id="g3points" checked> 격자 점 보이기</label>
+      <div class="group seg" id="g3poses" role="group" aria-label="로봇 자세"><label class="cap">로봇 자세</label>
+        <button type="button" data-p="scan">scan</button><button type="button" data-p="scan_high">scan_high</button><button type="button" data-p="vertical">vertical</button>
+      </div>
+      <div id="g3joints" class="range" style="gap:6px"></div>
+      <div class="tbl"><table id="g3pose"></table></div>
+      <div class="tbl"><table id="g3stats"></table></div>
+    </div>
+  </section>
+
+  <section class="poses" aria-labelledby="posesTitle">
+    <h2 id="posesTitle">기준 자세</h2>
+    <p>코드와 대화에서 이름으로 부르는 자세를 URDF 로봇으로 보여 줍니다. <code>scan</code>은 <code>pick_demo.py</code>의 <code>SCAN_JOINTS</code>, <code>scan_high</code>와 <code>vertical</code>은 케이블·배치 작업에서 제안한 자세이고, “3D에서 보기”를 누르면 위 3D 보기의 로봇이 그 자세가 됩니다. 아래에서 새 자세를 추가하면 이 페이지를 여는 모든 사람에게 같이 보입니다.</p>
+    <div class="pose-grid" id="poseGrid"></div>
+    <form class="addpose" id="poseForm" novalidate>
+      <h3>자세 추가</h3>
+      <label class="field">이름 (영문·숫자·_ 권장, 코드에서 부를 이름)<input id="pName" maxlength="40" placeholder="예: place_low" autocomplete="off"></label>
+      <label class="field">설명 (어떤 때 쓰는 자세인지)<textarea id="pDesc" maxlength="400" placeholder="예: 파렛트 2층 이상 적재 전에 잠시 머무는 높은 자세"></textarea></label>
+      <div class="field wide"><span>관절값 (deg): shoulder_pan, shoulder_lift, elbow, wrist_1, wrist_2, wrist_3</span>
+        <div class="jgrid" id="pJoints"></div></div>
+      <div class="row wide">
+        <button type="button" class="btn" id="pFromView">3D 보기의 현재 자세 가져오기</button>
+        <button type="button" class="btn" id="pPreview">3D에서 미리 보기</button>
+        <button type="submit" class="btn primary" id="pSave">저장</button>
+        <span class="msg" id="pMsg" role="status"></span>
+      </div>
+    </form>
+  </section>
+
+  <div class="notes">
+    <section>
+      <h2 id="areaCaption">높이별 사용 가능 면적</h2>
+      <div class="tbl"><table id="areaTable"></table></div>
+    </section>
+    <section>
+      <h2 id="layoutCaption">셀 배치가 케이블 범위 안에 드는 비율 (상판 높이)</h2>
+      <div class="tbl"><table id="layoutTable"></table></div>
+    </section>
+    <section>
+      <h2>계산 방법</h2>
+      <ul>
+        <li>기구학: 프로젝트 <code>robot.urdf</code>(UR5e + AG95, TCP는 플랜지에서 191 mm). 표준 UR5e DH 기반 닫힌 형식 IK(해 최대 8개), URDF와의 차이 최대 <span id="fitErr"></span> mm.</li>
+        <li>집기 조건: 그리퍼 수직 아래, 손가락 방향 0~157.5°의 8가지 각각에서 그 방향 또는 180° 뒤집은 방향 중 하나의 해가 있어야 함.</li>
+        <li>케이블 범위: 관절별 ±150, 115, 140, 125, 105, 150°를 기준 자세(<code>scan</code> 또는 <code>vertical</code>) 둘레로 적용하고, 한 바퀴 차이는 가장 가까운 각으로 맞춤.</li>
+        <li>충돌: 팔꿈치·손목·TCP가 상판 아래로 내려가는 해와, 손목이 베이스 기둥(반경 0.11 m, 높이 0.20 m 이하) 안을 지나는 해를 제외.</li>
+      </ul>
+    </section>
+    <section>
+      <h2>한계</h2>
+      <ul>
+        <li>MoveIt 수준의 링크 메시 충돌 검사, 테이블 다리·카메라 마스트·고정 카메라와의 충돌은 넣지 않았습니다.</li>
+        <li>경로(움직이는 동안의 누적 회전, 케이블 travel)가 아닌 정지 자세만 봅니다. 두 영역 사이 이동은 별도로 확인해야 합니다.</li>
+        <li>격자 간격은 위 지도 25 mm, 단면 20 mm입니다. 경계는 그만큼의 오차가 있습니다.</li>
+        <li><code>vertical_compact</code>는 다른 세션이 <code>cell_layouts.py</code>에 추가한 배치로, 여기서는 값만 읽어 표시합니다.</li>
+      </ul>
+    </section>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const DATA = __DATA__;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const state = { h: 0, ref: 'vertical', layout: 'vertical' };
+const REFS = { none: { label: '없음', bit: 0 }, scan: { label: 'scan', bit: 2 }, vertical: { label: 'vertical', bit: 4 }, pose: { label: '현재 3D 자세', bit: 0 } };
+const layoutNames = Object.keys(DATA.layouts);
+if (!layoutNames.includes(state.layout)) state.layout = layoutNames[0];
+const LAYOUT_LABEL = { current: 'current (실물 현재)', reach: 'reach (scan_high용)', vertical: 'vertical (최종 제안)',
+  vertical_b: 'vertical_b (폐기)', vertical_compact: 'vertical_compact (다른 세션)' };
+const DECKS = [[-0.184, 1.014, -0.30, 0.30], [-0.184, 1.014, 0.30, 0.90]];
+const nx = DATA.xs.length, ny = DATA.ys.length, nr = DATA.rs.length, nz = DATA.zs.length;
+const topCodes = DATA.top.map(s => Uint8Array.from(s, ch => parseInt(ch, 16)));
+const sideCodes = Uint8Array.from(DATA.side, ch => parseInt(ch, 16));
+const anySide = Uint8Array.from(DATA.any_side, ch => +ch);
+
+function classOf(code) {
+  const bit = REFS[state.ref].bit;
+  if (!(code & 8)) return 'none';
+  if (!(code & 1)) return 'partial';
+  if (bit && (code & bit)) return 'safe';
+  return 'reach';
+}
+const LABELS = { none: '도달 불가', partial: '일부 손가락 방향만', reach: '모든 방향 가능', safe: '모든 방향 + 케이블 범위 안' };
+
+// ---------- controls ----------
+const hEl = document.getElementById('heights');
+DATA.heights.forEach((h, i) => { const b = document.createElement('button'); b.type = 'button';
+  b.textContent = `Z ${h.toFixed(2)} m`; b.setAttribute('aria-pressed', i === state.h); b.onclick = () => { state.h = i; sync(); }; hEl.appendChild(b); });
+const rEl = document.getElementById('refs');
+Object.entries(REFS).forEach(([k, v]) => { const b = document.createElement('button'); b.type = 'button'; b.dataset.k = k;
+  b.textContent = v.label; b.setAttribute('aria-pressed', k === state.ref); b.onclick = () => { state.ref = k; sync(); }; rEl.appendChild(b); });
+const sel = document.getElementById('layout');
+[['', '표시 안 함'], ...layoutNames.map(k => [k, LAYOUT_LABEL[k] || k])].forEach(([k, t]) => {
+  const o = document.createElement('option'); o.value = k; o.textContent = t; sel.appendChild(o); });
+sel.value = state.layout; sel.onchange = () => { state.layout = sel.value; draw(); };
+try { const saved = JSON.parse(localStorage.getItem('ws-view') || 'null');
+  if (saved && saved.h in DATA.heights && saved.ref in REFS && (saved.layout === '' || layoutNames.includes(saved.layout))) Object.assign(state, saved); } catch (e) {}
+
+function sync() {
+  [...hEl.querySelectorAll('button')].forEach((b, i) => b.setAttribute('aria-pressed', i === state.h));
+  [...rEl.querySelectorAll('button')].forEach(b => b.setAttribute('aria-pressed', b.dataset.k === state.ref));
+  sel.value = state.layout;
+  try { localStorage.setItem('ws-view', JSON.stringify(state)); } catch (e) {}
+  legend(); draw(); tables(); planRequest(); if (state.ref !== 'pose') document.getElementById('topReadout').textContent = '지도 위에 커서를 올리면 그 지점의 분류가 표시됩니다.'; else planReadout(!PM.running);
+}
+
+function legend() {
+  const items = [['--env', '자세 제한 없이 TCP 도달 (단면만)'], ['--partial', LABELS.partial], ['--reach', LABELS.reach]];
+  if (state.ref === 'pose') { items.length = 1;
+    items.push(['--env', '수직 집기 가능하지만 현재 자세의 팔 형태로는 불가 (위 지도)'], ['--safe', '현재 자세에서 같은 팔 형태로 닿음 (진할수록 적게 움직임)'], ['--accent', '같은 팔 형태로 닿지만 이 자세 중심 케이블 범위 밖']); }
+  else if (state.ref !== 'none') items.push(['--safe', `모든 방향 + ${REFS[state.ref].label} 기준 케이블 범위 안`]);
+  document.getElementById('legend').innerHTML = items.map(([t, l]) => `<span><i class="sw" style="background:var(${t})"></i>${l}</span>`).join('')
+    + `<span><i class="sw" style="border:2px solid var(--staging)"></i>작업대</span><span><i class="sw" style="border:2px solid var(--pallet)"></i>파렛트</span><span><i class="sw" style="border:2px solid var(--buffer)"></i>N·F 버퍼</span>`;
+}
+
+// ---------- plan view ----------
+const topCv = document.getElementById('top');
+const VIEW = { xmin: -1.0, xmax: 1.1, ymin: -1.0, ymax: 1.1 };   // world extents shown
+function fitCanvas(c, aspect) {
+  const w = c.clientWidth || 600, dpr = window.devicePixelRatio || 1;
+  c.width = Math.round(w * dpr); c.height = Math.round(w * aspect * dpr);
+  const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return [ctx, w, w * aspect];
+}
+let topMap;
+function drawTop() {
+  const [ctx, W, H] = fitCanvas(topCv, 1);
+  const pad = 30, S = (W - 2 * pad) / (VIEW.ymax - VIEW.ymin);
+  // screen: right = -Y, up = +X
+  const sx = y => pad + (VIEW.ymax - y) * S, sy = x => pad + (VIEW.xmax - x) * S;
+  topMap = { sx, sy, S, pad };
+  ctx.fillStyle = css('--panel'); ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = css('--deck');
+  DECKS.forEach(([x0, x1, y0, y1]) => ctx.fillRect(sx(y1), sy(x1), (y1 - y0) * S, (x1 - x0) * S));
+  const codes = topCodes[state.h], step = .025;
+  const ready = state.ref === 'pose' && PM.tops && !PM.running, pmSt = ready ? PM.tops[state.h] : null, pmMo = ready ? PM.topMos[state.h] : null;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const n = j * nx + i, c = cellColor(codes[n], ready ? pmSt[n] : 0, ready ? pmMo[n] : 0, ready); if (!c) continue;
+    const x = DATA.xs[i], y = DATA.ys[j];
+    ctx.fillStyle = c; ctx.fillRect(sx(y + step / 2), sy(x + step / 2), step * S + .6, step * S + .6);
+  }
+  // grid + axes
+  ctx.strokeStyle = css('--rule'); ctx.lineWidth = 1; ctx.fillStyle = css('--muted'); ctx.font = `11px ${css('--font-mono')}`;
+  for (let v = -1.0; v <= 1.1001; v += .1) {
+    const r = Math.round(v * 10) / 10, major = Math.abs(r * 2 - Math.round(r * 2)) < 1e-6;
+    ctx.globalAlpha = major ? .9 : .35;
+    ctx.beginPath(); ctx.moveTo(sx(r), pad); ctx.lineTo(sx(r), H - pad); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad, sy(r)); ctx.lineTo(W - pad, sy(r)); ctx.stroke();
+    ctx.globalAlpha = 1;
+    if (major) { ctx.textAlign = 'center'; ctx.fillText(r.toFixed(1), sx(r), H - pad + 14);
+      ctx.textAlign = 'right'; ctx.fillText(r.toFixed(1), pad - 4, sy(r) + 4); }
+  }
+  ctx.textAlign = 'left'; ctx.fillText('Y (m) →  왼쪽이 +', W / 2 - 50, H - 4);
+  ctx.save(); ctx.translate(10, H / 2 + 40); ctx.rotate(-Math.PI / 2); ctx.fillText('X (m) ↑ 작업대 방향', 0, 0); ctx.restore();
+  // base
+  ctx.fillStyle = css('--ink'); ctx.beginPath(); ctx.arc(sx(0), sy(0), .075 * S, 0, 2 * Math.PI); ctx.fill();
+  // layout
+  if (state.layout) {
+    const lay = DATA.layouts[state.layout];
+    [['staging', '--staging', '작업대'], ['pallet', '--pallet', '파렛트'], ['N', '--buffer', 'N'], ['F', '--buffer', 'F']].forEach(([key, tok, name]) => {
+      const [x0, x1, y0, y1] = lay[key]; ctx.strokeStyle = css(tok); ctx.lineWidth = 2;
+      ctx.strokeRect(sx(y1), sy(x1), (y1 - y0) * S, (x1 - x0) * S);
+      ctx.fillStyle = css(tok); ctx.font = `600 11px ${css('--font-body')}`; ctx.textAlign = 'left';
+      ctx.fillText(name, sx(y1) + 4, sy(x1) + 13);
+    });
+  }
+  // home TCP markers
+  [['scan', DATA.scan_tcp], ['vertical', DATA.vertical_tcp]].forEach(([n, p]) => {
+    ctx.strokeStyle = css('--accent'); ctx.lineWidth = 2; const u = sx(p[1]), v = sy(p[0]);
+    ctx.beginPath(); ctx.moveTo(u - 6, v); ctx.lineTo(u + 6, v); ctx.moveTo(u, v - 6); ctx.lineTo(u, v + 6); ctx.stroke();
+    ctx.fillStyle = css('--accent'); ctx.font = `11px ${css('--font-mono')}`; ctx.fillText(n, u + 7, n === 'scan' ? v + 14 : v - 6);
+  });
+}
+topCv.addEventListener('mousemove', e => {
+  if (!topMap) return; const r = topCv.getBoundingClientRect();
+  const u = e.clientX - r.left, v = e.clientY - r.top;
+  const y = VIEW.ymax - (u - topMap.pad) / topMap.S, x = VIEW.xmax - (v - topMap.pad) / topMap.S;
+  const i = Math.round((x - DATA.xs[0]) / .025), j = Math.round((y - DATA.ys[0]) / .025);
+  const out = document.getElementById('topReadout');
+  if (i < 0 || j < 0 || i >= nx || j >= ny) { out.textContent = ' '; return; }
+  const code = topCodes[state.h][j * nx + i];
+  const flags = [(code & 2) ? 'scan 범위 안' : 'scan 범위 밖', (code & 4) ? 'vertical 범위 안' : 'vertical 범위 밖'];
+  const n = j * nx + i, poseReady = state.ref === 'pose' && PM.tops && !PM.running;
+  out.textContent = `X ${x.toFixed(3)}  Y ${y.toFixed(3)}  Z ${DATA.heights[state.h].toFixed(2)}  r ${Math.hypot(x, y).toFixed(3)} m · ${LABELS[classOf(code)]}`
+    + (poseReady && (code & 8) ? ` · ${poseText(PM.tops[state.h][n], PM.topMos[state.h][n])}` : (code & 1) ? ` · ${flags.join(', ')}` : '');
+});
+
+// ---------- side section ----------
+const side = document.getElementById('side');
+let sideMap;
+function drawSide() {
+  const [ctx, W, H] = fitCanvas(side, .82);
+  const pad = 30, rmin = -1.15, rmax = 1.15, zmin = -0.15, zmax = 1.3;
+  const S = Math.min((W - 2 * pad) / (rmax - rmin), (H - 2 * pad) / (zmax - zmin));
+  const ox = (W - (rmax - rmin) * S) / 2;
+  const sx = r => ox + (r - rmin) * S, sy = z => H - pad - (z - zmin) * S;
+  sideMap = { sx, sy, S, ox, pad, H, rmin, zmin };
+  ctx.fillStyle = css('--panel'); ctx.fillRect(0, 0, W, H);
+  const step = .02;
+  ctx.fillStyle = css('--env');
+  for (let k = 0; k < nz; k++) for (let i = 0; i < nr; i++)
+    if (anySide[k * nr + i]) ctx.fillRect(sx(DATA.rs[i] - step / 2), sy(DATA.zs[k] + step / 2), step * S + .6, step * S + .6);
+  const ready = state.ref === 'pose' && PM.side && !PM.running;
+  for (let k = 0; k < nz; k++) for (let i = 0; i < nr; i++) {
+    const n = k * nr + i, c = cellColor(sideCodes[n], ready ? PM.side[n] : 0, ready ? PM.sideMo[n] : 0, ready); if (!c) continue;
+    if (state.ref === 'pose' && c === css('--env')) continue;
+    ctx.fillStyle = c; ctx.fillRect(sx(DATA.rs[i] - step / 2), sy(DATA.zs[k] + step / 2), step * S + .6, step * S + .6);
+  }
+  // deck
+  ctx.fillStyle = css('--deck'); ctx.fillRect(sx(-0.184), sy(0), (1.014 + 0.184) * S, .03 * S);
+  ctx.strokeStyle = css('--muted'); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(sx(rmin), sy(0)); ctx.lineTo(sx(rmax), sy(0)); ctx.stroke();
+  // grid labels
+  ctx.fillStyle = css('--muted'); ctx.font = `11px ${css('--font-mono')}`; ctx.strokeStyle = css('--rule');
+  for (let r = -1; r <= 1.0001; r += .5) { ctx.globalAlpha = .6; ctx.beginPath(); ctx.moveTo(sx(r), sy(zmin)); ctx.lineTo(sx(r), sy(zmax)); ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.textAlign = 'center'; ctx.fillText(r.toFixed(1), sx(r), H - pad + 14); }
+  for (let z = 0; z <= 1.2001; z += .2) { ctx.globalAlpha = .6; ctx.beginPath(); ctx.moveTo(sx(rmin), sy(z)); ctx.lineTo(sx(rmax), sy(z)); ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.textAlign = 'right'; ctx.fillText(z.toFixed(1), sx(rmin) - 3, sy(z) + 4); }
+  // selected height
+  ctx.strokeStyle = css('--accent'); ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
+  const zh = DATA.heights[state.h]; ctx.beginPath(); ctx.moveTo(sx(rmin), sy(zh)); ctx.lineTo(sx(rmax), sy(zh)); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = css('--accent'); ctx.textAlign = 'left'; ctx.fillText(`Z ${zh.toFixed(2)}`, sx(rmax) - 52, sy(zh) - 4);
+  // base column + home TCPs
+  ctx.fillStyle = css('--ink'); ctx.fillRect(sx(-.075), sy(.16), .15 * S, .16 * S);
+  [['scan', DATA.scan_tcp], ['vertical', DATA.vertical_tcp]].forEach(([n, p]) => {
+    const u = sx(p[0]), v = sy(p[2]); ctx.strokeStyle = css('--accent'); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(u - 6, v); ctx.lineTo(u + 6, v); ctx.moveTo(u, v - 6); ctx.lineTo(u, v + 6); ctx.stroke();
+    ctx.fillStyle = css('--accent'); ctx.textAlign = 'left'; ctx.fillText(n, u + 7, n === 'scan' ? v - 6 : v + 14);
+  });
+}
+side.addEventListener('mousemove', e => {
+  if (!sideMap) return; const b = side.getBoundingClientRect();
+  const r = sideMap.rmin + (e.clientX - b.left - sideMap.ox) / sideMap.S, z = sideMap.zmin + (sideMap.H - sideMap.pad - (e.clientY - b.top)) / sideMap.S;
+  const i = Math.round((r - DATA.rs[0]) / .02), k = Math.round((z - DATA.zs[0]) / .02);
+  const out = document.getElementById('sideReadout');
+  if (i < 0 || k < 0 || i >= nr || k >= nz) { out.textContent = ' '; return; }
+  const code = sideCodes[k * nr + i];
+  const sideReady = state.ref === 'pose' && PM.side && !PM.running;
+  out.textContent = `X ${r.toFixed(2)}  Z ${z.toFixed(2)} m · ` + (code & 8 ? LABELS[classOf(code)] + (sideReady ? ` · ${poseText(PM.side[k * nr + i], PM.sideMo[k * nr + i])}` : '') : (anySide[k * nr + i] ? '수직 집기 불가, 다른 자세로는 도달' : '도달 불가'));
+});
+
+// ---------- tables, facts ----------
+function cellsWhere(codes, bit) { let n = 0; for (const c of codes) if (c & bit) n++; return n * .025 * .025; }
+function radius(codes, bit) { let lo = 9, hi = 0;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (codes[j * nx + i] & bit) {
+    const r = Math.hypot(DATA.xs[i], DATA.ys[j]); lo = Math.min(lo, r); hi = Math.max(hi, r); }
+  return [lo, hi]; }
+function tables() {
+  if (state.ref === 'pose') { poseTables(); return; }
+  document.getElementById('areaCaption').textContent = '높이별 사용 가능 면적';
+  document.getElementById('layoutCaption').textContent = '셀 배치가 케이블 범위 안에 드는 비율 (상판 높이)';
+  let h = '<tr><th>TCP 높이</th><th>도달 (m²)</th><th>반경 (m)</th><th>scan 범위 (m²)</th><th>vertical 범위 (m²)</th></tr>';
+  DATA.heights.forEach((z, k) => { const c = topCodes[k]; const [lo, hi] = radius(c, 1);
+    h += `<tr><td>${z.toFixed(2)} m</td><td>${cellsWhere(c, 1).toFixed(2)}</td><td>${lo.toFixed(2)}–${hi.toFixed(2)}</td><td>${cellsWhere(c, 2).toFixed(2)}</td><td>${cellsWhere(c, 4).toFixed(2)}</td></tr>`; });
+  document.getElementById('areaTable').innerHTML = h;
+  const c0 = topCodes[0];
+  let t = '<tr><th>배치</th><th>기준</th><th>작업대</th><th>파렛트</th><th>N</th><th>F</th></tr>';
+  layoutNames.forEach(name => { const lay = DATA.layouts[name];
+    const ref = name.startsWith('vertical') ? 'vertical' : 'scan', bit = ref === 'vertical' ? 4 : 2;
+    const pct = key => { const [x0, x1, y0, y1] = lay[key]; let n = 0, ok = 0;
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = DATA.xs[i], y = DATA.ys[j];
+        if (x >= x0 + .02 && x <= x1 - .02 && y >= y0 + .02 && y <= y1 - .02) { n++; if (c0[j * nx + i] & bit) ok++; } }
+      return n ? Math.round(100 * ok / n) + '%' : '–'; };
+    t += `<tr><td>${name}</td><td>${ref}</td><td>${pct('staging')}</td><td>${pct('pallet')}</td><td>${pct('N')}</td><td>${pct('F')}</td></tr>`; });
+  document.getElementById('layoutTable').innerHTML = t;
+  const [lo, hi] = radius(c0, 1);
+  document.getElementById('facts').innerHTML = [
+    [`${lo.toFixed(2)}–${hi.toFixed(2)} m`, '상판 높이(Z 0.02)에서 수직 집기 반경'],
+    [`${cellsWhere(c0, 1).toFixed(2)} m²`, '상판 높이 수직 집기 면적'],
+    [`${Math.round(100 * cellsWhere(c0, 2) / cellsWhere(c0, 1))}% / ${Math.round(100 * cellsWhere(c0, 4) / cellsWhere(c0, 1))}%`, '그중 케이블 범위 안 (scan / vertical)'],
+    [`${DATA.env_max_r.toFixed(2)} m`, '자세 제한 없는 TCP 최대 반경'],
+  ].map(([b, s]) => `<div class="fact"><b>${b}</b><span>${s}</span></div>`).join('');
+  document.getElementById('fitErr').textContent = DATA.fit_err_mm.toFixed(1);
+}
+// The same tables for the current 3D pose: same arm configuration, cable ranges centred on it.
+function poseTables() {
+  const cell = .025 * .025, q = (PM.q || G.q || []).map(v => (v * 180 / Math.PI).toFixed(0)).join(', ');
+  document.getElementById('areaCaption').textContent = `높이별 면적 · 현재 3D 자세 기준 (${q}°)`;
+  document.getElementById('layoutCaption').textContent = '셀 배치가 현재 자세 기준 케이블 범위 안에 드는 비율 (상판 높이)';
+  const ready = PM.tops && !PM.running;
+  let h = '<tr><th>TCP 높이</th><th>수직 집기 (m²)</th><th>같은 팔 형태 (m²)</th><th>케이블 범위 안 (m²)</th><th>절반 이내 이동 (m²)</th></tr>';
+  DATA.heights.forEach((z, k) => { const c = topCodes[k]; let same = 0, inside = 0, near = 0;
+    if (ready) for (let n = 0; n < c.length; n++) { const st = PM.tops[k][n]; if (st) same++; if (st === 2) { inside++; if (PM.topMos[k][n] <= .5) near++; } }
+    const v = x => ready ? (x * cell).toFixed(2) : '…';
+    h += `<tr><td>${z.toFixed(2)} m</td><td>${cellsWhere(c, 1).toFixed(2)}</td><td>${v(same)}</td><td>${v(inside)}</td><td>${v(near)}</td></tr>`; });
+  document.getElementById('areaTable').innerHTML = h;
+  let t = '<tr><th>배치</th><th>기준</th><th>작업대</th><th>파렛트</th><th>N</th><th>F</th></tr>';
+  layoutNames.forEach(name => { const lay = DATA.layouts[name];
+    const pct = key => { if (!ready) return '…'; const [x0, x1, y0, y1] = lay[key]; let n = 0, ok = 0;
+      for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const x = DATA.xs[i], y = DATA.ys[j];
+        if (x >= x0 + .02 && x <= x1 - .02 && y >= y0 + .02 && y <= y1 - .02) { n++; if (PM.tops[0][j * nx + i] === 2) ok++; } }
+      return n ? Math.round(100 * ok / n) + '%' : '–'; };
+    t += `<tr><td>${name}</td><td>현재 자세</td><td>${pct('staging')}</td><td>${pct('pallet')}</td><td>${pct('N')}</td><td>${pct('F')}</td></tr>`; });
+  document.getElementById('layoutTable').innerHTML = t;
+}
+
+// ---------- 3D grid sampling + URDF robot (three.js) ----------
+let GRID = null, ROBOT = null, T3 = null;
+const G = { az: -0.8, el: .5, dist: 2.6, color: 'dex', zi: 18, slice: false, hide: true, points: true, q: null };
+const ARM = ['shoulder_pan_joint', 'shoulder_lift_joint', 'elbow_joint', 'wrist_1_joint', 'wrist_2_joint', 'wrist_3_joint'];
+const CABLE_DEG = [150, 115, 140, 125, 105, 150];
+const hexRgb = h => { h = h.replace('#', ''); if (h.length === 3) h = [...h].map(c => c + c).join('');
+  return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); };
+
+// --- closed-form UR IK (standard UR5e DH; URDF = PRE * DH * POST, 1.2 mm apart) ---
+function mmul(A, B) { const C = []; for (let i = 0; i < 4; i++) { C.push([]); for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += A[i][k] * B[k][j]; C[i].push(s); } } return C; }
+function minv(T) { const R = [[T[0][0], T[1][0], T[2][0]], [T[0][1], T[1][1], T[2][1]], [T[0][2], T[1][2], T[2][2]]];
+  const p = [0, 1, 2].map(i => -(R[i][0] * T[0][3] + R[i][1] * T[1][3] + R[i][2] * T[2][3]));
+  return [[...R[0], p[0]], [...R[1], p[1]], [...R[2], p[2]], [0, 0, 0, 1]]; }
+function dhT(i, q) { const D = ROBOT.dh, c = Math.cos(q), s = Math.sin(q), ca = Math.cos(D.alpha[i]), sa = Math.sin(D.alpha[i]);
+  return [[c, -s * ca, s * sa, D.a[i] * c], [s, c * ca, -c * sa, D.a[i] * s], [0, sa, ca, D.d[i]], [0, 0, 0, 1]]; }
+function urIK(Ttcp) {
+  const D = ROBOT.dh, T = mmul(mmul(minv(D.pre), Ttcp), minv(D.post));
+  const d4 = D.d[3], d6 = D.d[5], a2 = D.a[1], a3 = D.a[2], out = [];
+  const A = d6 * T[1][2] - T[1][3], B = d6 * T[0][2] - T[0][3], R = A * A + B * B;
+  if (R < d4 * d4) return out;
+  const ac = Math.acos(d4 / Math.sqrt(R)), at = Math.atan2(-B, A);
+  for (const q1 of [at + ac, at - ac]) {
+    const s1 = Math.sin(q1), c1 = Math.cos(q1), num = T[0][3] * s1 - T[1][3] * c1 - d4;
+    if (Math.abs(num) > d6) continue;
+    const a5 = Math.acos(Math.max(-1, Math.min(1, num / d6)));
+    for (const q5 of [a5, -a5]) {
+      const s5 = Math.sin(q5); if (Math.abs(s5) < 1e-8) continue;
+      const sg = Math.sign(s5), q6 = Math.atan2(sg * -(T[0][1] * s1 - T[1][1] * c1), sg * (T[0][0] * s1 - T[1][0] * c1));
+      const T14 = mmul(mmul(minv(dhT(0, q1)), T), minv(mmul(dhT(4, q5), dhT(5, q6))));
+      const q234 = Math.atan2(T14[1][0], T14[0][0]), px = T14[0][3], py = T14[1][3];
+      const c3 = (px * px + py * py - a2 * a2 - a3 * a3) / (2 * a2 * a3); if (Math.abs(c3) > 1) continue;
+      for (const q3 of [Math.acos(c3), -Math.acos(c3)]) {
+        const q2 = Math.atan2(py, px) - Math.atan2(a3 * Math.sin(q3), a2 + a3 * Math.cos(q3));
+        const wrap = v => Math.atan2(Math.sin(v), Math.cos(v));
+        out.push([q1, q2, q3, q234 - q2 - q3, q5, q6].map(wrap));
+      }
+    }
+  }
+  return out;
+}
+function downPose(x, y, z, yaw) { const c = Math.cos(yaw), s = Math.sin(yaw);
+  return [[0, c, s, x], [0, s, -c, y], [-1, 0, 0, z], [0, 0, 0, 1]]; }
+function nearTurn(q, centre) { return q.map((v, i) => { const lim = i === 2 ? Math.PI : 2 * Math.PI;
+  const w = v + 2 * Math.PI * Math.round((centre[i] - v) / (2 * Math.PI)); return Math.abs(w) <= lim ? w : v; }); }
+function pickIK(x, y, z) {
+  const ref = state.ref === 'none' ? null : ROBOT.poses[state.ref], centre = ref || G.q;
+  let best = null;
+  for (let k = 0; k < 8; k++) for (const sol of urIK(downPose(x, y, z, k * Math.PI / 8))) {
+    const q = nearTurn(sol, centre), off = q.map((v, i) => Math.abs(v - centre[i]) * 180 / Math.PI);
+    const inside = ref ? off.every((d, i) => d <= CABLE_DEG[i]) : true;
+    const cost = (inside ? 0 : 1000) + off.reduce((a, b) => a + b, 0);
+    if (!best || cost < best.cost) best = { q, inside, cost };
+  }
+  return best;
+}
+
+// --- three.js scene ---
+function initThree() {
+  const canvas = document.getElementById('g3'), wrap = document.getElementById('g3wrap');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(window.devicePixelRatio || 1);
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, .01, 20);
+  camera.up.set(0, 0, 1);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, .75));
+  const sun = new THREE.DirectionalLight(0xffffff, .7); sun.position.set(1.5, -1, 2.5); scene.add(sun);
+  const world = new THREE.Group(); scene.add(world);
+  const decks = new THREE.Group(), layout = new THREE.Group(); world.add(decks); world.add(layout);
+  DECKS.forEach(([x0, x1, y0, y1]) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, .03), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .95 }));
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, -.03); m.userData.deck = true; decks.add(m); });
+  T3 = { renderer, scene, camera, world, decks, layout, wrap, points: null, robot: null, joints: {}, target: null };
+  const ro = new ResizeObserver(() => renderThree()); ro.observe(wrap);
+  // orbit
+  let drag = null, moved = 0;
+  canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY, G.az, G.el]; moved = 0; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => { if (!drag) return; moved += Math.abs(e.movementX) + Math.abs(e.movementY);
+    G.az = drag[2] - (e.clientX - drag[0]) * .01; G.el = Math.max(-.1, Math.min(Math.PI / 2 - .01, drag[3] + (e.clientY - drag[1]) * .01)); renderThree(); });
+  canvas.addEventListener('pointerup', e => { const was = drag; drag = null; if (was && moved < 4) pick(e); });
+  canvas.addEventListener('pointercancel', () => { drag = null; });
+  canvas.addEventListener('wheel', e => { e.preventDefault(); G.dist = Math.max(.8, Math.min(6, G.dist * (1 + Math.sign(e.deltaY) * .1))); renderThree(); }, { passive: false });
+}
+function themeThree() {
+  if (!T3) return;
+  T3.scene.background = new THREE.Color(...hexRgb(css('--panel')));
+  T3.decks.children.forEach(m => m.material.color.setRGB(...hexRgb(css('--deck'))));
+}
+function buildRobot() {
+  const { joints, links, meshes } = ROBOT, geo = {};
+  const b64 = (s, T) => { const bin = atob(s), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new T(u8.buffer); };
+  for (const [k, m] of Object.entries(meshes)) { const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(b64(m.p, Float32Array), 3)); g.setIndex(new THREE.BufferAttribute(b64(m.i, m.i32 ? Uint32Array : Uint16Array), 1));
+    g.computeVertexNormals(); geo[k] = g; }
+  const frames = { world: new THREE.Group() };
+  const addVisuals = (name, parent) => (links[name] || []).forEach(v => {
+    let mesh; const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(v.rgba[0], v.rgba[1], v.rgba[2]), roughness: .55, metalness: .15 });
+    if (v.mesh) { mesh = new THREE.Mesh(geo[v.mesh], mat); mesh.scale.set(...v.scale); }
+    else if (v.box) mesh = new THREE.Mesh(new THREE.BoxGeometry(...v.box), mat);
+    else if (v.cylinder) { mesh = new THREE.Mesh(new THREE.CylinderGeometry(v.cylinder[0], v.cylinder[0], v.cylinder[1], 24), mat); mesh.rotation.x = Math.PI / 2; }
+    const holder = new THREE.Group(); holder.position.set(...v.xyz); holder.rotation.set(v.rpy[0], v.rpy[1], v.rpy[2], 'ZYX');
+    holder.add(mesh); parent.add(holder); });
+  addVisuals('world', frames.world);
+  let pending = joints.slice(), guard = 0;
+  while (pending.length && guard++ < 200) {
+    pending = pending.filter(j => { if (!frames[j.parent]) return true;
+      const origin = new THREE.Group(); origin.position.set(...j.xyz); origin.rotation.set(j.rpy[0], j.rpy[1], j.rpy[2], 'ZYX');
+      const motion = new THREE.Group(); origin.add(motion); frames[j.parent].add(origin); frames[j.child] = motion;
+      if (j.type === 'revolute' || j.type === 'continuous') T3.joints[j.name] = { motion, axis: new THREE.Vector3(...j.axis).normalize() };
+      if (!j.child.startsWith('table_plus')) addVisuals(j.child, motion); return false; });
+  }
+  T3.robot = frames.world; T3.world.add(frames.world);
+  // target marker
+  const tgt = new THREE.Mesh(new THREE.SphereGeometry(.018, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff })); tgt.visible = false;
+  T3.world.add(tgt); T3.target = tgt;
+}
+function setPose(q) {
+  G.q = q.slice();
+  ARM.forEach((n, i) => { const j = T3.joints[n]; if (j) j.motion.quaternion.setFromAxisAngle(j.axis, q[i]); });
+  document.querySelectorAll('#g3joints input').forEach((el, i) => { el.value = (q[i] * 180 / Math.PI).toFixed(1);
+    document.getElementById(`jv${i}`).textContent = `${(q[i] * 180 / Math.PI).toFixed(1)}°`; });
+  renderThree(); poseWorkspaceRequest(); planRequest();
+}
+function buildPoints() {
+  if (!T3 || !GRID) return;
+  if (T3.points) { T3.world.remove(T3.points); T3.points.geometry.dispose(); }
+  if (!G.points) { T3.points = null; renderThree(); return; }
+  const lo = hexRgb(css('--partial')), hi = hexRgb(css('--safe')), off = hexRgb(css('--rule'));
+  const clsCol = { partial: hexRgb(css('--partial')), reach: hexRgb(css('--reach')), safe: hexRgb(css('--safe')) };
+  const nx3 = GRID.xs.length, ny3 = GRID.ys.length, pos = [], col = [], idx = [];
+  for (let k = 0; k < GRID.zs.length; k++) {
+    if (k > G.zi || (G.slice && k !== G.zi)) continue;
+    for (let j = 0; j < ny3; j++) for (let i = 0; i < nx3; i++) {
+      const n = (k * ny3 + j) * nx3 + i, code = GRID.codeArr[n], dex = GRID.dexArr[n]; let c;
+      if (G.color === 'pose') {
+        if (!PW.status) continue;
+        const st = PW.status[n];
+        if (st === 2) { const t = Math.min(1, PW.motion[n]); c = hi.map((v, m) => v + (lo[m] - v) * t); }
+        else if (st === 1) c = hexRgb(css('--accent'));
+        else { if (G.hide) continue; c = off; }
+      }
+      else if (G.color === 'dex') { if (!dex) { if (G.hide) continue; c = off; } else { const t = dex / GRID.ndirs; c = lo.map((v, m) => v + (hi[m] - v) * t); } }
+      else { const cl = classOf(code); if (cl === 'none') { if (G.hide) continue; c = off; } else c = clsCol[cl]; }
+      pos.push(GRID.xs[i], GRID.ys[j], GRID.zs[k]); col.push(...c); idx.push(n);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  T3.points = new THREE.Points(g, new THREE.PointsMaterial({ size: .022, vertexColors: true, transparent: true, opacity: .85, depthWrite: false }));
+  T3.points.userData.idx = idx; T3.world.add(T3.points);
+  document.getElementById('g3Readout').textContent = G.color === 'pose' && PW.running ? '' : `${idx.length.toLocaleString()}개 점 표시 · Z ≤ ${GRID.zs[G.zi].toFixed(2)} m${G.slice ? ' (한 층)' : ''}`
+    + (G.color === 'pose' && PW.status ? ` · 현재 자세의 팔 형태: ${BRANCH_TEXT(PW.branch)}` : '') + '. 점을 클릭하면 그 위치를 수직으로 집는 자세를 보여 줍니다.';
+  poseReadout();
+  renderThree();
+}
+function buildLayout() {
+  if (!T3) return; T3.layout.clear();
+  if (!state.layout) { renderThree(); return; }
+  const lay = DATA.layouts[state.layout];
+  [['staging', '--staging'], ['pallet', '--pallet'], ['N', '--buffer'], ['F', '--buffer']].forEach(([k, t]) => {
+    const [x0, x1, y0, y1] = lay[k], g = new THREE.BufferGeometry().setFromPoints([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => new THREE.Vector3(x, y, .003)));
+    T3.layout.add(new THREE.LineLoop(g, new THREE.LineBasicMaterial({ color: new THREE.Color(...hexRgb(css(t))) }))); });
+  renderThree();
+}
+function renderThree() {
+  if (!T3) return;
+  const w = T3.wrap.clientWidth, h = T3.wrap.clientHeight; if (!w || !h) return;
+  T3.renderer.setSize(w, h, false); T3.camera.aspect = w / h; T3.camera.updateProjectionMatrix();
+  const c = [.1, .05, .3];
+  T3.camera.position.set(c[0] + G.dist * Math.cos(G.el) * Math.cos(G.az), c[1] + G.dist * Math.cos(G.el) * Math.sin(G.az), c[2] + G.dist * Math.sin(G.el));
+  T3.camera.lookAt(...c); T3.renderer.render(T3.scene, T3.camera);
+}
+function pick(e) {
+  if (!T3.points || !ROBOT) return;
+  const r = T3.renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
+  ray.params.Points.threshold = .02;
+  ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), T3.camera);
+  const hit = ray.intersectObject(T3.points)[0]; if (!hit) return;
+  const n = T3.points.userData.idx[hit.index], nx3 = GRID.xs.length, ny3 = GRID.ys.length;
+  const i = n % nx3, j = Math.floor(n / nx3) % ny3, k = Math.floor(n / (nx3 * ny3));
+  const x = GRID.xs[i], y = GRID.ys[j], z = GRID.zs[k], code = GRID.codeArr[n], dex = GRID.dexArr[n];
+  T3.target.position.set(x, y, z); T3.target.visible = true;
+  const best = pickIK(x, y, z), out = document.getElementById('g3Readout');
+  const head = `(${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}) m · 접근 방향 ${dex}/${GRID.ndirs} · ${LABELS[classOf(code)]}`;
+  if (!best) { out.textContent = `${head} · 수직 아래 자세의 IK 해 없음`; renderThree(); return; }
+  setPose(best.q);
+  out.textContent = `${head} · 수직 집기 자세 표시` + (state.ref === 'none' ? '' : best.inside ? ` (${state.ref} 케이블 범위 안)` : ` (${state.ref} 케이블 범위 밖, 가장 가까운 해)`);
+}
+// ---------- workspace that follows the current robot pose (Web Worker) ----------
+// For every grid point the precomputed data says some top-down grasp exists, the worker asks:
+// with the gripper straight down and all 8 finger yaws, is there an IK solution in the SAME arm
+// configuration as the current pose (shoulder, elbow, wrist branches), clear of the deck and the
+// base column, and how far do the joints turn from the current pose (worst yaw, as a fraction of
+// the cable half-widths, after moving each joint by full turns towards the current value)?
+function poseWorkerMain() {
+  let D, PRE, POST, PREI, POSTI, CAB;
+  const mmul = (A, B) => { const C = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) C[i][j] = A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j] + A[i][3] * B[3][j]; return C; };
+  const minv = T => { const R = [[T[0][0], T[1][0], T[2][0]], [T[0][1], T[1][1], T[2][1]], [T[0][2], T[1][2], T[2][2]]];
+    const p = [0, 1, 2].map(i => -(R[i][0] * T[0][3] + R[i][1] * T[1][3] + R[i][2] * T[2][3]));
+    return [[...R[0], p[0]], [...R[1], p[1]], [...R[2], p[2]], [0, 0, 0, 1]]; };
+  const dhT = (i, q) => { const c = Math.cos(q), s = Math.sin(q), ca = Math.cos(D.alpha[i]), sa = Math.sin(D.alpha[i]);
+    return [[c, -s * ca, s * sa, D.a[i] * c], [s, c * ca, -c * sa, D.a[i] * s], [0, sa, ca, D.d[i]], [0, 0, 0, 1]]; };
+  const wrap = v => Math.atan2(Math.sin(v), Math.cos(v));
+  function ik(Ttcp) {   // solutions with branch id: shoulder (q1 choice), wrist (q5 sign), elbow (q3 sign)
+    const T = mmul(mmul(PREI, Ttcp), POSTI), d4 = D.d[3], d6 = D.d[5], a2 = D.a[1], a3 = D.a[2], out = [];
+    const A = d6 * T[1][2] - T[1][3], B = d6 * T[0][2] - T[0][3], R = A * A + B * B;
+    if (R < d4 * d4) return out;
+    const ac = Math.acos(d4 / Math.sqrt(R)), at = Math.atan2(-B, A);
+    [at + ac, at - ac].forEach((q1, b1) => {
+      const s1 = Math.sin(q1), c1 = Math.cos(q1), num = T[0][3] * s1 - T[1][3] * c1 - d4;
+      if (Math.abs(num) > d6) return;
+      const a5 = Math.acos(Math.max(-1, Math.min(1, num / d6)));
+      [a5, -a5].forEach((q5, b5) => {
+        const s5 = Math.sin(q5); if (Math.abs(s5) < 1e-8) return;
+        const sg = Math.sign(s5), q6 = Math.atan2(sg * -(T[0][1] * s1 - T[1][1] * c1), sg * (T[0][0] * s1 - T[1][0] * c1));
+        const T14 = mmul(mmul(minv(dhT(0, q1)), T), minv(mmul(dhT(4, q5), dhT(5, q6))));
+        const q234 = Math.atan2(T14[1][0], T14[0][0]), px = T14[0][3], py = T14[1][3];
+        const c3 = (px * px + py * py - a2 * a2 - a3 * a3) / (2 * a2 * a3); if (Math.abs(c3) > 1) return;
+        [Math.acos(c3), -Math.acos(c3)].forEach((q3, b3) => {
+          const q2 = Math.atan2(py, px) - Math.atan2(a3 * Math.sin(q3), a2 + a3 * Math.cos(q3));
+          out.push({ q: [q1, q2, q3, q234 - q2 - q3, q5, q6].map(wrap), b: b1 * 4 + b5 * 2 + b3 });
+        });
+      });
+    });
+    return out;
+  }
+  function frames(q) { let T = PRE; const pts = []; for (let i = 0; i < 6; i++) { T = mmul(T, dhT(i, q[i])); pts.push([T[0][3], T[1][3], T[2][3]]); }
+    const E = mmul(T, POST); pts.push([E[0][3], E[1][3], E[2][3]]); return { pts, E }; }
+  function collides(q) { const { pts } = frames(q);   // as the precomputed grid: deck and base column only
+    for (let i = 1; i < 7; i++) if (pts[i][2] < 0) return true;
+    for (let i = 2; i < 7; i++) if (Math.hypot(pts[i][0], pts[i][1]) < .11 && pts[i][2] < .2) return true;
+    return false; }
+  const nearTurn = (q, c) => q.map((v, i) => { const lim = i === 2 ? Math.PI : 2 * Math.PI;
+    const w = v + 2 * Math.PI * Math.round((c[i] - v) / (2 * Math.PI)); return Math.abs(w) <= lim ? w : v; });
+  const down = (x, y, z, yaw) => { const c = Math.cos(yaw), s = Math.sin(yaw); return [[0, c, s, x], [0, s, -c, y], [-1, 0, 0, z], [0, 0, 0, 1]]; };
+  onmessage = e => {
+    const m = e.data; D = m.dh; PRE = D.pre; POST = D.post; PREI = minv(PRE); POSTI = minv(POST); CAB = m.cable.map(v => v * Math.PI / 180);
+    const q0 = m.q, sols = ik(frames(q0).E);
+    let branch = -1, bestd = Infinity;
+    for (const s of sols) { const d = Math.max(...s.q.map((v, i) => Math.abs(wrap(v - q0[i])))); if (d < bestd) { bestd = d; branch = s.b; } }
+    const n = m.idx.length, status = new Uint8Array(n), motion = new Float32Array(n);
+    for (let k = 0; k < n; k++) {
+      const x = m.xyz[3 * k], y = m.xyz[3 * k + 1], z = m.xyz[3 * k + 2]; let worst = 0, reach = true;
+      for (let a = 0; a < 8 && reach; a++) {
+        let best = Infinity;
+        for (const flip of [0, Math.PI]) for (const s of ik(down(x, y, z, a * Math.PI / 8 + flip))) {
+          if (s.b !== branch || collides(s.q)) continue;
+          const w = nearTurn(s.q, q0); let f = 0; for (let i = 0; i < 6; i++) f = Math.max(f, Math.abs(w[i] - q0[i]) / CAB[i]);
+          if (f < best) best = f;
+        }
+        if (!isFinite(best)) reach = false; else worst = Math.max(worst, best);
+      }
+      status[k] = reach ? (worst <= 1 ? 2 : 1) : 0; motion[k] = reach ? worst : 0;
+      if (k % 400 === 0) postMessage({ job: m.job, progress: k / n });
+    }
+    postMessage({ job: m.job, done: true, status, motion, branch, branchFound: bestd < .02 }, [status.buffer, motion.buffer]);
+  };
+}
+const PW = { worker: null, job: 0, q: null, status: null, motion: null, progress: 0, running: false, timer: 0, branch: -1, branchFound: true, url: null };
+function poseWorkspaceRequest() {
+  if (!GRID || !ROBOT || !G.q || G.color !== 'pose') return;
+  clearTimeout(PW.timer);
+  PW.timer = setTimeout(() => {
+    if (PW.worker) PW.worker.terminate();
+    try { PW.worker = new Worker(poseWorkerUrl()); } catch (err) { document.getElementById('g3Readout').textContent = `이 브라우저에서는 백그라운드 계산을 쓸 수 없습니다 (${err.message}).`; return; }
+    const idx = [], xyz = [], nx3 = GRID.xs.length, ny3 = GRID.ys.length;
+    for (let n = 0; n < GRID.codeArr.length; n++) if (GRID.codeArr[n] & 8) {
+      idx.push(n); xyz.push(GRID.xs[n % nx3], GRID.ys[Math.floor(n / nx3) % ny3], GRID.zs[Math.floor(n / (nx3 * ny3))]); }
+    const job = ++PW.job, q = G.q.slice();
+    PW.running = true; PW.progress = 0; PW.status = null; PW.motion = null; PW.q = q;
+    PW.worker.onmessage = e => { const m = e.data; if (m.job !== PW.job) return;
+      if (m.progress !== undefined) { PW.progress = m.progress; poseReadout(); return; }
+      const st = new Uint8Array(GRID.codeArr.length), mo = new Float32Array(GRID.codeArr.length);
+      idx.forEach((n, k) => { st[n] = m.status[k]; mo[n] = m.motion[k]; });
+      PW.status = st; PW.motion = mo; PW.running = false; PW.branch = m.branch; PW.branchFound = m.branchFound;
+      buildPoints(); poseStats(); };
+    PW.worker.onerror = err => { PW.running = false; document.getElementById('g3Readout').textContent = `현재 자세 기준 계산 중 오류가 났습니다 (${err.message}).`; };
+    PW.worker.postMessage({ job, q, dh: ROBOT.dh, cable: CABLE_DEG, idx, xyz: Float64Array.from(xyz) });
+    poseReadout(); buildPoints();
+  }, 250);
+}
+const BRANCH_TEXT = b => b < 0 ? '알 수 없음' : `어깨 ${b & 4 ? 'B' : 'A'} · 손목 ${b & 2 ? '아래' : '위'} · 팔꿈치 ${b & 1 ? 'B' : 'A'}`;
+function poseReadout() {
+  if (G.color !== 'pose') return;
+  const out = document.getElementById('g3Readout');
+  if (PW.running) out.textContent = `현재 자세 기준으로 다시 계산하는 중 ${Math.round(PW.progress * 100)}% · 관절 (deg) ${PW.q.map(v => (v * 180 / Math.PI).toFixed(0)).join(', ')}`;
+}
+function poseStats() {
+  const tbl = document.getElementById('g3pose'); if (!tbl) return;
+  if (!PW.status) { tbl.innerHTML = ''; return; }
+  const v = .05 ** 3; let same = 0, inside = 0, near = 0;
+  for (let n = 0; n < PW.status.length; n++) { if (PW.status[n]) same++; if (PW.status[n] === 2) { inside++; if (PW.motion[n] <= .5) near++; } }
+  const row = (t, c) => `<tr><td>${t}</td><td>${c.toLocaleString()}</td><td>${(c * v).toFixed(3)}</td></tr>`;
+  tbl.innerHTML = `<tr><th>현재 자세 기준 (수직 집기)</th><th>점</th><th>부피 (m³)</th></tr>`
+    + row('같은 팔 형태로 도달', same) + row('└ 이 자세 중심 케이블 범위 안', inside) + row('└ 케이블 범위의 절반 이내 이동', near)
+    + `<tr><td colspan="3" style="text-align:left;color:var(--muted)">관절 (deg) ${PW.q.map(x => (x * 180 / Math.PI).toFixed(1)).join(', ')}${PW.branchFound ? '' : ' · 현재 자세가 해석 IK와 맞지 않아 팔 형태 판별이 부정확할 수 있음'}</td></tr>`;
+}
+
+// ---------- plan view and side section following the current robot pose ----------
+const PM = { worker: null, job: 0, timer: 0, running: false, progress: 0, key: '', top: null, topMo: null, side: null, sideMo: null, h: -1, q: null };
+function poseWorkerUrl() { if (!PW.url) PW.url = URL.createObjectURL(new Blob([`(${poseWorkerMain.toString()})()`], { type: 'text/javascript' })); return PW.url; }
+function planRequest() {
+  if (state.ref !== 'pose' || !ROBOT || !G.q) return;
+  const key = G.q.map(v => v.toFixed(4)).join(',');
+  if (key === PM.key && (PM.running || PM.tops)) return;
+  clearTimeout(PM.timer);
+  PM.timer = setTimeout(() => {
+    if (PM.worker) PM.worker.terminate();
+    try { PM.worker = new Worker(poseWorkerUrl()); } catch (err) { document.getElementById('topReadout').textContent = `이 브라우저에서는 백그라운드 계산을 쓸 수 없습니다 (${err.message}).`; return; }
+    // every height of the plan view, then the side section: one job per pose
+    const parts = [], idx = [], xyz = [];
+    DATA.heights.forEach((z, h) => { const codes = topCodes[h], start = idx.length;
+      for (let n = 0; n < codes.length; n++) if (codes[n] & 8) { idx.push(n); xyz.push(DATA.xs[n % nx], DATA.ys[Math.floor(n / nx)], z); }
+      parts.push(['top', h, start, idx.length]); });
+    const sideStart = idx.length;
+    for (let n = 0; n < sideCodes.length; n++) if (sideCodes[n] & 8) { idx.push(n); xyz.push(DATA.rs[n % nr], 0, DATA.zs[Math.floor(n / nr)]); }
+    parts.push(['side', 0, sideStart, idx.length]);
+    const job = ++PM.job, q = G.q.slice();
+    PM.key = key; PM.running = true; PM.progress = 0; PM.tops = PM.side = null;
+    PM.worker.onmessage = e => { const m = e.data; if (m.job !== PM.job) return;
+      if (m.progress !== undefined) { PM.progress = m.progress; planReadout(); return; }
+      const tops = DATA.heights.map(() => new Uint8Array(nx * ny)), topMos = DATA.heights.map(() => new Float32Array(nx * ny));
+      const side = new Uint8Array(sideCodes.length), sideMo = new Float32Array(sideCodes.length);
+      for (const [kind, h, a0, a1] of parts) for (let k = a0; k < a1; k++) {
+        if (kind === 'top') { tops[h][idx[k]] = m.status[k]; topMos[h][idx[k]] = m.motion[k]; }
+        else { side[idx[k]] = m.status[k]; sideMo[idx[k]] = m.motion[k]; } }
+      Object.assign(PM, { tops, topMos, side, sideMo, q, running: false, branch: m.branch });
+      drawTop(); drawSide(); tables(); planReadout(true); };
+    PM.worker.onerror = err => { PM.running = false; document.getElementById('topReadout').textContent = `현재 자세 기준 계산 중 오류가 났습니다 (${err.message}).`; };
+    PM.worker.postMessage({ job, q, dh: ROBOT.dh, cable: CABLE_DEG, idx, xyz: Float64Array.from(xyz) });
+    planReadout(); drawTop(); drawSide(); tables();
+  }, 250);
+}
+function planReadout(done) {
+  if (state.ref !== 'pose') return;
+  const out = document.getElementById('topReadout');
+  if (!ROBOT) { out.textContent = '로봇 모델을 불러오면 현재 3D 자세 기준으로 계산합니다.'; return; }
+  if (PM.running) { out.textContent = `현재 3D 자세 기준으로 높이 ${DATA.heights.length}개 지도, 단면, 면적 표를 계산하는 중 ${Math.round(PM.progress * 100)}%`; return; }
+  if (PM.tops) { let same = 0, inside = 0; for (const s of PM.tops[state.h]) { if (s) same++; if (s === 2) inside++; }
+    out.textContent = `현재 3D 자세 기준 (관절 deg ${PM.q.map(v => (v * 180 / Math.PI).toFixed(0)).join(', ')}): 같은 팔 형태로 ${(same * .025 * .025).toFixed(2)} m², 그중 케이블 범위 안 ${(inside * .025 * .025).toFixed(2)} m². 커서를 올리면 점마다 볼 수 있습니다.`; }
+}
+// colour of one cell in the 2D views; null = not drawn
+function cellColor(code, st, mo, ready) {
+  if (state.ref !== 'pose') { const k = classOf(code); return k === 'none' ? null : css({ partial: '--partial', reach: '--reach', safe: '--safe' }[k]); }
+  if (!(code & 8)) return null;
+  if (ready && st === 2) { const a = hexRgb(css('--safe')), b = hexRgb(css('--partial')), t = Math.min(1, mo);
+    return `rgb(${a.map((v, i) => Math.round(255 * (v + (b[i] - v) * t))).join(',')})`; }
+  if (ready && st === 1) return css('--accent');
+  return css('--env');   // reachable, but not in the current arm configuration (or still computing)
+}
+function poseText(st, mo) { return st === 2 ? `현재 자세에서 같은 팔 형태로 닿음, 이동량 케이블 범위의 ${Math.round(mo * 100)}%`
+  : st === 1 ? `같은 팔 형태로 닿지만 이 자세 중심 케이블 범위 밖 (${Math.round(mo * 100)}%)` : '현재 자세의 팔 형태로는 닿지 않음 (팔 형태를 바꿔야 함)'; }
+
+function gridRamp() {
+  const el = document.getElementById('g3ramp');
+  if (G.color === 'pose') { el.innerHTML = `<div class="ramp" style="background:linear-gradient(90deg,var(--safe),var(--partial))"></div><div class="ramp-labels"><span>이동 거의 없음</span><span>케이블 범위 끝까지</span></div>
+    <div class="legend" style="margin:6px 0 0"><span><i class="sw" style="background:var(--accent)"></i>같은 팔 형태로 닿지만 이 자세 중심 케이블 범위 밖</span></div>
+    <p style="margin:6px 0 0;font-size:.8rem;color:var(--muted)">로봇 자세를 바꾸면(관절 슬라이더, 자세 카드, 격자 클릭) 그 자세를 기준으로 다시 계산합니다. 같은 팔 형태(어깨·팔꿈치·손목 방향)의 해만 인정합니다.</p>`; return; }
+  if (G.color === 'dex') el.innerHTML = `<div class="ramp" style="background:linear-gradient(90deg,var(--partial),var(--safe))"></div><div class="ramp-labels"><span>1개 방향</span><span>${GRID ? GRID.ndirs : 17}개 모두</span></div>`;
+  else el.innerHTML = `<div class="legend" style="margin:0">${[['--partial', LABELS.partial], ['--reach', LABELS.reach]].concat(state.ref !== 'none' ? [['--safe', `+ ${REFS[state.ref].label} 케이블 범위 안`]] : []).map(([t, l]) => `<span><i class="sw" style="background:var(${t})"></i>${l}</span>`).join('')}</div>`;
+}
+function gridStats() {
+  const v = .05 ** 3; let reach = 0, scan = 0, vert = 0, any = 0, full = 0, half = 0;
+  for (let i = 0; i < GRID.codeArr.length; i++) { const c = GRID.codeArr[i], d = GRID.dexArr[i];
+    if (c & 1) reach++; if (c & 2) scan++; if (c & 4) vert++; if (d) any++; if (d >= GRID.ndirs / 2) half++; if (d === GRID.ndirs) full++; }
+  const row = (t, n) => `<tr><td>${t}</td><td>${n.toLocaleString()}</td><td>${(n * v).toFixed(3)}</td></tr>`;
+  document.getElementById('g3stats').innerHTML = `<tr><th>격자 점 ${GRID.codeArr.length.toLocaleString()}개 중</th><th>점</th><th>부피 (m³)</th></tr>`
+    + row('어떤 방향으로든 도달', any) + row(`접근 방향 ${Math.ceil(GRID.ndirs / 2)}개 이상`, half) + row(`접근 방향 ${GRID.ndirs}개 모두`, full)
+    + row('수직 집기 (손가락 8방향)', reach) + row('└ scan 케이블 범위 안', scan) + row('└ vertical 케이블 범위 안', vert);
+}
+function gridSync() {
+  document.querySelectorAll('#g3color button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === G.color));
+  if (GRID) document.getElementById('g3zv').textContent = `${GRID.zs[G.zi].toFixed(2)} m`;
+  gridRamp(); buildPoints();
+}
+function drawGrid() { themeThree(); buildLayout(); buildPoints(); }
+document.querySelectorAll('#g3color button').forEach(b => b.onclick = () => { G.color = b.dataset.k; gridSync(); if (G.color === 'pose') poseWorkspaceRequest(); });
+const VIEWS = { iso: [-0.8, .5, 2.6], top: [Math.PI, Math.PI / 2 - .01, 2.9], front: [0, .08, 2.6], left: [Math.PI / 2, .08, 2.6] };
+document.querySelectorAll('#g3views button').forEach(b => b.onclick = () => { [G.az, G.el, G.dist] = VIEWS[b.dataset.v]; renderThree(); });
+document.getElementById('g3z').oninput = e => { G.zi = +e.target.value; gridSync(); };
+document.getElementById('g3slice').onchange = e => { G.slice = e.target.checked; buildPoints(); };
+document.getElementById('g3hide').onchange = e => { G.hide = e.target.checked; buildPoints(); };
+document.getElementById('g3points').onchange = e => { G.points = e.target.checked; buildPoints(); };
+document.querySelectorAll('#g3poses button').forEach(b => b.onclick = () => { if (ROBOT) { T3.target.visible = false; setPose(ROBOT.poses[b.dataset.p]); } });
+document.getElementById('g3joints').innerHTML = ARM.map((n, i) => `<label for="j${i}" style="display:flex;justify-content:space-between"><span>${n.replace('_joint', '')}</span><b id="jv${i}" style="font-family:var(--font-mono);font-weight:500"></b></label>
+  <input type="range" id="j${i}" min="${i === 2 ? -180 : -360}" max="${i === 2 ? 180 : 360}" step="0.5" value="0">`).join('');
+document.querySelectorAll('#g3joints input').forEach((el, i) => el.oninput = () => { const q = G.q.slice(); q[i] = +el.value * Math.PI / 180; T3.target.visible = false; setPose(q); });
+
+if (window.THREE) {
+  initThree(); themeThree(); buildLayout();
+  Promise.all([fetch('grid.json').then(r => { if (!r.ok) throw new Error('grid.json ' + r.status); return r.json(); }),
+               fetch('robot.json').then(r => { if (!r.ok) throw new Error('robot.json ' + r.status); return r.json(); })])
+    .then(([g, rb]) => {
+      g.codeArr = Uint8Array.from(g.codes, ch => parseInt(ch, 16)); g.dexArr = Uint8Array.from(g.dex, ch => parseInt(ch, 36));
+      GRID = g; ROBOT = rb; document.getElementById('g3z').max = g.zs.length - 1; G.zi = Math.min(G.zi, g.zs.length - 1); document.getElementById('g3z').value = G.zi;
+      buildRobot(); setPose(rb.poses.vertical); gridStats(); gridSync(); POSES.thumbs = {}; renderPoses();
+    }).catch(err => { document.getElementById('g3Readout').textContent = `데이터를 불러오지 못했습니다 (${err.message}). 페이지를 새로고침해 보세요.`; });
+} else document.getElementById('g3Readout').textContent = '3D 라이브러리(three.js)를 불러오지 못했습니다. 페이지를 새로고침해 보세요.';
+
+// ---------- named poses: gallery and shared custom poses ----------
+const BUILTIN = [
+  { id: 'scan', name: 'scan', tag: '기본', desc: '작업대 위에서 손목 카메라로 물체를 찍는 자세이자, 동작 사이에 돌아오는 기본 자세. 실물 real_pick의 기본값이고 케이블 범위의 기준(scan 중심)이다. 그리퍼와 팔뚝 사이가 18 mm로 좁다.' },
+  { id: 'scan_high', name: 'scan_high', tag: '대체', desc: 'scan보다 카메라가 약 70 mm 높고 베이스 쪽으로 120 mm 당겨져 작업대 중앙을 본다. 팔 형태는 scan과 같고, 그리퍼–팔뚝 간격이 34 mm로 넓다.' },
+  { id: 'vertical', name: 'vertical', tag: '제안', desc: '팔꿈치가 위, 손목 1이 위, 그리퍼가 수직 아래인 자세. 수직으로 내려가는 동안 손목 2가 −90°로 고정된다. 작업대를 X 0.48~0.83으로 옮긴 cell_layout vertical과 짝이며, scan과는 어깨 방향이 다른 팔 형태(베이스 약 145° 차이)라 서로 오가지 않는다.' },
+];
+const POSES = { custom: [], db: null, thumbs: {} };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function fkTcp(q) { let T = ROBOT.dh.pre; for (let i = 0; i < 6; i++) T = mmul(T, dhT(i, q[i])); return mmul(T, ROBOT.dh.post); }
+function cableUse(q, centre) { const w = nearTurn(q, centre); return Math.max(...w.map((v, i) => Math.abs(v - centre[i]) * 180 / Math.PI / CABLE_DEG[i])); }
+function poseFacts(q) {
+  const T = fkTcp(q), a = [T[0][0], T[1][0], T[2][0]];   // approach axis (TCP x)
+  const tilt = Math.acos(Math.max(-1, Math.min(1, -a[2]))) * 180 / Math.PI;
+  return { p: [T[0][3], T[1][3], T[2][3]], tilt, scan: cableUse(q, ROBOT.poses.scan), vertical: cableUse(q, ROBOT.poses.vertical) };
+}
+function thumb(q) {
+  if (!T3 || !T3.robot) return null;
+  if (!POSES.renderer) { POSES.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); POSES.renderer.setSize(480, 360, false);
+    POSES.cam = new THREE.PerspectiveCamera(36, 4 / 3, .01, 20); POSES.cam.up.set(0, 0, 1); }
+  const keep = G.q.slice(), pts = T3.points && T3.points.visible, tgt = T3.target.visible;
+  if (T3.points) T3.points.visible = false; T3.target.visible = false;
+  ARM.forEach((n, i) => { const j = T3.joints[n]; if (j) j.motion.quaternion.setFromAxisAngle(j.axis, q[i]); });
+  const c = [.18, 0, .3]; POSES.cam.position.set(c[0] + 1.15, c[1] - 1.55, c[2] + .75); POSES.cam.lookAt(...c);
+  POSES.renderer.render(T3.scene, POSES.cam); const url = POSES.renderer.domElement.toDataURL('image/png');
+  ARM.forEach((n, i) => { const j = T3.joints[n]; if (j) j.motion.quaternion.setFromAxisAngle(j.axis, keep[i]); });
+  if (T3.points) T3.points.visible = pts; T3.target.visible = tgt; renderThree();
+  return url;
+}
+function poseCard(p, q, custom) {
+  const f = poseFacts(q), deg = q.map(v => (v * 180 / Math.PI).toFixed(1)).join(', ');
+  const key = custom ? 'c:' + p.id + ':' + q.join(',') : p.id;
+  if (!POSES.thumbs[key]) POSES.thumbs[key] = thumb(q);
+  const img = POSES.thumbs[key] ? `<img src="${POSES.thumbs[key]}" alt="${esc(p.name)} 자세의 로봇">` : '<div class="ph">로봇 모델을 불러오는 중</div>';
+  const pct = v => v <= 1 ? `${Math.round(v * 100)}%` : `범위 밖 (${Math.round(v * 100)}%)`;
+  return `<article class="pose" data-id="${esc(p.id)}" data-custom="${custom ? 1 : 0}">${img}<div class="body">
+    <h3>${esc(p.name)} <span class="tag">${esc(custom ? '추가됨' : p.tag)}</span></h3>
+    <p class="desc">${esc(p.desc || '설명 없음')}</p>
+    <dl><dt>그리퍼 끝</dt><dd>X ${f.p[0].toFixed(3)}, Y ${f.p[1].toFixed(3)}, Z ${f.p[2].toFixed(3)} m</dd>
+      <dt>그리퍼 방향</dt><dd>${f.tilt < 2 ? '수직 아래' : `수직에서 ${f.tilt.toFixed(0)}° 기울어짐`}</dd>
+      <dt>관절 (deg)</dt><dd>${deg}</dd>
+      <dt>케이블 사용률</dt><dd>scan 기준 ${pct(f.scan)} · vertical 기준 ${pct(f.vertical)}</dd></dl>
+    <div class="acts"><button type="button" class="btn" data-act="show">3D에서 보기</button>
+      <button type="button" class="btn" data-act="copy">관절값 복사 (rad)</button>
+      ${custom ? '<button type="button" class="btn danger" data-act="del">삭제</button>' : ''}</div></div></article>`;
+}
+function renderPoses() {
+  const grid = document.getElementById('poseGrid');
+  if (!ROBOT) { grid.innerHTML = BUILTIN.map(p => `<article class="pose"><div class="ph">로봇 모델을 불러오는 중</div><div class="body"><h3>${p.name}</h3><p class="desc">${esc(p.desc)}</p></div></article>`).join(''); return; }
+  grid.innerHTML = BUILTIN.map(p => poseCard(p, ROBOT.poses[p.id], false)).join('')
+    + POSES.custom.map(p => poseCard(p, p.joints, true)).join('');
+}
+function poseById(id, custom) { return custom ? POSES.custom.find(p => p.id === id) : BUILTIN.find(p => p.id === id); }
+document.getElementById('poseGrid').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-act]'); if (!b || !ROBOT) return;
+  const card = b.closest('.pose'), custom = card.dataset.custom === '1', p = poseById(card.dataset.id, custom);
+  const q = custom ? p.joints : ROBOT.poses[p.id];
+  if (b.dataset.act === 'show') { T3.target.visible = false; setPose(q); document.getElementById('g3wrap').scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+  if (b.dataset.act === 'copy') {
+    const text = `'${p.name}': [${q.map(v => v.toFixed(6)).join(', ')}]`;
+    try { await navigator.clipboard.writeText(text); b.textContent = '복사됨'; }
+    catch (err) { const dd = card.querySelectorAll('dd')[2]; dd.textContent = text; const r = document.createRange(); r.selectNodeContents(dd);
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = '선택됨, Ctrl+C로 복사'; }
+    setTimeout(() => { b.textContent = '관절값 복사 (rad)'; }, 2500);
+  }
+  if (b.dataset.act === 'del') {
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = '한 번 더 누르면 삭제'; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = '삭제'; } }, 3000); return; }
+    if (!POSES.db) return;
+    b.disabled = true; b.textContent = '삭제 중';
+    try { await POSES.db.doc('poses/' + p.id).delete(); } catch (err) { b.disabled = false; b.textContent = '삭제 실패: ' + (err.code || err.message); }
+  }
+});
+// --- add form ---
+const jIn = document.getElementById('pJoints');
+jIn.innerHTML = ARM.map((n, i) => `<input id="pj${i}" inputmode="decimal" aria-label="${n} (deg)" placeholder="${n.replace('_joint', '')}">`).join('');
+const pMsg = (t, err) => { const m = document.getElementById('pMsg'); m.textContent = t; m.classList.toggle('err', !!err); };
+function formJoints() {
+  const v = ARM.map((_, i) => document.getElementById(`pj${i}`).value.trim().replace(',', '.'));
+  if (v.some(s => s === '' || !isFinite(+s))) return null;
+  const q = v.map(s => +s * Math.PI / 180);
+  if (Math.abs(q[2]) > Math.PI || q.some(x => Math.abs(x) > 2 * Math.PI)) return 'range';
+  return q;
+}
+document.getElementById('pFromView').onclick = () => { if (!G.q) return; G.q.forEach((v, i) => { document.getElementById(`pj${i}`).value = (v * 180 / Math.PI).toFixed(2); }); pMsg('3D 보기의 현재 자세를 넣었습니다.'); };
+document.getElementById('pPreview').onclick = () => { const q = formJoints();
+  if (!Array.isArray(q)) { pMsg(q === 'range' ? '관절값이 범위를 벗어났습니다 (elbow ±180°, 나머지 ±360°).' : '관절값 6개를 모두 숫자(deg)로 넣어 주세요.', true); return; }
+  T3.target.visible = false; setPose(q); document.getElementById('g3wrap').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+document.getElementById('poseForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const name = document.getElementById('pName').value.trim(), desc = document.getElementById('pDesc').value.trim(), q = formJoints();
+  if (!name) { pMsg('이름을 넣어 주세요.', true); return; }
+  if (BUILTIN.some(p => p.name === name) || POSES.custom.some(p => p.name === name)) { pMsg(`"${name}"은(는) 이미 있는 이름입니다. 다른 이름을 써 주세요.`, true); return; }
+  if (!Array.isArray(q)) { pMsg(q === 'range' ? '관절값이 범위를 벗어났습니다 (elbow ±180°, 나머지 ±360°).' : '관절값 6개를 모두 숫자(deg)로 넣어 주세요.', true); return; }
+  if (!POSES.db) { pMsg('이 화면에서는 저장 기능을 쓸 수 없습니다. 로그인한 상태로 claude.ai에서 페이지를 열어 주세요.', true); return; }
+  const btn = document.getElementById('pSave'); btn.disabled = true; pMsg('저장하는 중입니다.');
+  try { await POSES.db.collection('poses').add({ name, desc, joints: q, createdAt: new Date().toISOString() });
+    pMsg(`"${name}" 자세를 저장했습니다.`); document.getElementById('pName').value = ''; document.getElementById('pDesc').value = ''; }
+  catch (err) { pMsg(err.code === 'permission_denied' ? '이 페이지에 쓸 권한이 없습니다. 페이지 소유자에게 편집 권한을 요청해 주세요.' : `저장하지 못했습니다 (${err.code || err.message}).`, true); }
+  finally { btn.disabled = false; }
+});
+function startPoseStore() {
+  if (!(window.claude && claude.use)) { pMsg('저장소에 연결할 수 없어 기본 자세만 보입니다.'); return; }
+  claude.use('db').then(db => {
+    if (!db) { pMsg('저장소에 연결할 수 없어 기본 자세만 보입니다. 로그인한 상태로 열면 추가한 자세가 보입니다.'); return; }
+    POSES.db = db; let first = true;
+    const timer = setTimeout(() => { if (first) pMsg('추가한 자세 목록을 아직 불러오지 못했습니다.'); }, 10000);
+    db.collection('poses').orderBy('createdAt').onSnapshot(snap => {
+      POSES.custom = snap.docs.filter(d => d.exists).map(d => { const v = d.data() || {};
+        return { id: d.id, name: String(v.name || d.id), desc: String(v.desc || ''), joints: Array.isArray(v.joints) && v.joints.length === 6 && v.joints.every(x => typeof x === 'number' && isFinite(x)) ? v.joints.slice() : null }; })
+        .filter(p => p.joints);
+      if (!snap.metadata.fromCache) { first = false; clearTimeout(timer); if (/불러오지 못했/.test(document.getElementById('pMsg').textContent)) pMsg(''); }
+      renderPoses();
+    }, err => { clearTimeout(timer); pMsg(`추가한 자세 목록을 불러오지 못했습니다 (${err.code || err.message}).`, true); });
+  });
+}
+renderPoses(); startPoseStore();
+
+function draw() { drawTop(); drawSide(); gridRamp(); drawGrid(); }
+tables(); sync();
+let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(draw, 120); });
+{ const mq = matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', draw); }
+new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+</script>
