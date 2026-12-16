@@ -1,5 +1,15 @@
 # UR5e 협동로봇설계 실습 셀
 
+[실물 수직 적재 진행 현황](docs/handover/real_vertical_2026-12-17.md) · [3D 재구성 원리, 실물 결과와 개선 과제](docs/3d_reconstruction.md)
+
+[실물 UR5e 수직 적재 시운전](docs/real_vertical.md)은 팔레트 윗면 중심 **(340, 400, 25) mm**용이다.
+[프로파일 테이블 기준 배치도](docs/vertical_x340_edges.pdf)에 팔레트 네 변의 거리와 C3 첫 자리를 표시했다.
+실물 수직 작업에서 고정 카메라 검사를 선택하면 기본 자세는 `inspection_pose:=front`다.
+`real.launch.py`에 `cell_layout:=vertical_x340 perception:=true gripper:=dh`를 지정한 뒤
+`ros2 launch pbl_task real_vertical.launch.py`로 정지 상태에서 연결을 점검한다.
+팔과 그리퍼를 움직이는 단계는 별도로 실행한다.
+[한 개씩 보충하는 실물 정면검사·적재](docs/real_feed.md)는 `ros2 run pbl_task real_feed`로 정지 점검한다.
+
 [김태현 작업 인수인계 · 2026-12-11 ~ 2026-12-14](docs/handover/handover_2026-12-11~2026-12-14_김태현.md)에서
 수직 자세를 선택한 이유, 배치별 시험 결과와 다음 실물 확인 순서를 볼 수 있다.
 
