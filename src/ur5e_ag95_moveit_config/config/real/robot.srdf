@@ -86,22 +86,23 @@
     <joint name="wrist_3_joint" value="-0.3137842544" />
   </group_state>
   <!-- Observation only. Calibrated wrist optical axis, degrees from down.
-       Both aim at (0.655, 0, 0.040) m above the bare profile table. -->
+       Both face +X on Y=0, level image, aimed at (0.655, 0, 0.040) m.
+       Range 0.600 m at 30 deg and 0.500 m at 45 deg (detail ROI). -->
   <group_state name="scan_30" group="ur_manipulator">
-    <joint name="shoulder_pan_joint" value="-0.2389313873" />
-    <joint name="shoulder_lift_joint" value="-2.2791641051" />
-    <joint name="elbow_joint" value="2.0540275763" />
-    <joint name="wrist_1_joint" value="-1.8870482613" />
-    <joint name="wrist_2_joint" value="-1.6132353448" />
-    <joint name="wrist_3_joint" value="-0.2557622232" />
+    <joint name="shoulder_pan_joint" value="-0.8975550146" />
+    <joint name="shoulder_lift_joint" value="-2.3957589122" />
+    <joint name="elbow_joint" value="2.0612215165" />
+    <joint name="wrist_1_joint" value="-1.5970290134" />
+    <joint name="wrist_2_joint" value="-1.1458293831" />
+    <joint name="wrist_3_joint" value="-0.8235439242" />
   </group_state>
   <group_state name="scan_45" group="ur_manipulator">
-    <joint name="shoulder_pan_joint" value="-0.0339001414" />
-    <joint name="shoulder_lift_joint" value="-2.6456870283" />
-    <joint name="elbow_joint" value="2.5037104553" />
-    <joint name="wrist_1_joint" value="-2.2096098590" />
-    <joint name="wrist_2_joint" value="-1.7833581312" />
-    <joint name="wrist_3_joint" value="-0.1259673101" />
+    <joint name="shoulder_pan_joint" value="-1.4931915720" />
+    <joint name="shoulder_lift_joint" value="-2.9361331048" />
+    <joint name="elbow_joint" value="2.5447319866" />
+    <joint name="wrist_1_joint" value="-1.2567534318" />
+    <joint name="wrist_2_joint" value="-0.7600923062" />
+    <joint name="wrist_3_joint" value="-1.4655426370" />
   </group_state>
   <group_state name="vertical" group="ur_manipulator">
     <joint name="shoulder_pan_joint" value="-0.246155" />

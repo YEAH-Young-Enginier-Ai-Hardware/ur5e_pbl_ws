@@ -10,6 +10,7 @@ find_package(vision_msgs REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   msg/DetectedObject.msg
   msg/DetectedObjectArray.msg
+  srv/VerifyTop.srv
   DEPENDENCIES std_msgs geometry_msgs vision_msgs
 )
 

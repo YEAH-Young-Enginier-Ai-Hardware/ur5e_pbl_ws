@@ -73,7 +73,8 @@ from moveit_msgs.msg import Constraints, JointConstraint, PlanningSceneComponent
 from moveit_msgs.srv import GetCartesianPath, GetPlanningScene, GetPositionIK, GetStateValidity
 from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS as CELL_LAYOUTS, VERTICAL_POSES
 from pbl_interfaces.msg import DetectedObjectArray
-from pbl_perception.catalog import CATALOG
+from pbl_perception import side_box
+from pbl_perception.catalog import CATALOG, RESIDUAL_BOX
 from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
@@ -209,8 +210,13 @@ def outline(obj):
     """Top-view polygon of a detected object (catalog size, conservative for rejects)."""
     x, y = obj.pose.position.x, obj.pose.position.y
     yaw = 2 * math.atan2(obj.pose.orientation.z, obj.pose.orientation.w)
+    if getattr(obj, 'shape', '') == RESIDUAL_BOX:
+        return rectangle(np.array([x, y]), 0., obj.length+.020, obj.width+.020)
+    if getattr(obj, 'shape', '') in ('hex_side', *side_box.SHAPES):
+        # Cover both axial ends and the widest ridges of the horizontal obstacle.
+        return rectangle(np.array([x, y]), yaw, obj.length+.020, obj.width+.020)
     if obj.accepted and obj.code in CATALOG:
-        item = CATALOG[obj.code]
+        item = side_box.envelope(obj.code)
         if item.shape == 'box':
             u = np.array([math.cos(yaw), math.sin(yaw)]) * item.width / 2
             v = np.array([-math.sin(yaw), math.cos(yaw)]) * item.length / 2
@@ -765,19 +771,22 @@ class PickDemo(Node):
             self.read_staging_labels(objects)
         return objects
 
-    def detect_here(self, settle=1., deadline=None, *, close_client=None):
+    def detect_here(self, settle=1., deadline=None, *, close_client=None, close_request=None):
         """Detect from the wrist camera where it is now (the arm must stay still)."""
         if deadline is None:
             deadline = time.monotonic()
         self.close_entries = None
         self.capture_history = None
+        self.capture_stages = None
+        self.capture_followups = None
         self.registration_error = ''
         arrived = self.get_clock().now() if close_client is not None else None
         self.pause(settle)  # the perception node fuses frames taken at one camera pose
         client = self.detect if close_client is None else close_client
         while True:
             count = self.object_count
-            response = self.wait(client.call_async(Trigger.Request()), 10., 'detect')
+            request = Trigger.Request() if close_request is None else close_request
+            response = self.wait(client.call_async(request), 10., 'detect')
             if response.success:
                 break
             if time.monotonic() > deadline:
@@ -806,6 +815,8 @@ class PickDemo(Node):
                     raise Failure('invalid multi-view diagnostic result')
                 if payload.get('stage'):
                     self.capture_history = (payload['stage'], payload['history_ns'])
+                    self.capture_stages = payload.get('stages')
+                    self.capture_followups = payload.get('followups')
             except (KeyError, TypeError, ValueError) as exc:
                 raise Failure('invalid close detection report') from exc
         self.get_logger().info(report)
@@ -1187,7 +1198,8 @@ class PickDemo(Node):
         """
         centre = np.array([obj.pose.position.x, obj.pose.position.y])
         for other in objects:
-            if other is obj or (abs(other.pose.position.x - centre[0]) < .005 and
+            if other is obj or (getattr(other, 'shape', '') != RESIDUAL_BOX and
+                                abs(other.pose.position.x - centre[0]) < .005 and
                                 abs(other.pose.position.y - centre[1]) < .005):
                 continue
             height = max(TABLE_Z + other.height, other.pose.position.z) + FINGER_CLEARANCE - tcp_z
@@ -1207,24 +1219,39 @@ class PickDemo(Node):
         tip_z = max(TABLE_Z + TIP_CLEARANCE, top - .003 - gripper.PAD_LENGTH)
         return tip_z + gripper.tip_for_angle(gripper.angle_for_gap(width))
 
+    def grasp_geometry(self, obj):
+        """Approach span, first closing yaw and symmetry period for the installed pads."""
+        yaw = 2 * math.atan2(obj.pose.orientation.z, obj.pose.orientation.w)
+        period = obj.yaw_symmetry if obj.yaw_symmetry > 0 else math.pi / 6
+        return obj.grasp_width, yaw, period
+
+    def finger_directions(self, obj, objects, *, minimum_tcp_z=-math.inf):
+        """Shared by the scan report and planner. No IK requests or robot commands."""
+        width, yaw, period = self.grasp_geometry(obj)
+        open_angle = gripper.angle_for_gap(self.open_gap(width))
+        tcp_z = max(self.grasp_tcp_z(obj.code, obj.pose.position.z, width), minimum_tcp_z)
+        steps = max(1, round(math.pi / period))
+        angles = []
+        for k in range(steps):
+            for flip in (0., math.pi):
+                closing = yaw + k * period + flip
+                closing = math.atan2(math.sin(closing), math.cos(closing))
+                if self.fingers_free(obj, objects, closing, open_angle, tcp_z):
+                    angles.append(closing)
+        return angles, steps*2, open_angle, tcp_z
+
     def plan_grasp(self, obj, objects, *, minimum_tcp_z=-math.inf):
         """Closing direction, opening and IK for one object, or a reason it is not possible."""
-        width = obj.grasp_width
+        if getattr(obj, 'shape', '') in side_box.SHAPES:
+            return None, 'side-lying box is an obstacle only'
+        width, _, _ = self.grasp_geometry(obj)
         if width + 2 * MIN_MARGIN > gripper.MAX_GAP:
             return None, (f'needs {1000 * (width + 2 * MIN_MARGIN):.0f} mm opening, '
                           f'gripper opens {1000 * gripper.MAX_GAP:.0f} mm (new gripper needed)')
-        open_angle = gripper.angle_for_gap(self.open_gap(width))
-        tcp_z = max(self.grasp_tcp_z(obj.code, obj.pose.position.z, width), minimum_tcp_z)
-        yaw = 2 * math.atan2(obj.pose.orientation.z, obj.pose.orientation.w)
-        period = obj.yaw_symmetry if obj.yaw_symmetry > 0 else math.pi / 6
-        steps = max(1, round(math.pi / period))
-        yaws = [yaw + k * period + flip for k in range(steps) for flip in (0., math.pi)]
+        yaws, _, open_angle, tcp_z = self.finger_directions(obj, objects, minimum_tcp_z=minimum_tcp_z)
         centre = np.array([obj.pose.position.x, obj.pose.position.y])
         best, best_cost, reason = None, math.inf, 'the gripper would hit a neighbour in every direction'
         for closing in yaws:
-            closing = math.atan2(math.sin(closing), math.cos(closing))
-            if not self.fingers_free(obj, objects, closing, open_angle, tcp_z):
-                continue
             above = tool_pose(*centre, tcp_z + APPROACH, closing)
             joints = self.solve_ik(above, avoid_collisions=True)
             if joints is None or self.solve_ik(tool_pose(*centre, tcp_z, closing), False, joints) is None:

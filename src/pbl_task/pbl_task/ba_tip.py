@@ -20,6 +20,24 @@ TIP_SWEEP = .011  # peak at 90 degrees of the linkage, 10.76 mm below the new TC
 FLOOR_CLEARANCE = .010
 ENGAGEMENT = .033  # from object top, within the 40 mm full-width face
 V_HALF = .022
+V_DEPTH = V_HALF / math.sqrt(3)  # 120 degree groove, 44 mm between lips
+HEX_YAW_OFFSET = math.pi / 6  # from the detected flat normal to the next vertex
+
+
+def approach_span(obj):
+    """Required free space between the lips before descending, in metres."""
+    from pbl_perception.catalog import CATALOG
+
+    part = CATALOG[obj.code]
+    if part.shape == 'hex':
+        # The widest dimension of a corner-first hexagon lies along the jaws.
+        return max(obj.length, part.length)
+    return obj.grasp_width
+
+
+def hex_grasp_summary(grasp):
+    return (f'{grasp.obj.code} · 120° V홈 꼭짓점 파지 · 닫힘 방향 {math.degrees(grasp.yaw):+.1f}° '
+            f'· 예상 AG95 표시 {1000*contact_gap(grasp.obj.code):.1f} mm')
 
 
 def contact_gap(code):
@@ -27,6 +45,10 @@ def contact_gap(code):
     from pbl_perception.catalog import CATALOG
 
     part = CATALOG[code]
+    if part.shape == 'hex':
+        # Both opposing corners seat in the V roots. The four adjacent faces
+        # have the same slope as the walls out to the 22 mm lips for H1..H3.
+        return part.length + 2 * (LIP_INSET - V_DEPTH)
     # For transverse distance u from centre the lip recedes (22 - u)/sqrt(3)
     # mm until the flats at u >= 22 mm. Maximise object half-width minus recess.
     if part.shape == 'cylinder':
@@ -35,8 +57,7 @@ def contact_gap(code):
         half = math.sqrt(radius**2 - u**2)
     else:
         half = part.grip / 2
-        edge = half / math.sqrt(3) if part.shape == 'hex' else part.length / 2
-        u = min(V_HALF, edge)
+        u = min(V_HALF, part.length / 2)
     return 2 * (half + LIP_INSET - (V_HALF - u) / math.sqrt(3))
 
 

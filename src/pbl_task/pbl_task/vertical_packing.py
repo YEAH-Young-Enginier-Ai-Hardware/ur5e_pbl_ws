@@ -16,6 +16,10 @@ def outline(spot, shape):
     if spot.closing == 'x':
         length, width = width, length
     x, y, yaw = spot.x, spot.y, 0. if spot.closing == 'y' else math.pi/2
+    if shape == 'hex' and width > length:
+        # V-tip grasp: the longer, corner-to-corner axis is the closing axis.
+        length, width = width, length
+        yaw += math.pi/2
     if shape == 'box':
         a, b = length/2, width/2
         face = np.array([(a, b), (-a, b), (-a, -b), (a, -b)])

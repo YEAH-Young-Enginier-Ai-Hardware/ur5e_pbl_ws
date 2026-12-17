@@ -78,10 +78,17 @@ def test_wrist_observation_targets(real, monkeypatch):
                         else [.4877, sign*.375, .5643])
             np.testing.assert_allclose(p, expected, atol=.0005)
         else:
-            np.testing.assert_allclose(p + (.600 if real else .650) * r[:, 2], target, atol=.0005)
+            distance = {30: .600, 45: .500}[angle] if real else .650
+            np.testing.assert_allclose(p + distance * r[:, 2], target, atol=.0005)
+            if real:
+                from pbl_perception.wrist_views import EXTRA, aligned
+                preset = EXTRA[f'tilt{angle}']
+                np.testing.assert_allclose(p, preset.xyz, atol=.0005)
+                np.testing.assert_allclose(r[:, 0], [0., -1., 0.], atol=.0001)
+                assert aligned(preset, r)
         roi = (np.array(list(product([.525, .785], [-.22, .22], [deck, deck+.110])))
                if name == 'scan_near' else corners)
-        if name == 'scan_detail' or name.endswith('_425'):
+        if name == 'scan_detail' or name.endswith('_425') or (real and angle == 45):
             roi = np.array(list(product([.500, .720], [-.170, .215], [deck, deck+.110])))
         points = (roi - p) @ r
         assert np.all(points[:, 2] > 0)
@@ -89,4 +96,6 @@ def test_wrist_observation_targets(real, monkeypatch):
         margin = [.08, .065] if angle == 35 else .08
         if angle == 0:
             margin = [.06, .04]
+        if real and angle == 45:
+            margin = [.075, .05]  # The front 45° view covers the common 425 mm ROI.
         assert np.all(np.minimum(uv, size - 1 - uv) > margin * size)

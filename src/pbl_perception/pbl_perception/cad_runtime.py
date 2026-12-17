@@ -17,9 +17,11 @@ from std_srvs.srv import Trigger
 from tf2_ros import TransformException
 from visualization_msgs.msg import Marker
 
-from . import cad, front_calibration, multiview, scene_alignment
+from . import cad, front_calibration, grasp_obstacles, multiview, scene_alignment, side_box, side_hex
 from .geometry import fuse
-from .object_node import depth_metres
+from .green_screen import fuse_cloth
+from .object_node import aligned_cloth, depth_metres
+from .wrist_views import EXTRA, VIEW_RGB
 
 
 def matched_frames(stamps, buffer, now, max_age, *, pairs=False):
@@ -49,7 +51,7 @@ def cloud_message(header, points, view_ids):
     # RViz RGB8 uses the bit pattern of a float field. Cyan wrist, orange mast.
     data = np.empty((len(points), 4), dtype='<f4')
     data[:, :3] = points
-    data.view('<u4')[:, 3] = np.choose(view_ids, [0x48D8FF, 0xFFB341, 0xB19CFF, 0x45E698])
+    data.view('<u4')[:, 3] = np.choose(view_ids, VIEW_RGB)
     return PointCloud2(header=header, height=1, width=len(data), is_dense=True,
                        fields=[PointField(name=axis, offset=i*4, datatype=PointField.FLOAT32, count=1)
                                for i, axis in enumerate(('x', 'y', 'z', 'rgb'))],
@@ -61,9 +63,13 @@ def add_stl(markers, header, estimates, table):
         if not getattr(e, 'cad', None):
             continue
         _, vertices = cad.model(e.code)
+        if e.shape == side_hex.SHAPE:
+            vertices = side_hex.from_stl(e.code, vertices)
+        elif side_box.fitted_pose(e):
+            vertices = side_box.from_stl(e.code, side_box.fitted_pose(e), vertices)
         body = Marker(header=header, ns='stl', id=i, type=Marker.TRIANGLE_LIST)
         body.pose.position.x, body.pose.position.y = map(float, e.center[:2])
-        body.pose.position.z = float(table)
+        body.pose.position.z = float(table + getattr(e, 'floor_info', {}).get('offset_mm', 0.)/1000)
         body.pose.orientation.z = float(np.sin(e.yaw/2))
         body.pose.orientation.w = float(np.cos(e.yaw/2))
         body.scale.x = body.scale.y = body.scale.z = .001
@@ -77,6 +83,12 @@ def add_stl(markers, header, estimates, table):
         label.scale.z = .012
         label.color = ColorRGBA(r=1., g=1., b=1., a=1.)
         label.text = f'{e.code} {e.cad[0].median:.1f} mm' + ('' if e.ok else ' X')
+        if e.shape == side_hex.SHAPE:
+            label.text = f'{e.code} side' + ('?' if e.reason != side_hex.CONFIRMED else '') + ' / no pick'
+        elif e.reason == side_box.AMBIGUOUS:
+            label.text = f'{e.code} pose? / no pick'
+        elif e.shape in side_box.SHAPES:
+            label.text = f'{e.code} side' + ('?' if e.reason != side_box.CONFIRMED else '') + ' / no pick'
         markers.markers.append(label)
 
 
@@ -84,6 +96,7 @@ class CadRuntime:
     def __init__(self, node, front):
         self.node = node
         self.cloud = node.create_publisher(PointCloud2, '/pbl/perception/cloud', 1)
+        self.front_preview = node.create_publisher(PointCloud2, '/pbl/perception/fixed_preview', 1)
         self.snapshot = None
         self.last_multiview = None
         self.sequence = multiview.Sequence()
@@ -96,6 +109,8 @@ class CadRuntime:
             raise ValueError('use 3..15 stationary frames for CAD')
         for code in cad.CATALOG:
             cad.model(code)
+            for pose in side_box.poses(code):
+                cad.model(code, pose)
         if self.dual or self.multi_front:
             path = node.declare_parameter('front_calibration', '').value
             if self.dual or path:
@@ -113,10 +128,13 @@ class CadRuntime:
             base = front+'/aligned_depth_to_color/'
             subs = [message_filters.Subscriber(node, typ, base+name, qos_profile=qos_profile_sensor_data)
                     for typ, name in ((Image, 'image_raw'), (CameraInfo, 'camera_info'))]
-            self.sync = message_filters.ApproximateTimeSynchronizer(subs, 10, .02)
+            if node.cad_green:
+                subs.append(message_filters.Subscriber(node, Image, front+'/color/image_raw',
+                                                       qos_profile=qos_profile_sensor_data))
+            self.sync = message_filters.ApproximateTimeSynchronizer(subs, 10, .034 if node.cad_green else .02)
             self.sync.registerCallback(self.on_front)
 
-    def on_front(self, image, info):
+    def on_front(self, image, info, colour=None):
         if (image.header.frame_id != front_calibration.FRONT or info.header.frame_id != image.header.frame_id
                 or (image.width, image.height) != self.size or (info.width, info.height) != self.size
                 or not np.allclose(np.array(info.k)[[0, 4, 2, 5]], self.k, atol=.1)):
@@ -124,8 +142,10 @@ class CadRuntime:
             self.node.get_logger().error('front camera differs from calibration', throttle_duration_sec=5.)
             return
         try:
-            self.frames.append((Time.from_msg(image.header.stamp).nanoseconds*1e-9, depth_metres(image)))
+            mask = aligned_cloth(image, colour) if self.node.cad_green else None
+            self.frames.append((Time.from_msg(image.header.stamp).nanoseconds*1e-9, depth_metres(image), mask))
         except ValueError as exc:
+            self.frames.clear()
             self.node.get_logger().error(str(exc), throttle_duration_sec=5.)
 
     def reset(self, request, response):
@@ -146,23 +166,28 @@ class CadRuntime:
             q = tr.rotation
             r = Rotation.from_quat([q.x, q.y, q.z, q.w]).as_matrix()
             t = np.array([tr.translation.x, tr.translation.y, tr.translation.z])
-        view = cad.View(fuse([d for _, d in pairs]), self.k, r, t)
+        view = cad.View(fuse([f[1] for f in pairs]), self.k, r, t)
+        if node.cad_green:
+            view.cloth = fuse_cloth([f[2] for f in pairs])
         if not self.calibration:
             view, _ = scene_alignment.preview(view, self.preview_path)
-        return view, [stamp for stamp, _ in pairs]
+        return view, [f[0] for f in pairs]
 
-    def estimate(self, wrist, stamps, debug, *, close=False, stage=None, stamp_ns=None):
+    def estimate(self, wrist, stamps, debug, *, close=False, stage=None, stamp_ns=None, target=None):
         node = self.node
         front = None
+        reference = None
+        if target is not None:
+            from .close_top import scan_reference
+            if not close or node.world != 'world':
+                raise ValueError('근접 대조에는 world 좌표계의 스캔 대상이 필요합니다.')
+            reference = scan_reference(target)
         self.snapshot = None
         if self.dual:
-            depths = matched_frames(stamps, self.frames, node.get_clock().now().nanoseconds*1e-9, node.max_age)
             try:
-                tr = node.tf.lookup_transform(node.world, front_calibration.FRONT, Time()).transform
+                front, _ = self.fixed_burst(stamps)
             except TransformException as exc:
                 raise ValueError('missing fixed optical TF') from exc
-            rotation, translation = verified_pose(self.calibration, tr)
-            front = cad.View(fuse(depths), self.k, rotation, translation)
         if stage:
             if close or self.dual or node.world != 'world':
                 raise ValueError('다각도 촬영은 손목 단독 world 모드에서만 가능합니다.')
@@ -170,7 +195,7 @@ class CadRuntime:
                 try:
                     front, front_stamps = self.fixed_burst(stamps)
                 except (TransformException, ValueError, OSError, KeyError) as exc:
-                    debug['front_status'] = f'고정 제외 · {exc} · 손목 3시점 유지'
+                    debug['front_status'] = f'고정 제외 · {exc} · 손목 정합 유지'
             def capture():
                 return self.sequence.capture(stage, wrist, stamps, stamp_ns,
                                              node.params, node.workspace, debug, diagnostic=True)
@@ -178,30 +203,53 @@ class CadRuntime:
             if front is None:
                 estimates, batch = capture()
             else:
-                # Process only immutable depth data off-thread. ROS and the
+                # Process only immutable view data off-thread. ROS and the
                 # ordered capture sequence stay on the estimator's executor.
+                front_debug = {}
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    cloud = pool.submit(cad._cloud, front, node.params, node.workspace, {},
+                    cloud = pool.submit(cad._cloud, front, node.params, node.workspace, front_debug,
                                         min_z=multiview.MIN_SIDE_Z)
                     estimates, batch = capture()
                 multiview.fuse_front(front, node.params, node.workspace, debug, estimates,
                                      calibrated=bool(self.calibration), raw=cloud.result())
+            if stage == 'finish':
+                estimates = grasp_obstacles.separate(estimates, batch, debug, node.params.table_z)
         else:
             if hasattr(self, 'sequence'):
                 self.sequence.clear()
-            estimates = cad.detect_cad(wrist, node.params, node.workspace, front, debug, close=close)
-        self.snapshot = dict(stamps=stamps, table_z=node.params.table_z, close=close,
+            estimates = cad.detect_cad(wrist, node.params, node.workspace, front, debug,
+                                       close=close, top_only=close, reference=reference)
+        self.snapshot = dict(stamps=stamps, table_z=node.params.table_z, close=close, top_only=close,
+                             view_tolerance_mm=cad.VIEW_TOLERANCE_MM,
+                             stl_tolerance_mm=cad.STL_TOLERANCE_MM,
                              workspace=list(vars(node.workspace).values()))
+        if reference is not None:
+            self.snapshot['top_reference'] = json.dumps(reference, allow_nan=False)
+        if wrist.cloth.size:
+            counts = f"손목 {debug['cloth_pixels']}"
+            if stage == 'finish':
+                labels = {'start': '수직 시작', 'left': '좌', 'right': '우', 'finish': '수직 종료',
+                          **{k: v.label for k, v in EXTRA.items()}}
+                counts = ' / '.join(f'{labels[s.stage]} {s.cloth_pixels}' for s in batch)
+                if front is not None and 'cloth_pixels' in front_debug:
+                    counts += f" · 고정 {front_debug['cloth_pixels']}"
+            self.snapshot['cloth_report'] = '초록 천 마스크 · 높이 필터 후 제외 픽셀 수 · '+counts
         for prefix, view in [('', wrist), ('front_', front)]:
             if view is not None:
                 self.snapshot.update({prefix+k: v for k, v in vars(view).items()})
         if stage:
-            self.snapshot.update(stage=stage, history_ns=[s.stamp_ns for s in batch])
+            self.snapshot.update(stage=stage, stages=[s.stage for s in batch],
+                                 history_ns=[s.stamp_ns for s in batch])
+            if stage == 'tilt30':
+                self.snapshot['followups'] = debug['followups']
             if stage == 'finish':
                 self.snapshot['quality'] = debug.get('quality', '')
+                self.snapshot['view_yaw_tolerance_deg'] = cad.VIEW_YAW_TOLERANCE_DEG
+                self.snapshot['min_view_overlap'] = cad.MIN_VIEW_OVERLAP
                 if front is not None:
                     self.snapshot.update(front_stamps=front_stamps, front_validated=bool(self.calibration))
-                for key in ('front_status', 'front_shift', 'angles'):
+                for key in ('front_status', 'front_shift', 'angles', 'extra_stats',
+                            'noise_report', 'obstacle_report'):
                     if key in debug:
                         self.snapshot[key] = debug[key]
                 if 'registration_error' in debug:
@@ -209,7 +257,9 @@ class CadRuntime:
                 else:
                     self.snapshot['shifts_mm'] = debug['shifts']
                     self.snapshot['side_stats'] = debug['side_stats']
-                for key, sample in zip(multiview.STAGES, batch[:-1]):
+                    self.snapshot['overlap_stats'] = np.asarray(debug['overlap_stats'])
+                for sample in batch[:-1]:
+                    key = sample.stage
                     self.snapshot.update({key+'_'+k: v for k, v in vars(sample.view).items()})
                     self.snapshot[key+'_stamps'] = sample.stamps
                 # One diagnostic copy survives a subsequent close-up. This is

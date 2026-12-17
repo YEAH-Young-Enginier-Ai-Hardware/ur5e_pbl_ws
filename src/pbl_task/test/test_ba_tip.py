@@ -14,7 +14,8 @@ from rclpy.action import GoalResponse
 from scipy.spatial.transform import Rotation
 
 from pbl_perception.catalog import CATALOG
-from pbl_task import ba_tip, gripper, pick_demo as pd
+from pbl_task import ba_tip, gripper, pick_demo as pd, vertical_packing
+from pbl_task.packing import footprint_mask
 from pbl_task.real_vertical import RealVertical, attachment
 
 CONFIG = Path(__file__).resolve().parents[2] / 'ur5e_ag95_moveit_config'
@@ -27,6 +28,28 @@ def description():
 
 def vec(element, key):
     return np.fromstring(element.get(key, '0 0 0'), sep=' ')
+
+
+@pytest.mark.parametrize('code,shape', [('B4', 'box_side_width'), ('B1', 'box_side_length')])
+def test_side_box_is_never_a_grasp_and_keeps_its_clearance(code, shape):
+    from pbl_perception.side_box import dimensions
+    from pbl_task.real_vertical import supply_object
+
+    axis = .37
+    obj = hex_object(code, axis)
+    obj.shape = shape
+    obj.length, obj.width, height = dimensions(code, shape)
+    obj.height = height - .004
+    obj.pose.position.z = pd.TABLE_Z + obj.height
+    n = RealVertical.__new__(RealVertical)
+    for accepted in (False, True):
+        obj.accepted = accepted
+        assert n.plan_grasp(obj, [obj])[0] is None
+        assert pd.PickDemo.plan_grasp(n, obj, [obj])[0] is None
+        bound = supply_object(0, obj).primitives[0].dimensions
+        assert bound[0] >= height and bound[1] >= math.hypot(obj.width, obj.length)/2
+        xy = (np.array(pd.outline(obj)) - [.63, .02]) @ Rotation.from_euler('z', axis).as_matrix()[:2, :2]
+        np.testing.assert_allclose(np.ptp(xy, axis=0), [obj.length+.020, obj.width+.020])
 
 
 def test_tip_mount_and_collision_envelope(description):
@@ -89,7 +112,7 @@ def test_contact_gap_vs_sampled_cross_section(code):
     if part.shape == 'cylinder':
         surface = np.sqrt(np.maximum(0., r*r-u*u))
     elif part.shape == 'hex':
-        surface = np.minimum(r, 2*r-math.sqrt(3)*u)
+        surface = np.where(u <= r, part.length/2-u/math.sqrt(3), 0.)
     else:
         surface = r
     gap = 2*np.max(surface+.003-np.maximum(0., .022-u)/math.sqrt(3))
@@ -98,6 +121,108 @@ def test_contact_gap_vs_sampled_cross_section(code):
     for dz in (0., .005):
         z = max(ba_tip.grasp_z(code, part.height, 0.), ba_tip.min_tcp_z(dz))
         assert z - ba_tip.TIP_SWEEP >= dz + .010 - 1e-9
+
+
+def hex_object(code, yaw):
+    from pbl_interfaces.msg import DetectedObject
+    p = CATALOG[code]
+    obj = DetectedObject(accepted=True, code=code, shape='hex', grasp_width=p.grip,
+                         width=p.width, length=p.length, height=p.height, yaw_symmetry=math.pi/3)
+    obj.pose.position.x, obj.pose.position.y, obj.pose.position.z = .63, .02, pd.TABLE_Z+p.height
+    obj.pose.orientation.z, obj.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+    return obj
+
+
+@pytest.mark.parametrize('code', ['H1', 'H2', 'H3'])
+def test_hexagon_seats_against_all_four_stl_walls(code):
+    def section(path):
+        vertices = np.fromfile(path, dtype=[('n', '3f'), ('v', '(3,3)f'), ('attr', 'u2')],
+                               offset=84)['v'].reshape(-1, 3)
+        return np.unique(vertices[vertices[:, 2] == vertices[:, 2].min(), :2], axis=0)
+    tip = section(CONFIG/'urdf/B_A_Gripper_Tip.stl')
+    lips = tip[tip[:, 1] == 0]
+    root = tip[tip[:, 0] == 0][0]
+    face = section(CONFIG.parents[1]/'stl/objects'/f'{code}.stl')
+    # Source mesh has two vertices on +/-Y. Put these on the closing axis.
+    stroke = ba_tip.contact_gap(code)*1000
+    for sign in (-1., 1.):
+        corner = face[face[:, 1]*sign > 0]
+        corner = corner[corner[:, 0].argsort()]
+        for side in (-1., 1.):
+            lip = lips[lips[:, 0]*side > 0]
+            lip = lip[np.argmin(np.abs(lip[:, 0]))]
+            u, depth = np.linspace(root, lip, 50).T
+            wall = stroke/2 - 3. + depth
+            surface = np.interp(u, corner[:, 0], sign*corner[:, 1])
+            np.testing.assert_allclose(wall, surface, atol=.001)
+
+
+@pytest.mark.parametrize('code', ['H1', 'H2', 'H3'])
+def test_real_hex_only_plans_corner_axes_and_keeps_detection(code):
+    n = RealVertical.__new__(RealVertical)
+    n.cell_layout, n.full_open = 'vertical_x340', False
+    n.arm = lambda: [0.]*6
+    n.solve_ik = Mock(return_value=[0.]*6)
+    n.fingers_free = Mock(return_value=True)
+    yaw = math.radians(-29.8)
+    obj = hex_object(code, yaw)
+    original = deepcopy(obj)
+    grasp, error = n.plan_grasp(obj, [obj])
+    assert grasp and not error and obj == original
+    axes = [call.args[2] for call in n.fingers_free.call_args_list]
+    assert len(set(np.round(axes, 6))) == 6
+    for angle in axes:
+        assert math.cos(6*(angle-yaw)) == pytest.approx(-1.)
+    assert math.degrees(grasp.yaw) == pytest.approx(.2)
+    assert gripper.gap_for_angle(grasp.open_angle) - .006 >= obj.length + 2*pd.MIN_MARGIN
+    assert n.expected_gap(obj) == pytest.approx(ba_tip.contact_gap(code))
+    assert pd.PickDemo.grasp_geometry(n, obj) == pytest.approx((obj.width, yaw, math.pi/3))
+    n.fingers_free.return_value = False
+    assert n.plan_grasp(obj, [obj])[0] is None
+    obj.length = .085
+    assert '89 mm' in n.plan_grasp(obj, [obj])[1]
+
+
+@pytest.mark.parametrize('axis', ['x', 'y'])
+def test_hex_release_uses_actual_axes_and_restores_flat_first_records(axis):
+    n = RealVertical.__new__(RealVertical)
+    n.pallet = pd.Pallet(.19, .49, .30, .50, .025, fingers=ba_tip)
+    obj = hex_object('H2', 0.)
+    grasp = NS(obj=obj, open_angle=0., tcp_z=pd.TABLE_Z+.025)
+    it = n.item(grasp, '?')
+    assert (it.along_closing, it.along_other) == (obj.length, obj.width)
+    assert vertical_packing.choose(n.pallet, it) is not None
+    for old in (True, False):
+        x_long = (axis == 'x') != old
+        dx, dy = (obj.length, obj.width) if x_long else (obj.width, obj.length)
+        spot = NS(x=0., y=0., closing=axis, box=(-dx/2, -dy/2, dx/2, dy/2))
+        polygon = vertical_packing.outline(spot, 'hex')
+        np.testing.assert_allclose(np.ptp(polygon, axis=0), [dx*1000, dy*1000], atol=.001)
+        mask = footprint_mask('hex', axis, dx/2, dy/2, .001)
+        # The long axis ends in a point, the short axis in a flat.
+        if not x_long:
+            mask = mask.T
+        assert mask[:, 0].sum() < mask[0].sum() / 5
+
+
+def test_close_hex_replans_from_latest_yaw_and_checks_measured_opening():
+    from pbl_task.real_feed import RealFeed
+    n = RealFeed.__new__(RealFeed)
+    n.cell_layout, n.full_open, n.refine_match = 'vertical_x340', True, .020
+    n.get_logger, n.move_to, n.set_gripper = Mock(), Mock(), Mock()
+    n.arm = lambda: [0.]*6
+    n.solve_ik = Mock(return_value=[0.]*6)
+    scan, near = hex_object('H2', math.radians(28.)), hex_object('H2', math.radians(-29.83))
+    n.observe_close = Mock(return_value=[near])
+    initial, _ = n.plan_grasp(scan, [scan])
+    final = n.refine_grasp(initial, [scan])
+    assert final.obj is near and math.degrees(final.yaw) == pytest.approx(.17)
+    assert '52.2 mm' in ba_tip.hex_grasp_summary(final)
+    # After subtracting both lips, this would clear the flats but not the corners.
+    n.check_gap = Mock(return_value=.076)
+    with pytest.raises(pd.Failure, match='insufficient measured'):
+        n.pick(final)
+    n.move_to.assert_not_called()
 
 
 def test_c4_collision_regression_and_attachment(monkeypatch):
@@ -186,3 +311,43 @@ def test_front90_states_match_calibrated_hand_and_part_centres():
             link = joint.find('parent').get('link')
         np.testing.assert_allclose(centre, [.84, 0., .30], atol=1e-6)
         np.testing.assert_allclose(axis, [1., 0., 0.], atol=1e-6)
+
+
+@pytest.mark.parametrize('code', ['H1', 'H2', 'H3'])
+def test_side_hex_remains_an_obstacle_and_only_turns_in_offline_model(code):
+    from pbl_task.real_vertical import supply_object
+
+    path = Path(__file__).resolve().parents[1]/'tools/side_hex_review/review.py'
+    spec = importlib.util.spec_from_file_location('side_hex_review', path)
+    review = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(review)
+    axis = .37
+    part = CATALOG[code]
+    obj = hex_object(code, axis)
+    obj.shape, obj.accepted, obj.grasp_width = 'hex_side', False, 0.
+    obj.length, obj.width, obj.height = part.height, part.length, part.width
+    obj.pose.position.z = pd.TABLE_Z+part.width
+    n = RealVertical.__new__(RealVertical)
+    assert n.plan_grasp(obj, [obj])[0] is None
+    bound = supply_object(0, obj).primitives[0].dimensions
+    assert bound[0] >= part.width and bound[1] >= math.hypot(obj.width, obj.length)/2
+    xy = (np.array(pd.outline(obj)) - [.63, .02]) @ Rotation.from_euler('z', axis).as_matrix()[:2, :2]
+    np.testing.assert_allclose(np.ptp(xy, axis=0), [obj.length+.020, obj.width+.020])
+    obj.accepted = True
+    assert n.plan_grasp(obj, [obj])[0] is None
+
+    angle, offset = review.contact(code)
+    stroke = gripper.gap_for_angle(angle)
+    assert stroke-2*ba_tip.LIP_INSET == pytest.approx(part.length)
+    assert stroke > ba_tip.contact_gap(code)
+    assert gripper.tip_for_angle(angle)-offset > 0.
+    for sign in (1., -1.):
+        poses = list(review.poses(code, .61, 0., axis, sign))
+        start, = [t for stage, _, t in poses if stage == 'contact']
+        direction = np.array([math.cos(axis), math.sin(axis), 0.])
+        assert abs(start[:, 2] @ direction) == pytest.approx(1.)
+        assert start[:, 2] @ start[:, 1] == pytest.approx(0.)
+        assert start[2, 3]+offset*start[2, 0] == pytest.approx(review.TABLE+part.width/2)
+        final = poses[-1][2]
+        assert abs(final[2, 2]) == pytest.approx(1.)
+        np.testing.assert_allclose(final[:, 3]+offset*final[:, 0], [.84, 0., .3], atol=1e-8)

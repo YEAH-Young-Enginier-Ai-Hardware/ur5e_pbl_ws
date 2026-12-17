@@ -8,6 +8,20 @@ from .segmentation import Workspace, image_scale, kernel_size, measure_top, worl
 from .silhouette import back_project, project, silhouette, workspace_region
 
 
+def cloth_mask(colour):
+    """Confident cloth pixels only. Preserve dark PLA and narrow edges in CAD clouds."""
+    hsv = cv2.cvtColor(colour, cv2.COLOR_BGR2HSV)
+    return cv2.inRange(hsv, (35, 55, 75), (95, 255, 255)).astype(bool)
+
+
+def fuse_cloth(masks):
+    """Strict majority over the same stationary exposures used for median depth."""
+    votes = np.zeros_like(masks[0], dtype=np.uint8)
+    for mask in masks:
+        votes += mask
+    return votes > len(masks)//2
+
+
 def foreground_mask(colour, height=None):
     # OpenCV hue is 0..179. Keep the value floor low to include shaded cloth.
     hsv = cv2.cvtColor(colour, cv2.COLOR_BGR2HSV)

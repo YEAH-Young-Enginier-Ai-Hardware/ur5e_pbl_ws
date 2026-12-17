@@ -1,5 +1,6 @@
 """Operator panel for one wrist observation or one front90 cycle per click."""
 from collections import deque
+import math
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
@@ -12,7 +13,11 @@ from sensor_msgs.msg import PointCloud2
 from std_srvs.srv import Trigger
 from tf2_ros import TransformException
 
-from . import real_vertical, wrist_scan
+from pbl_perception.cad import STL_TOLERANCE_MM
+from pbl_perception.catalog import CATALOG, RESIDUAL_BOX
+from pbl_perception.fragments import FRAGMENT_REASONS, MERGE_DISTANCE_MM, fragment_groups, from_messages
+
+from . import ba_tip, real_vertical, wrist_scan
 from .labels import rotation_matrix
 from .real_feed import Failure, RealFeed, task_args
 
@@ -22,24 +27,32 @@ SCAN_LABELS.update({name: f'{p[2]*1000:.0f} mm' for name, p in wrist_scan.NEAR_V
 
 def scene_event(node, tilt=None):
     """Pair the task's published candidates with the exact cloud used for this scan."""
-    from pbl_perception.cad_viewer import attach_metrics, task_scene, wrist_tilt
+    from pbl_perception.cad_viewer import attach_metrics, task_scene, with_front_preview, wrist_tilt
 
     result = node.detected_frame
     stamp = Time.from_msg(result.header.stamp)
     detector = next((line[3:] for line in node.detection_report.splitlines()
                      if line.startswith('3D cad_')), '')
-    cloud = None
+    cloud = preview = None
+    want_preview = '3D 고정 ' in node.detection_report and hasattr(node, 'fixed_previews')
     if detector:
         # The two topics may arrive in either order. Don't trigger another camera capture.
         deadline = time.monotonic() + .45
         while True:
             cloud = next((c for c in reversed(node.clouds) if c.header == result.header), None)
-            if cloud is not None or time.monotonic() >= deadline:
+            if want_preview:
+                preview = next((c for c in reversed(node.fixed_previews) if c.header == result.header), None)
+            if (cloud is not None and (not want_preview or preview is not None)) or time.monotonic() >= deadline:
                 break
             node.pause(.03)
     scene = task_scene(result, cloud)
+    if preview is not None:
+        scene = with_front_preview(scene, task_scene(result, preview)[1])
     if getattr(node, 'capture_history', None) and node.capture_history[0] == 'finish':
-        detector = '다각도 3D · 425 mm · 수직과 양쪽 35°'
+        detector = '다각도 3D · 585 mm · 수직과 양쪽 35°'
+        for stage in getattr(node, 'capture_stages', None) or ():
+            if stage in wrist_scan.EXTRA:
+                detector += ' + '+wrist_scan.EXTRA[stage].label
         if '3D 고정 융합' in node.detection_report:
             detector += ' + 고정'
         elif '3D 고정 제외' in node.detection_report:
@@ -61,16 +74,120 @@ def scene_event(node, tilt=None):
 
 
 def report_detections(node, objects, report):
-    for line in getattr(node, 'detection_report', '').splitlines():
-        if line.startswith('3D '):
+    from pbl_perception.cad_viewer import translate_reason
+    lines = getattr(node, 'detection_report', '').splitlines()
+    top_only = any(line.startswith('3D close 근접 윗면') for line in lines)
+    for line in lines:
+        if top_only and line == '3D cad_wrist':
+            report('log', '근접 윗면 확인 · 2D 윤곽')
+            continue
+        if line.startswith('3D close 근접 윗면'):
+            report('log', line.removeprefix('3D close '))
+        elif line.startswith('3D '):
             report('log', line.replace('STL median', 'STL 거리 중앙값').replace(
-                'within 3 mm', '3 mm 이내').replace('top ', '윗면 점 '))
+                f'within {STL_TOLERANCE_MM:g} mm', f'전체 {STL_TOLERANCE_MM:g} mm 이내').replace(
+                'per-view ', '시점별 ').replace('top ', '윗면 점 '))
+    fragments = cells = 0
     for obj in objects:
-        status = '인식' if obj.accepted else '제외 ' + obj.reason
+        if obj.shape == RESIDUAL_BOX:
+            cells += 1
+            continue
+        if not obj.accepted and not obj.code and obj.reason in FRAGMENT_REASONS:
+            fragments += 1
+            continue
+        status = '인식' if obj.accepted else '제외 ' + translate_reason(obj.reason)
+        if top_only and obj.code:
+            report('log', f'{obj.code} · {status}')
+            continue
         if obj.reason == 'wide scan obstacle':
             status = '585 mm에서 확인 · 장애물로 유지'
         report('log', f'{obj.code or obj.shape}  {obj.length*1000:.0f} × '
                f'{obj.width*1000:.0f} × {obj.height*1000:.0f} mm   {status}')
+    grouped = 0
+    separate = fragments
+    if (fragments or cells) and any(obj.code in CATALOG for obj in objects):
+        for owner, ids in fragment_groups(from_messages(objects)).items():
+            if owner is None:
+                continue
+            residuals = [j for j in ids if objects[j].shape == RESIDUAL_BOX]
+            pieces = len(ids)-len(residuals)
+            separate -= pieces
+            cells -= len(residuals)
+            if not objects[owner].accepted:
+                grouped += pieces  # Only rejected parts share a body with their neighbours.
+            numbers = ', '.join(f'{j+1:02}' for j in ids)
+            points = sum(objects[j].num_points for j in residuals)
+            counts = ([f'조각 {pieces}개'] if pieces else [])
+            if residuals:
+                counts.append(f'잔여 {points}점/{len(residuals)}칸')
+            report('log', f'{owner+1:02} {objects[owner].code} · 주변 {MERGE_DISTANCE_MM:g} mm 표시만 묶음 · '
+                   + ' · '.join(counts) + f' [{numbers}] · 충돌 검사 유지')
+    if separate:
+        report('log', f'별도 조각 {separate}개 · 충돌 검사에 유지 · 조각 펼치기로 상세 확인')
+    if cells:
+        report('log', f'별도 충돌 공간 {cells}칸 · 충돌 검사에 유지')
+    return grouped
+
+
+def report_clearance(node, objects, report):
+    """Only evaluate geometry. Scan-only must never request IK or motion."""
+    # Counterfactual for the operator only. Never return a pose or modify the scene.
+    comparison = [o for o in objects if o.code or o.reason == 'wide scan obstacle'
+                  or (o.shape != RESIDUAL_BOX and o.reason not in FRAGMENT_REASONS)]
+    parts_only = [o for o in objects if o.code in CATALOG]
+    for i, obj in enumerate(objects, 1):
+        if not obj.accepted or obj.code not in CATALOG:
+            continue
+        prefix = f'{i:02} {obj.code} · '
+        blocked = [f'{j:02}' for j, other in enumerate(objects, 1)
+                   if real_vertical.lift_blocked(obj, [other])]
+        if blocked:
+            report('log', prefix+'파지 보류 · 상승 시 충돌 영역과 겹침 ['+', '.join(blocked)+']')
+        angles, total, _, _ = node.finger_directions(obj, objects)
+        report('log', prefix+f'손가락 간섭 없는 방향 {len(angles)}/{total} · 경로 미검증')
+        if not angles:
+            blockers = []
+            for j, other in enumerate(objects, 1):
+                if other is obj:
+                    continue
+                free, _, _, _ = node.finger_directions(obj, [obj, other])
+                if len(free) < total:
+                    name = other.code or '조각'
+                    if other.shape == RESIDUAL_BOX:
+                        name = f'잔여 {other.num_points}점'
+                    label = '585 mm' if other.reason == 'wide scan obstacle' else f'{j:02}'
+                    detail = ''
+                    if not free and not other.code and other.shape != RESIDUAL_BOX and other.reason in FRAGMENT_REASONS:
+                        a, b = obj.pose.position, other.pose.position
+                        distance = 1000*math.hypot(a.x-b.x, a.y-b.y)
+                        # Same horizontal bound used by pick_demo.outline for an unclassified patch.
+                        radius = 500*max(other.length, other.width)+10
+                        kind = '초록 경계' if other.reason == 'raised green surface' else '측면'
+                        detail = f' ({kind} · 중심 간 {distance:.1f} mm · 검사 반경 {radius:.1f} mm)'
+                    blockers.append(f'{label} {name} {total-len(free)}/{total}{detail}')
+            if blockers:
+                report('log', prefix+'간섭 원인 · ' + ' / '.join(blockers))
+        if len(comparison) < len(objects) and (blocked or len(angles) < total):
+            clear = len(node.finger_directions(obj, comparison)[0])
+            lift = real_vertical.lift_blocked(obj, comparison)
+            if bool(blocked) != lift or clear != len(angles):
+                status = '상승 간섭 남음' if lift else '상승 간섭 없음'
+                report('log', prefix+f'잔여 칸·조각 전체 제외 가정 · 손가락 {len(angles)}/{total} → '
+                       f'{clear}/{total} · {status} · 비교 전용, 운전에 미적용')
+        if len(parts_only) < len(comparison) and (blocked or len(angles) < total):
+            clear = len(node.finger_directions(obj, parts_only)[0])
+            report('log', prefix+f'물체만 · 미분류 {len(objects)-len(parts_only)}개 제외 가정 · '
+                   f'손가락 {len(angles)}/{total} → {clear}/{total} · 비교 전용, 운전에 미적용')
+
+
+def report_close_obstacles(seen, index, report):
+    """Numbers refer to the close-view cards, independent of the earlier survey."""
+    obj = seen[index]
+    blocked = [f'{i:02}' for i, other in enumerate(seen, 1)
+               if real_vertical.lift_blocked(obj, [other])]
+    if blocked:
+        report('log', f'{obj.code} 근접 장애물 중 상승 범위와 겹침 [{", ".join(blocked)}]'
+               ' · 윗면 검증과 별도 판정')
 
 
 def operate(node, commands, report):
@@ -116,18 +233,23 @@ def operate(node, commands, report):
                 raise Failure('수직 스캔에서 다각도 촬영을 시작하세요.')
             objects = node.multiview()
             node.report_scene()
-            report_detections(node, objects, report)
+            grouped = report_detections(node, objects, report)
             if getattr(node, 'registration_error', ''):
-                report('log', '정합 보류 · 425 mm 유지 · 다각도 저장으로 확인하세요.')
+                report('log', '정합 보류 · 585 mm 유지 · 다각도 저장으로 확인하세요.')
             else:
-                report('log', f'다각도 복원 완료 · {sum(o.accepted for o in objects)}/{len(objects)}개 통과 · 파지 없음')
+                if objects:
+                    report_clearance(node, [*objects, *node.multiview_context], report)
+                parts = sum(bool(o.code) for o in objects)
+                unknown = sum(not o.code and o.shape != RESIDUAL_BOX for o in objects) - grouped
+                report('log', f'다각도 복원 완료 · 부품 후보 {parts}개 중 {sum(o.accepted for o in objects)}개 통과'
+                              f' · 미분류 장애물 {unknown}개 · 파지 없음')
             continue
         if action == 'close_check':
             with node.close_detector() as client:
                 objects, tilt = wrist_scan.detect_at_rest(node, close_client=client)
             report('scene', (*scene_event(node, tilt), node.close_entries))
             report_detections(node, objects, report)
-            report('log', '근접 확인 완료 · 이동 및 파지 없음')
+            report('log', '근접 윗면 확인 완료 · 이동 및 파지 없음')
             continue
         if action in SCAN_LABELS or (action == 'check' and not can_load):
             if action == 'check':
@@ -178,31 +300,61 @@ def worker(speed, commands, events):
             super().__init__()
             self.clouds = deque(maxlen=3)
             self.create_subscription(PointCloud2, '/pbl/perception/cloud', lambda msg: self.clouds.append(msg), 3)
+            self.fixed_previews = deque(maxlen=3)
+            self.create_subscription(PointCloud2, '/pbl/perception/fixed_preview',
+                                     lambda msg: self.fixed_previews.append(msg), 3)
 
         def report_scene(self, tilt=None):
             report('scene', scene_event(self, tilt))
 
+        def status(self, line):
+            report('log', line)
+            super().status(line)
+
         def report_delayed(self, objects, message):
             scene, stamp, tilt, _ = scene_event(self)
-            report('scene', (scene, stamp, tilt, '다각도 425 mm · 시간 초과 · 표시 전용 · 파지 차단'))
+            report('scene', (scene, stamp, tilt, '다각도 585 mm · 시간 초과 · 표시 전용 · 파지 차단'))
             report_detections(self, objects, report)
             report('log', message + ' · 다각도 저장 가능 · 자동 복귀 없음')
 
         def report_close(self, seen, index, problem):
-            report('log', '근접 재검증 · ' + (problem or '통과'))
+            from pbl_perception.cad_viewer import translate_reason
+            report('log', '근접 재검증 · ' + (translate_reason(problem) if problem else '통과'))
             report_detections(self, seen, report)
+            if index is not None and not problem:
+                report_close_obstacles(seen, index, report)
             report('close', (*scene_event(self), self.close_entries, self.source_index, index, problem))
 
         def run_feed(self):
             return operate(self, commands, report)
 
-        def select_part(self, objects):
+        def report_skip(self, obj, reason):
+            super().report_skip(obj, reason)
+            message = {
+                'the gripper would hit a neighbour in every direction': '모든 방향에서 주변 장애물과 간섭',
+                'no IK solution above or at the object': '접근 또는 파지 자세 도달 불가',
+                'no free deck position': '팔레트 빈자리 부족',
+            }.get(reason, reason)
+            report('log', f'{obj.code} 파지 보류 · {message}')
+
+        def select_part(self, objects, *, preview=False):
             self.report_scene()
             report_detections(self, objects, report)
-            grasp = super().select_part(objects)
+            # The per-fragment and hypothetical direction sweeps are diagnostics.
+            # Actual loading goes straight to the planner with the full scene.
+            if preview:
+                report_clearance(self, objects, report)
+            grasp = super().select_part(objects, preview=preview)
             if grasp:
                 report('log', f'선택한 물체  {grasp.obj.code}')
+                if grasp.obj.shape == 'hex':
+                    report('log', '스캔 계획 · ' + ba_tip.hex_grasp_summary(grasp))
             return grasp
+
+        def pick(self, grasp):
+            if grasp.obj.shape == 'hex':
+                report('log', '최종 계획 · ' + ba_tip.hex_grasp_summary(grasp))
+            return super().pick(grasp)
 
         def run_action(self, client, goal, timeout, what):
             report('log', what)
@@ -276,15 +428,16 @@ class Panel:
         label(frame, '관절  /  운반  /  정면 검사 속도 배율', 9, DIM).pack(anchor='w')
         line = row(2)
         self.modes = []
-        for name, title in [('standard', '기본 10 / 8 / 5%'), ('fast', '고속 15 / 10 / 8%')]:
-            radio = ttk.Radiobutton(line, text=title, variable=self.speed, value=name)
+        for name, label_text in [('standard', '기본'), ('fast', '고속')]:
+            scales = ' / '.join(f'{scale*100:g}' for scale in real_vertical.SPEEDS[name])
+            radio = ttk.Radiobutton(line, text=f'{label_text} {scales}%', variable=self.speed, value=name)
             radio.pack(side='left', expand=True)
             self.modes.append(radio)
         label(frame, '이동 없이 현재 자세에서 확인', 9, DIM).pack(anchor='w', pady=(7, 0))
         line = row(2)
         self.preview = control(line, '정지 인식', lambda: self.submit('check'))
         self.preview.pack(side='left', fill='x', expand=True, padx=(0, 5))
-        self.close_check = control(line, '근접 확인', lambda: self.submit('close_check'))
+        self.close_check = control(line, '근접 윗면 확인', lambda: self.submit('close_check'))
         self.close_check.pack(side='left', fill='x', expand=True, padx=(0, 5))
         self.save = control(line, '작업 3D 저장', lambda: self.submit('save'))
         self.save.pack(side='left', fill='x', expand=True)
@@ -292,7 +445,7 @@ class Panel:
         self.confirm = ttk.Checkbutton(frame, variable=self.safe, command=self.update_buttons,
             text='팔레트 기록 · 후방 공간 · 배선 여유 확인\n전원 퇴장 · 접근 차단 · 즉시 정지 감독 확보')
         self.confirm.pack(anchor='w')
-        label(frame, '손목 스캔  ·  카메라 월드 Z 또는 각도  ·  최대 10%', 9, DIM).pack(anchor='w', pady=(10, 0))
+        label(frame, '손목 스캔  ·  월드 Z 또는 정면 기울기  ·  최대 10%', 9, DIM).pack(anchor='w', pady=(10, 0))
         line = row(4)
         self.scans = []
         for view, title in SCAN_LABELS.items():
@@ -301,7 +454,7 @@ class Panel:
             button.pack(side='left', fill='x', expand=True, padx=(0, 2),
                         ipadx=10 if home else (8 if view in wrist_scan.NEAR_VIEWS else 0))
             self.scans.append(button)
-        label(frame, '425 mm 좌우 35°  ·  최대 8%  ·  수직에서 시작', 9, DIM).pack(anchor='w', pady=(7, 0))
+        label(frame, '585 mm · 좌우 35° + 정면 30° · 추가 45° / 480 mm · 최대 8%', 9, DIM).pack(anchor='w', pady=(7, 0))
         line = row(3)
         self.multi = control(line, '다각도 3D 스캔만', lambda: self.submit('multi'), 'Move')
         self.multi.pack(side='left', fill='x', expand=True, padx=(0, 4), ipadx=14)
@@ -374,7 +527,7 @@ class Panel:
             self.state.set(f'{SCAN_LABELS[action]} 이동 및 인식 중 · 접근 금지')
         else:
             self.state.set({'load': '실물 작업 진행 중 · 접근 금지', 'check': '정지 인식 중',
-                            'close_check': '근접 바닥 및 표면 확인 중 · 이동 없음',
+                            'close_check': '근접 윗면 윤곽 확인 중 · 이동 없음',
                             'reset': '스캔 초기화 중',
                             'multi': '다각도 촬영 이동 중 · 접근 금지',
                             'multi_load': '다각도 촬영과 실물 적재 중 · 접근 금지',

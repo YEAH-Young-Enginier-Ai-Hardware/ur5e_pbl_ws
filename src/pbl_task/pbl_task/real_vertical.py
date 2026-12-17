@@ -20,7 +20,11 @@ from shape_msgs.msg import SolidPrimitive
 from std_msgs.msg import Bool
 
 from pbl_cell.cell_layouts import FORWARD_PALLETS
-from pbl_perception.catalog import CATALOG, HEIGHT_TOLERANCE, SIDE_TOLERANCE
+from pbl_interfaces.srv import VerifyTop
+from pbl_perception import side_box
+from pbl_perception.cad import MIN_TOP_IOU
+from pbl_perception.catalog import CATALOG, HEIGHT_TOLERANCE, RESIDUAL_BOX
+from pbl_perception.fragments import FRAGMENT_REASONS, obstacle_groups
 from pbl_perception.object_node import colour_bgr
 
 from . import ba_tip, gripper, pick_demo as pd, vertical_packing, wrist_scan
@@ -30,7 +34,7 @@ from .real_pick import RealPick, WRIST_CAMERA
 
 ARM = 'scaled_joint_trajectory_controller'
 # Joint, Cartesian/carry, front90. Never override controller or pendant limits.
-SPEEDS = {'standard': (.10, .08, .05), 'fast': (.15, .10, .08)}
+SPEEDS = {'standard': (.10, .08, .08), 'fast': (.15, .10, .08)}
 HELD = 'real_vertical_held'
 SUPPLY = 'real_vertical_supply_'
 LAYOUTS = (*FORWARD_PALLETS, 'vertical_compact')
@@ -66,7 +70,7 @@ def drop_region(text, deck):
 
 def attachment(grasp):
     """TCP axes are approach, closing, transverse. Hexagons use a bounding cylinder."""
-    part = CATALOG[grasp.obj.code]
+    part = side_box.envelope(grasp.obj.code)
     obj = CollisionObject(id=HELD, operation=CollisionObject.ADD)
     obj.header.frame_id = pd.TCP
     centre = [grasp.tcp_z - pd.TABLE_Z - part.height/2, 0., 0.]
@@ -83,14 +87,24 @@ def attachment(grasp):
 
 def supply_object(index, obj):
     """Keep neighbours in MoveIt during approach and carry, including rejected detections."""
-    part = CATALOG.get(obj.code) if obj.accepted else None
+    side = getattr(obj, 'shape', '') in side_box.SHAPES
+    part = side_box.envelope(obj.code) if obj.accepted and not side and obj.code in CATALOG else None
     p = obj.pose.position
     height = max(obj.height, p.z - pd.TABLE_Z, part.height if part else 0.)
+    if getattr(obj, 'shape', '') == 'hex_side' and obj.code in CATALOG:
+        height = max(height, CATALOG[obj.code].width)
+    if side and obj.code in CATALOG:
+        height = max(height, side_box.dimensions(obj.code, obj.shape)[2])
     if not all(math.isfinite(v) for v in (p.x, p.y, p.z, height, obj.width, obj.length)) or height <= 0:
         raise Failure('invalid supply geometry')
     pose = Pose()
     pose.position.x, pose.position.y, pose.position.z = p.x, p.y, pd.TABLE_Z + height/2
-    if part and part.shape == 'box':
+    if obj.shape == RESIDUAL_BOX:
+        if obj.code or obj.accepted or min(obj.width, obj.length) <= 0:
+            raise Failure('invalid residual obstacle')
+        pose.orientation.w = 1.
+        shape = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[obj.length, obj.width, height])
+    elif part and part.shape == 'box':
         pose.orientation = obj.pose.orientation
         shape = SolidPrimitive(type=SolidPrimitive.BOX, dimensions=[part.width, part.length, height])
     else:
@@ -103,15 +117,107 @@ def supply_object(index, obj):
     return body
 
 
+def distinct_supply(objects):
+    """Keep the original indices and the union of all occupied residual columns.
+
+    Columns start at the table and use world X/Y axes. Only another persistent
+    column can cover one. A part can leave the scene during pickup, so it can
+    never serve as the covering volume. Use only this observation, with no
+    distance allowance for partial overlaps.
+    """
+    indexed = list(enumerate(objects))
+    bounds = []
+    for i, obj in indexed:
+        if getattr(obj, 'shape', '') != RESIDUAL_BOX or obj.accepted or obj.code:
+            continue
+        p = obj.pose.position
+        if not (min(obj.length, obj.width, obj.height) > 0. and all(map(math.isfinite, (
+                p.x, p.y, p.z, obj.length, obj.width, obj.height)))):
+            continue  # Leave invalid geometry to the normal scene validation.
+        dx, dy = obj.length/2, obj.width/2
+        # Ordering by lower bounds and *negative* upper bounds puts a
+        # containing column first. Keep the first ID on exact ties.
+        bounds.append((p.x-dx, p.y-dy, -(p.x+dx), -(p.y+dy), -p.z, -obj.height, i))
+    if len(bounds) < 2:
+        return indexed
+    bounds.sort()
+    limits = np.array([b[:-1] for b in bounds])
+    covered = {b[-1] for j, b in enumerate(bounds) if j and
+               np.any(np.all(limits[:j] <= limits[j], axis=1))}
+    return [(i, obj) for i, obj in indexed if i not in covered]
+
+
+def supply_bodies(objects):
+    """Bundle neighbouring fragments, preserving their combined occupied volume.
+
+    Index-based IDs of grasp targets stay unchanged even when earlier
+    fragments are folded into a different collision object.
+    """
+    indexed = distinct_supply(objects)
+    bodies = {i: supply_object(original, obj) for i, (original, obj) in enumerate(indexed)}
+    for owner, children in obstacle_groups([obj for _, obj in indexed]).items():
+        body = bodies[owner]
+        body.pose.orientation.w = 1.
+        for index in children:
+            child = bodies.pop(index)
+            body.primitives.extend(child.primitives)
+            body.primitive_poses.extend(child.primitive_poses)
+    return list(bodies.values())
+
+
+def lift_blocked(obj, objects):
+    """Check the payload footprint at the scan pose and again at the refined pose.
+
+    Even a column lower than the open fingertips can intersect the payload
+    as it leaves the table. Use the same bounding cylinder as attachment().
+    """
+    p = obj.pose.position
+    part = CATALOG[obj.code]
+    for other in objects:
+        if getattr(other, 'shape', '') != RESIDUAL_BOX:
+            continue
+        q = other.pose.position
+        if part.shape == 'box':
+            cell = pd.rectangle(np.array([q.x, q.y]), 0., other.length, other.width)
+            if not pd.separated(pd.outline(obj), cell, 0.):
+                return True
+        else:
+            dx = max(abs(q.x-p.x)-other.length/2, 0.)
+            dy = max(abs(q.y-p.y)-other.width/2, 0.)
+            if math.hypot(dx, dy) <= part.length/2:
+                return True
+    return False
+
+
 def close_match(scan, seen, entries, radius):
     """Return the candidate index even on rejection, so the UI can show the evidence."""
+    checks = [(i, entry['close']) for i, entry in enumerate(entries or ())
+              if (entry.get('close') or {}).get('method') == 'top_iou']
+    if checks:
+        if len(checks) != 1 or len(entries) != len(seen):
+            return None, '근접 윗면 대조 결과가 일치하지 않습니다.'
+        i, info = checks[0]
+        obj = seen[i]
+        if (not info.get('targeted') or not scan.accepted or scan.code != obj.code
+                or obj.shape != scan.shape or scan.code not in CATALOG):
+            return i, '스캔 대상과 근접 대조 대상이 다릅니다.'
+        score = info.get('top_iou', {}).get(scan.code)
+        if not isinstance(score, (int, float)) or not MIN_TOP_IOU <= score <= 1. or not obj.accepted:
+            return i, obj.reason or '스캔 대상의 근접 윗면 겹침률 부족'
+        return i, ''
     p = scan.pose.position
     distances = [math.hypot(o.pose.position.x-p.x, o.pose.position.y-p.y) for o in seen]
-    near = [i for i, d in enumerate(distances) if d <= min(.020, radius)]
+    # Background returns have geometry for clearance, but no part identity.
+    # Keep them in seen so the planner still checks the original obstacles.
+    near = [i for i, d in enumerate(distances) if d <= min(.020, radius)
+            and seen[i].shape != RESIDUAL_BOX
+            and not (not seen[i].code and not seen[i].accepted and seen[i].reason in FRAGMENT_REASONS)]
     if len(near) != 1:
         return None, '근접 후보가 없습니다.' if not near else '근접 후보가 여러 개입니다.'
     i = near[0]
     obj = seen[i]
+    if not obj.accepted and not obj.code and obj.reason:
+        return i, obj.reason
     if not scan.accepted or obj.code != scan.code:
         return i, f'물체 코드 변경 {scan.code} → {obj.code or "미분류"}'
     if not obj.accepted:
@@ -119,6 +225,11 @@ def close_match(scan, seen, entries, radius):
     if [j for j, e in enumerate(entries) if e.get('close')] != [i]:
         return i, '카메라 중심의 근접 검증 대상이 일치하지 않습니다.'
     info = entries[i]['close']
+    if info.get('method') == 'top':
+        if obj.shape != scan.shape or obj.shape != CATALOG[scan.code].shape:
+            return i, '스캔과 근접 윗면 형상이 다릅니다.'
+        if not MIN_TOP_IOU <= info.get('top_iou', {}).get(scan.code, 0.) <= 1.:
+            return i, '스캔 대상의 근접 윗면 겹침률 부족'
     bias = info.get('offset_mm')
     if (not isinstance(bias, (float, int)) or not abs(bias) <= 5.
             or info.get('floor_mm') != bias or not 0 <= info.get('rim_error_mm', -1) <= 2.5):
@@ -126,7 +237,9 @@ def close_match(scan, seen, entries, radius):
     if distances[i] > .006:
         return i, f'스캔 대비 XY 중심 이동 {distances[i]*1000:.1f} mm > 6 mm'
     if not (abs(scan.pose.position.z-obj.pose.position.z) <= HEIGHT_TOLERANCE
-            and abs(obj.height-CATALOG[scan.code].height) <= HEIGHT_TOLERANCE):
+            and (side_box.size_matches(scan.code, obj.length, obj.width, obj.height)
+                 if scan.code in side_box.ANY_FACE
+                 else abs(obj.height-CATALOG[scan.code].height) <= HEIGHT_TOLERANCE)):
         return i, '보정 후 높이가 스캔 또는 규격과 6 mm 넘게 차이납니다.'
     return i, ''
 
@@ -173,7 +286,7 @@ class RealVertical(RealPick):
 
     def __init__(self):
         super().__init__()
-        self.inspection_scaling = self.declare_parameter('inspection_scaling', .05).value
+        self.inspection_scaling = self.declare_parameter('inspection_scaling', SPEEDS['standard'][2]).value
         if not 0 < self.inspection_scaling <= .08:
             raise ValueError('inspection_scaling must be greater than 0 and at most 0.08')
         if not math.isfinite(self.view_hold) or self.view_hold <= 0:
@@ -373,11 +486,12 @@ class RealVertical(RealPick):
         """Display a late final frame without returning it to the motion planner."""
 
     @contextmanager
-    def close_detector(self):
-        client = self.create_client(pd.Trigger, '/pbl/perception/detect_close')
+    def close_detector(self, *, targeted=False):
+        service = 'verify_top' if targeted else 'detect_close_top'
+        client = self.create_client(VerifyTop if targeted else pd.Trigger, '/pbl/perception/'+service)
         try:
             if not client.wait_for_service(timeout_sec=2.):
-                raise Failure('detect_close 서비스 없음 · 업데이트한 손목 인식 노드를 다시 시작하세요.')
+                raise Failure(f'{service} 서비스 없음 · 업데이트한 손목 인식 노드를 다시 시작하세요.')
             yield client
         finally:
             self.destroy_client(client)
@@ -386,15 +500,21 @@ class RealVertical(RealPick):
         if '3D cad_wrist' not in self.detection_report.splitlines():
             return super().observe_close(grasp)
         # Discover the upgraded estimator before sending the approach move.
-        with self.close_detector() as client:
+        with self.close_detector(targeted=True) as client:
             if not .26 <= self.refine_height <= .34:
                 raise Failure('손목 근접 보정 촬영 거리는 260~340 mm입니다.')
             self.move_for_close(grasp)
-            seen = self.detect_here(settle=1., close_client=client)
+            seen = self.detect_here(settle=1., close_client=client,
+                                    close_request=VerifyTop.Request(target=grasp.obj))
         index, problem = close_match(grasp.obj, seen, self.close_entries, self.refine_match)
         self.report_close(seen, index, problem)
         if problem:
             raise Failure(f'{grasp.obj.code} 근접 재검증 실패 · {problem}')
+        check = self.close_entries[index]['close']
+        if check.get('method') != 'top_iou' or not check.get('targeted'):
+            raise Failure('근접 윗면 인식기 버전 불일치 · 실물 런치와 패널을 다시 시작하세요.')
+        if check.get('clearance_error'):
+            raise Failure(check['clearance_error'])
         return seen
 
     def report_close(self, seen, index, problem):
@@ -411,20 +531,40 @@ class RealVertical(RealPick):
         nominal = self.expected_gap(grasp.obj)
         if not self.validity.wait_for_service(timeout_sec=2.):
             raise Failure(f'{code} requires /check_state_validity before pickup')
+        # The real source is still in the world during preflight. At the
+        # 100 mm approach pose the bottom of a simulated held C3 or B6 would
+        # overlap its own source. Check closed fingers at the approach and
+        # the full attachment above that source, without changing any motion.
+        joints = grasp.above_joints
+        height = CATALOG[code].height
+        if height >= pd.APPROACH:
+            self._check_closed_state(code, nominal, joints, [])
+            p = grasp.obj.pose.position
+            test_pose = tool_pose(p.x, p.y, grasp.tcp_z + height + .020, grasp.yaw)
+            joints = self.solve_ik(test_pose, avoid_collisions=True, seed=joints)
+            if joints is None or self.posture_issues(np.asarray(joints)):
+                raise Failure(f'{code} no valid raised pose for closed-gripper preflight')
+        self._check_closed_state(code, nominal, joints, [attachment(grasp)])
+
+    def _check_closed_state(self, code, nominal, joints, attached):
         request = pd.GetStateValidity.Request()
         state = request.robot_state
         state.is_diff = True
-        state.attached_collision_objects = [attachment(grasp)]
+        state.attached_collision_objects = attached
         state.joint_state.name = [*pd.ARM_JOINTS, gripper.JOINT]
         for offset in (0., -.002, .002, -pd.GAP_TOLERANCE, pd.GAP_TOLERANCE):
             angle = gripper.angle_for_gap(nominal + offset)
-            state.joint_state.position = [*grasp.above_joints, angle]
+            state.joint_state.position = [*joints, angle]
             result = self.wait(self.validity.call_async(request), 3., f'closed {code} clearance')
             if not result.valid:
                 pairs = ', '.join(f'{c.contact_body_1}/{c.contact_body_2}' for c in result.contacts)
                 raise Failure(f'{code} closed-gripper preflight failed before pickup: {pairs or "invalid state"}')
 
     def plan_grasp(self, obj, objects):
+        if getattr(obj, 'shape', '') in side_box.SHAPES:
+            return None, 'side-lying box is an obstacle only'
+        if getattr(obj, 'shape', '') == 'hex_side':
+            return None, 'side-lying hexagon is an obstacle only'
         x0, x1, y0, y1 = pd.CELL_LAYOUTS[self.cell_layout]['staging']
         part = CATALOG.get(obj.code)
         if not part or not obj.accepted or not all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in pd.outline(obj)):
@@ -432,14 +572,18 @@ class RealVertical(RealPick):
         if not (abs(obj.pose.position.z - pd.TABLE_Z - part.height) <= .010
                 and abs(obj.grasp_width - part.grip) <= .001):
             return None, 'unexpected height or finger width'
+        # This also handles the union of scan and close-view observations.
+        objects = [other for _, other in distinct_supply(objects)]
+        if lift_blocked(obj, objects):
+            return None, '상승 시 물체와 잔여 장애물이 겹칩니다'
         # A positive floor residual could be actual cloth height. Preserve the
         # existing fingertip clearance above both raw and nominal supports.
-        minimum = -math.inf
+        minimum = ba_tip.min_tcp_z(max(pd.TABLE_Z, obj.pose.position.z-obj.height))
         if getattr(self, 'close_entries', None):
             for candidate, entry in zip(self.detected_frame.objects, self.close_entries):
-                if candidate is obj and entry['close']:
+                if candidate is obj and entry['close'] and 'offset_mm' in entry['close']:
                     offset = max(0., entry['close']['offset_mm']/1000)
-                    minimum = ba_tip.min_tcp_z(pd.TABLE_Z + offset)
+                    minimum = max(minimum, ba_tip.min_tcp_z(pd.TABLE_Z + offset))
                     break
         return super().plan_grasp(obj, objects, minimum_tcp_z=minimum)
 
@@ -466,7 +610,7 @@ class RealVertical(RealPick):
 
     def sync_supply(self, objects):
         scene = self.supply_scene()
-        current = [supply_object(i, obj) for i, obj in enumerate(objects)]
+        current = supply_bodies(objects)
         keep = {o.id for o in current}
         stale = [CollisionObject(id=o.id, operation=CollisionObject.REMOVE)
                  for o in scene.world.collision_objects if o.id.startswith(SUPPLY) and o.id not in keep]
@@ -478,13 +622,15 @@ class RealVertical(RealPick):
         clearance = grasp.tcp_z - pd.TABLE_Z - ba_tip.TIP_SWEEP
         if not clearance >= ba_tip.FLOOR_CLEARANCE - 1e-9:
             raise Failure('B_A fingertip sweep too low above supply')
+        if CATALOG[obj.code].shape == 'hex':
+            self.get_logger().info(ba_tip.hex_grasp_summary(grasp))
         self.get_logger().info(
             f'{obj.code} B_A TCP above supply {1000*(grasp.tcp_z-pd.TABLE_Z):.1f} mm, '
             f'min tip above nominal supply {1000*clearance:.1f} mm, '
             f'expected AG95 stroke {1000*self.expected_gap(obj):.1f} mm')
         self.set_gripper(grasp.open_angle, 'open')
         stroke = self.check_gap(gripper.gap_for_angle(grasp.open_angle), .002)
-        if stroke - 2*ba_tip.LIP_INSET < max(obj.grasp_width, obj.width) + 2*pd.MIN_MARGIN:
+        if stroke - 2*ba_tip.LIP_INSET < max(ba_tip.approach_span(obj), obj.width) + 2*pd.MIN_MARGIN:
             raise Failure('insufficient measured B_A opening before descent')
         self.move_to(grasp.above_joints, f'above {obj.code}')
         self.apply_objects([CollisionObject(id=SUPPLY + str(self.source_index), operation=CollisionObject.REMOVE)])
@@ -686,8 +832,7 @@ class RealVertical(RealPick):
         # grasp_width is copied from the catalog. Check the actual measured
         # sides separately, after giving the close view a chance to improve them.
         obj, part = grasp.obj, CATALOG[code]
-        if not (abs(obj.width - part.width) <= SIDE_TOLERANCE
-                and abs(obj.length - part.length) <= SIDE_TOLERANCE):
+        if not side_box.size_matches(code, obj.length, obj.width, getattr(obj, 'height', math.nan)):
             raise Failure(f'{code} top measured {obj.length*1000:.0f} x {obj.width*1000:.0f} mm, '
                           f'expected {part.length*1000:.0f} x {part.width*1000:.0f} mm. Check the part and depth image')
         if self.mode == 'approach':

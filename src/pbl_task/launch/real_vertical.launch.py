@@ -5,7 +5,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-from pbl_task.real_vertical import ARM, INSPECTION_CHOICES, LAYOUTS, RealVertical
+from pbl_task.real_vertical import ARM, INSPECTION_CHOICES, LAYOUTS, SPEEDS, RealVertical
 from pbl_task.wrist_scan import VIEWS
 
 
@@ -38,7 +38,8 @@ def generate_launch_description():
            INSPECTION_CHOICES)
     option('views', -1, 'Inspection views: automatic or 1-3', ('-1', '1', '2', '3'), 'inspect_views')
     option('table_z', -.015, 'Measured supply surface in world (m), must match real.launch.py')
-    option('inspection_scaling', .05, 'Front90 velocity scaling, capped by Cartesian scaling and 0.08')
+    option('inspection_scaling', SPEEDS['standard'][2],
+           'Front90 velocity scaling, capped by Cartesian scaling and 0.08')
     option('view_hold', 2., 'Seconds to hold the part in front of the camera')
     option('velocity_scaling', .10, 'Joint-space scaling, up to 0.15')
     option('cartesian_scaling', .08, 'Cartesian scaling, up to 0.10')

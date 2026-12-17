@@ -57,9 +57,10 @@ def footprint_mask(shape, closing, half_x, half_y, cell):
         radius = min(half_x, half_y)
         return dx ** 2 + dy ** 2 <= radius ** 2
     if shape == 'hex':
-        # Flats across the closing direction, corners along the other one.
-        across, along = (np.abs(dy), np.abs(dx)) if closing == 'y' else (np.abs(dx), np.abs(dy))
-        flats = 2 * (half_y if closing == 'y' else half_x)
+        # The longer footprint axis joins opposite corners, including when
+        # restoring an older flat-first placement on a V-tip machine.
+        across, along = (np.abs(dy), np.abs(dx)) if half_x > half_y else (np.abs(dx), np.abs(dy))
+        flats = 2 * min(half_x, half_y)
         return (across <= flats / 2) & (along * math.sqrt(3) / 2 + across / 2 <= flats / 2)
     return np.ones((rows, cols), bool)
 

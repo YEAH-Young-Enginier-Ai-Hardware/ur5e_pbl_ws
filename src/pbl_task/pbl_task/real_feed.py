@@ -108,7 +108,10 @@ class RealFeed(RealVertical):
                 return True
         return False
 
-    def select_part(self, objects):
+    def report_skip(self, obj, reason):
+        self.get_logger().warning(f'{obj.code} skipped: {reason}')
+
+    def select_part(self, objects, *, preview=False):
         def priority(obj):
             label = self.prelabel(obj) if self.detector else '?'
             return (label != 'H', label == 'F', obj.code not in BASES, -obj.height)
@@ -116,18 +119,18 @@ class RealFeed(RealVertical):
         for obj in sorted((o for o in objects if o.accepted and o.code in CATALOG), key=priority):
             grasp, reason = self.plan_grasp(obj, objects)
             if not grasp:
-                self.get_logger().warning(f'{obj.code}: {reason}')
+                self.report_skip(obj, reason)
                 continue
             spot = self.placement(self.item(grasp, '?'))
             if spot is None:
-                self.get_logger().info(f'{obj.code}: no free deck position')
+                self.report_skip(obj, 'no free deck position')
                 continue
             try:
                 self.check_closed_grasp(grasp)
                 self.check_front90(obj.code)
                 self.inspection_plan(grasp)
             except Failure as error:
-                self.get_logger().warning(f'{obj.code} skipped: {error}')
+                self.report_skip(obj, str(error))
                 continue
             p = obj.pose.position
             self.get_logger().info(f'{obj.code} supply ({p.x:.3f}, {p.y:.3f}), '
@@ -190,7 +193,7 @@ class RealFeed(RealVertical):
                 raise Failure('sticker publisher disconnected, check detector before picking')
             self.read_staging_labels(objects)
         self.sync_supply(objects)
-        grasp = self.select_part(objects)
+        grasp = self.select_part(objects, preview=preview)
         if grasp is None:
             self.get_logger().warning('No eligible part. No grasp requested.' if multiview
                                       else 'No eligible part. No motion requested.')
@@ -236,7 +239,7 @@ def main():
     parser.add_argument('--execute', action='store_true', help='Enable one cycle per GO at a local terminal')
     parser.add_argument('--panel', action='store_true',
                         help='Connect the operator panel. Only the on-screen button starts a cycle.')
-    parser.add_argument('--speed', choices=SPEEDS, default='standard', help='standard 10/8/5%% or fast 15/10/8%%')
+    parser.add_argument('--speed', choices=SPEEDS, default='standard', help='standard 10/8/8%% or fast 15/10/8%%')
     parser.add_argument('--detector', action='store_true', help='Require wrist and fixed sticker publishers')
     options = parser.parse_args()
     if options.panel:

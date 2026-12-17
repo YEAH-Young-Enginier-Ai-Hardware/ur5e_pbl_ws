@@ -209,11 +209,14 @@ def test_terminal_drops_queued_go_and_requires_fresh_command(submitted, accepted
         os.close(master)
 
 
-def test_feed_task_args_fixed_to_front90_and_one_layer():
-    args = feed.task_args(NS(execute=False, speed='fast', detector=False))
+@pytest.mark.parametrize(('speed', 'joint', 'cartesian'), [
+    ('standard', '0.1', '0.08'), ('fast', '0.15', '0.1'),
+])
+def test_feed_task_args_fixed_to_front90_and_one_layer(speed, joint, cartesian):
+    args = feed.task_args(NS(execute=False, speed=speed, detector=False))
     for value in ('label:=\'?\'', 'show_before_load:=true', 'inspection_pose:=front90',
                   'detector:=false', 'execute:=false', 'count:=1', 'max_layers:=1',
-                  'velocity_scaling:=0.15', 'cartesian_scaling:=0.1', 'inspection_scaling:=0.08'):
+                  f'velocity_scaling:={joint}', f'cartesian_scaling:={cartesian}', 'inspection_scaling:=0.08'):
         assert value in args
 
 

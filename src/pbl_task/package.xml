@@ -32,6 +32,7 @@
   <exec_depend>ur5e_ag95_moveit_config</exec_depend>
   <test_depend>python3-pytest</test_depend>
   <test_depend>python3-scipy</test_depend>
+  <test_depend>python3-pykdl</test_depend>
   <test_depend>xacro</test_depend>
 
   <export>

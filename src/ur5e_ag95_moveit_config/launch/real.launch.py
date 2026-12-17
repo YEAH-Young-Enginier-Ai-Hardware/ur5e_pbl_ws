@@ -124,6 +124,8 @@ def start(context):
             env = {}
             if cloud != 'off':
                 detector = 'cad_wrist' if cloud == 'multi' else 'cad_' + cloud
+                options['cad_green_screen'] = arg('green_screen').lower() == 'true'
+                options['cad_local_floor'] = arg('cad_local_floor').lower() == 'true'
                 env = dict(camera_env, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
                 if cloud == 'dual':
                     options['front_calibration'] = calibration
@@ -235,10 +237,12 @@ def generate_launch_description():
         DeclareLaunchArgument('front_preview', default_value='',
                               description='Override the installed 425 mm front alignment preview (multi only)'),
         DeclareLaunchArgument('cloud_mode', default_value='off', choices=('off', 'wrist', 'dual', 'multi'),
-                              description='3D STL detection instead of green/depth, opt in with perception:=true'),
+                              description='3D STL detection, optionally with green_screen:=true'),
         DeclareLaunchArgument('front_calibration', default_value='',
                               description='validated calibrate_front JSON required for dual mode'),
         DeclareLaunchArgument('green_screen', default_value='false', choices=('true', 'false'),
-                              description='with perception: use aligned RGB and depth for separate '
-                                          'non-green objects on a green cloth'),
+                              description='Use aligned RGB to exclude green cloth, including in CAD views'),
+        DeclareLaunchArgument('cad_local_floor', default_value=LaunchConfiguration('green_screen'),
+                              choices=('true', 'false'),
+                              description='Measure CAD scan heights above each local floor (defaults to green_screen)'),
         OpaqueFunction(function=start)])

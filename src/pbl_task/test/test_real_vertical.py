@@ -328,7 +328,9 @@ def test_all_catalog_shapes_fit_on_deck_and_tcp(code):
     pose = held.object.primitive_poses[0]
     assert pose.position.x == pytest.approx(.036-item.height/2)
     shape = held.object.primitives[0]
-    if item.shape == 'box':
+    if code == 'B4':
+        assert list(shape.dimensions) == [.070]*3
+    elif item.shape == 'box':
         assert list(shape.dimensions) == [item.height, item.along_closing, item.along_other]
     else:
         assert shape.type == SolidPrimitive.CYLINDER
@@ -685,7 +687,7 @@ def test_front90_launch_parameters_without_starting_node(mode, speed):
     params = context.launch_configurations
     assert params['mode'] == (mode or 'inspection_preview')
     scales = tuple(float(params[k]) for k in ('velocity_scaling', 'cartesian_scaling', 'inspection_scaling'))
-    assert scales == ((.15, .10, .08) if speed == 'fast' else (.10, .08, .05))
+    assert scales == ((.15, .10, .08) if speed == 'fast' else (.10, .08, .08))
     assert params['view_hold'] == '0.8'
     assert params['execute'] == 'false'
     assert params['target'] == 'C3' and params['inspection_pose'] == 'front90'

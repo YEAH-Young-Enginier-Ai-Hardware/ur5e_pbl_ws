@@ -1,5 +1,6 @@
 """Wrist and mast 3D viewer with optional operator controls supplied by pbl_task."""
 import argparse
+import json
 from collections import deque
 from datetime import datetime
 import math
@@ -14,12 +15,14 @@ import cv2
 import numpy as np
 from PIL import Image, ImageTk
 
-from .cad import MAX_SKEW, View, detect_cad
-from .catalog import CATALOG
-from .geometry import Estimate, Params, fuse
+from . import consensus, side_box, side_hex, supplement
+from .wrist_views import EXTRA, VIEW_RGB
+from .cad import MAX_SKEW, MIN_TOP_IOU, STL_TOLERANCE_MM, View, applied_scan_floor, detect_cad
+from .catalog import CATALOG, RESIDUAL_BOX
+from .geometry import Params, fuse
 from .scene_alignment import preview
 from .segmentation import Workspace
-from .silhouette import outline
+from .fragments import FRAGMENT_REASONS, end_faces, footprint, fragment_groups, from_messages
 
 TABLE = -.015
 REGION = Workspace(.46, .85, -.27, .27)
@@ -28,6 +31,10 @@ TASK = -1
 CLOSE = -2
 NAVY, PANEL, INK, DIM = '#101927', '#192638', '#EDF4FD', '#A7B9CC'
 CYAN, AMBER, OK, BAD = '#51D9FC', '#FFB458', '#62E5B2', '#FF927F'
+FIXED_ONLY_ID = len(VIEW_RGB)  # Local to the viewer, never part of the estimator cloud.
+BLEND = np.full((1 << (FIXED_ONLY_ID+1), 3), (235, 239, 245), np.uint8)
+for _i, _rgb in enumerate((*VIEW_RGB, 0xFFB341)):
+    BLEND[1 << _i] = (_rgb >> 16, (_rgb >> 8) & 255, _rgb & 255)
 
 
 def capture():
@@ -110,10 +117,8 @@ def capture():
 
 def read_pair(path):
     with np.load(path, allow_pickle=False) as s:
-        def view(prefix):
-            return View(*(s[prefix+k] for k in ('depth', 'intrinsics', 'rotation', 'translation')))
-        front = view('front_') if 'front_depth' in s else None
-        return view(''), front, int(s.get('stamp', s.get('stamps', [0])[0]*1e9))
+        front = View.from_snapshot(s, 'front_') if 'front_depth' in s else None
+        return View.from_snapshot(s), front, int(s.get('stamp', s.get('stamps', [0])[0]*1e9))
 
 
 def wrist_tilt(rotation):
@@ -121,7 +126,7 @@ def wrist_tilt(rotation):
     return np.degrees(np.arccos(np.clip(-rotation[2, 2], -1., 1.)))
 
 
-def analyse(wrist, front, calibration, *, close=False):
+def analyse(wrist, front, calibration, *, close=False, top_only=False, reference=None):
     views = [None, front] if front is not None else [None]
     note = '기존 TF 기준 · 고정 카메라 보정 파일 없음' if front is not None else '손목 카메라 저장본'
     if front is not None and calibration and calibration.exists():
@@ -138,7 +143,7 @@ def analyse(wrist, front, calibration, *, close=False):
     for other in views:
         debug = {}
         try:
-            options = dict(close=True) if close else {}
+            options = dict(close=True, top_only=top_only, reference=reference) if close else {}
             objects = detect_cad(wrist, Params(table_z=TABLE, min_top_area=.0011), REGION, other, debug, **options)
             modes.append((objects, debug['cloud']*1000, debug['view_ids'], ''))
         except ValueError as error:
@@ -148,13 +153,7 @@ def analyse(wrist, front, calibration, *, close=False):
 
 def task_scene(objects, cloud):
     """Use the estimator's decisions and its matching cloud, without a second detection."""
-    estimates = []
-    for obj in objects.objects:
-        p, q = obj.pose.position, obj.pose.orientation
-        estimates.append(Estimate(
-            shape=obj.shape, box=(0., 0., 0., 0.), ok=obj.accepted, reason=obj.reason,
-            code=obj.code, center=np.array([p.x, p.y, p.z]), yaw=2*math.atan2(q.z, q.w),
-            length=obj.length, width=obj.width, height=obj.height, num_points=obj.num_points))
+    estimates = from_messages(objects.objects)
     # Layout of cad_runtime.cloud_message. Never draw a cloud from a previous scan.
     if (cloud is None or cloud.header != objects.header or cloud.header.frame_id != 'world'
             or cloud.is_bigendian or cloud.point_step != 16 or cloud.height != 1
@@ -163,8 +162,16 @@ def task_scene(objects, cloud):
         return estimates, np.empty((0, 3)), np.empty(0), '같은 시각의 점군 없음 · 판정만 표시합니다.'
     data = np.frombuffer(cloud.data, dtype='<f4').reshape(-1, 4)
     rgb = data.view('<u4')[:, 3]
-    ids = np.select([rgb == 0xFFB341, rgb == 0xB19CFF, rgb == 0x45E698], [1, 2, 3], default=0)
+    ids = np.select([rgb == v for v in VIEW_RGB[1:]], range(1, len(VIEW_RGB)), default=0)
     return estimates, data[:, :3]*1000, ids, ''
+
+
+def with_front_preview(scene, points_mm):
+    objects, cloud, ids, warning = scene
+    if points_mm is None or not len(points_mm) or not len(cloud):
+        return scene
+    return (objects, np.vstack((cloud, points_mm)), np.r_[ids, np.full(len(points_mm), FIXED_ONLY_ID)],
+            warning)
 
 
 def attach_metrics(objects, entries):
@@ -173,6 +180,12 @@ def attach_metrics(objects, entries):
             e.cad = [SimpleNamespace(**entry['fit'])]
         if entry['close']:
             e.close = entry['close']
+        if entry.get('floor'):
+            e.floor_info = entry['floor']
+        if entry.get('extra'):
+            e.extra = entry['extra']
+        if entry.get('consensus'):
+            e.consensus = entry['consensus']
 
 
 def close_scene(scan, scene, entries):
@@ -190,6 +203,10 @@ def close_scene(scan, scene, entries):
 def close_detail(scan, obj):
     """Use actual measurements. Do not infer direction from an unsigned STL residual."""
     info = getattr(obj, 'close', {})
+    if info.get('method') == 'top_iou':
+        mode = '선택한 스캔 대상 · 파지 자세 유지' if info['targeted'] else '정지 미리보기 · 파지 없음'
+        return (f"{obj.code}   윗면 겹침률 {info['top_iou'][obj.code]:.1%}    |    "
+                f"기준 ≥ {MIN_TOP_IOU:.0%}    |    {mode}")
     lines = []
     if scan is not None:
         dx, dy, dz = (obj.center-scan.center)*1000
@@ -214,23 +231,32 @@ def close_detail(scan, obj):
         if info['raw'] and getattr(obj, 'cad', None):
             raw, fit = info['raw'], obj.cad[0]
             lines.append(f"STL 오차 {raw['median']:.2f} → {fit.median:.2f} mm     |     "
-                         f"3 mm 이내 {raw['inliers']:.1%} → {fit.inliers:.1%}     |     "
-                         f"4 mm 이내 {min(fit.per_view):.1%}")
+                         f"전체 {STL_TOLERANCE_MM:g} mm 이내 {raw['inliers']:.1%} → {fit.inliers:.1%}     |     "
+                         f"시점별 최저 {min(fit.per_view):.1%}")
     return '\n'.join(lines)
 
 
 def reason(e):
+    if getattr(e, 'shape', '') == RESIDUAL_BOX:
+        source = {'raised green surface': '초록 경계', '근접 주변 장애물': '근접'}.get(e.reason, '측면')
+        return f'{source} 잔여 {e.num_points}점 · 충돌 검사 유지'
     if e.ok:
+        if getattr(e, 'close', {}).get('method') in ('top', 'top_iou'):
+            return '근접 윗면 일치'
+        if getattr(e, 'consensus', {}).get('anchor') == 480:
+            if e.consensus.get('surface_views'):
+                return '480 mm 외곽 + 정면 표면 확인'
+            return '480 mm + 정면 교차 검증 통과'
         return '형상 통과'
     if e.reason == 'poor 3D surface agreement' and getattr(e, 'cad', None):
         f = e.cad[0]
         problems = []
-        if f.median > 3.:
-            problems.append('거리 초과')
+        if f.median > STL_TOLERANCE_MM:
+            problems.append(f'중앙값 {STL_TOLERANCE_MM:g} mm 초과')
         if f.inliers < .65:
-            problems.append('3 mm 비율 미달')
+            problems.append(f'전체 {STL_TOLERANCE_MM:g} mm 비율 미달')
         if min(f.per_view) < .70:
-            problems.append('4 mm 비율 미달')
+            problems.append(f'시점별 {STL_TOLERANCE_MM:g} mm 비율 미달')
         if f.score > 4.5:
             problems.append('점수 초과')
         return ' · '.join(problems) or '표면 불일치'
@@ -238,11 +264,20 @@ def reason(e):
 
 
 def translate_reason(text):
-    return {'inconsistent multi-view top': '측면과 수직 윗면이 일치하지 않습니다.',
+    return {consensus.CONFLICT: '시점 간 판정 불일치',
+            side_hex.CONFIRMED: '누운 육각기둥 · 양쪽 경사면 확인 · 파지 보류',
+            side_hex.UNCERTAIN: '누움 의심 · 다각도 재확인 필요 · 파지 보류',
+            side_box.CONFIRMED: '누운 직육면체 · 파지 보류',
+            side_box.UNCERTAIN: '직육면체 누움 의심 · 파지 보류',
+            side_box.AMBIGUOUS: '자세 불명 · 점수 차 0.55 미만 · 파지 보류',
+            'inconsistent multi-view top': '측면과 수직 윗면이 일치하지 않습니다.',
             'outside 425 mm scan region': '425 mm 공통 촬영 영역 밖',
             'inconsistent fixed surface': '고정 카메라와 STL 표면 불일치',
+            supplement.DISAGREEMENT: '추가 시점에서 STL 또는 윗면 높이 불일치',
+            supplement.MISSING: '정면 30° 윗면 관측 부족',
             'unstable vertical fragment': '수직 촬영 간 깊이 불안정 · 주변 파지 제외',
             'unconfirmed side surface': '측면만 관측 · 장애물로 유지',
+            'raised green surface': '높이 있는 초록 영역 · 장애물로 유지',
             'insufficient close top agreement': '근접 윗면 겹침률 또는 후보 간 차이 부족',
             'poor 3D surface agreement': '3D 표면 일치도 부족',
             'insufficient local floor coverage': '주변 바닥을 8방향에서 확인할 수 없습니다.',
@@ -258,6 +293,35 @@ def translate_reason(text):
             'insufficient 3D top support or merged objects': '윗면 부족 또는 물체 겹침',
             'no catalog height within 10 mm': '일치하는 높이 없음',
             'ambiguous 3D fit': '1·2순위 차이 부족'}.get(text, text)
+
+
+def part_pixels(objects, cloud):
+    """Display-only XY crop, with the original object indices and cloud untouched."""
+    keep = np.zeros(len(cloud), dtype=bool)
+    for obj in objects:
+        if obj.code not in CATALOG:
+            continue
+        hull = footprint(obj)[0][:, 0, :]
+        xy = cloud[:, :2]
+        idx = np.flatnonzero(((xy >= hull.min(axis=0)) & (xy <= hull.max(axis=0))).all(axis=1))
+        if not len(idx):
+            continue
+        # footprint() returns a counter-clockwise convex hull in world XY.
+        x, y = xy[idx].T
+        inside = np.ones(len(idx), dtype=bool)
+        for (a, b), (dx, dy) in zip(hull, np.roll(hull, -1, axis=0)-hull):
+            inside &= dx*(y-b) >= dy*(x-a)
+        keep[idx[inside]] = True
+    return keep
+
+
+def display_rows(objects, groups, expanded):
+    """Keep original IDs even when raw fragments are interleaved with parts."""
+    hidden = set() if expanded else {i for ids in groups.values() for i in ids}
+    rows = [i for i in range(len(objects)) if i not in hidden]
+    if not expanded and None in groups:
+        rows.append(None)
+    return rows
 
 
 def label(parent, text, size=11, color=INK, bold=False, **kw):
@@ -279,7 +343,9 @@ class Viewer:
         self.queue = Queue()
         self.modes, self.mode, self.selected = [], 2, None
         self.operator = operator
+        self.parts_mask = None
         self.current = self.task = self.pair = None
+        self.groups, self.rows, self.expanded = {}, [], False
         self.on_change = None
         self.busy = False
         self.az, self.el, self.zoom = .49, .88, 1.
@@ -326,8 +392,16 @@ class Viewer:
         self.fixed_button = button(toolbar, '고정만', self.toggle_fixed)
         self.fixed_button.pack(side='right', padx=(4, 0))
         self.fixed_button.config(state='disabled')
+        self.fragments_button = button(toolbar, '조각 펼치기', self.toggle_fragments)
+        self.fragments_button.pack(side='right', padx=(4, 0))
+        self.fragments_button.config(state='disabled')
+        if operator:
+            self.parts_button = button(toolbar, '물체만', self.toggle_parts)
+            self.parts_button.pack(side='right', padx=(4, 0))
+            self.parts_button.config(state='disabled')
         self.note = label(root, '비교 촬영은 보기 전용입니다. 실물 스캔은 오른쪽 작업 메뉴에서 시작합니다.'
                           if operator else '', 10, DIM)
+        self.note.bind('<Button-1>', self.toggle_note)
         self.note.pack(fill='x', padx=22, pady=(4, 10))
         body = tk.Frame(root, bg=NAVY)
         self.body = body
@@ -374,7 +448,8 @@ class Viewer:
         def worker():
             try:
                 w, f, stamp = read_pair(self.args.snapshot) if self.args.snapshot else capture()
-                close = False
+                close = top_only = False
+                reference = None
                 if self.args.snapshot:
                     with np.load(self.args.snapshot, allow_pickle=False) as s:
                         if str(s.get('stage', '')) == 'finish':
@@ -385,9 +460,13 @@ class Viewer:
                             modes, _ = analyse(w, None, None)
                             problem = debug.get('registration_error', '')
                             warning = '정합 보류 · '+problem if problem else ''
-                            modes.append((objects, debug['cloud']*1000, debug['view_ids'], warning))
+                            scene = objects, debug['cloud']*1000, debug['view_ids'], warning
+                            modes.append(with_front_preview(scene, debug.get('front_unshared', np.empty((0, 3)))*1000))
                             note = ('보정 전 원본 점군 · 수직 / 좌 / 우' if problem
                                     else '저장된 다각도 복원 · 수직 / 좌 / 우')
+                            for key in s.get('stages', ()):
+                                if key in EXTRA:
+                                    note += ' / ' + EXTRA[key].label
                             if 'front_status' in debug:
                                 note += ' · '+debug['front_status']
                             self.queue.put((modes, note, stamp, wrist_tilt(w.rotation)))
@@ -395,7 +474,12 @@ class Viewer:
                         close = getattr(self.args, 'close', None)
                         if close is None:
                             close = bool(s.get('close', False))
-                self.queue.put((*analyse(w, f, self.args.preview, close=close), stamp, wrist_tilt(w.rotation)))
+                        top_only = close and bool(s.get('top_only', False))
+                        if top_only and 'top_reference' in s:
+                            reference = json.loads(str(s['top_reference']))
+                self.queue.put((*analyse(w, f, self.args.preview, close=close, top_only=top_only,
+                                         reference=reference),
+                                stamp, wrist_tilt(w.rotation)))
             except Exception as exc:
                 self.queue.put(exc)
 
@@ -423,7 +507,11 @@ class Viewer:
         self.select(min(max(0, self.mode), len(self.modes)-1))
 
     def clear_task(self):
+        self.parts_mask = None
+        self.parts_button.config(state='disabled', text='물체만')
         self.current = self.task = self.pair = self.selected = None
+        self.groups, self.rows, self.expanded = {}, [], False
+        self.fragments_button.config(state='disabled', text='조각 펼치기')
         self.modes = []
         self.mode, self.zoom = TASK, 1.
         self.task_tab.config(text='작업 결과')
@@ -474,11 +562,23 @@ class Viewer:
             note, source, stamp, tilt = self.comparison
         else:
             return
-        self.note.config(text=note, fg=(BAD if self.close_problem else OK) if mode == CLOSE else DIM)
+        self.full_note = note
+        self.short_note = note
+        if self.args.snapshot and ' · 고정 융합 ' in note:
+            self.short_note = note.split(' · 중앙값 ')[0] + '   ▾ 상세'
+        self.note.config(text=self.short_note, cursor='hand2' if self.short_note != note else '',
+                         wraplength=0, fg=(BAD if self.close_problem else OK) if mode == CLOSE else DIM)
         clock = datetime.fromtimestamp(stamp/1e9).strftime('%H:%M:%S') if stamp else ''
         angle = f'손목 카메라 기울기 {tilt:.1f}°   ·   ' if tilt is not None else ''
         self.stamp.config(text=f'{angle}{source} {clock}')
         self.mode, self.selected, self.zoom = mode, None, 1.
+        self.parts_mask = None
+        if self.operator:
+            self.parts_button.config(text='물체만', state='normal' if mode in (TASK, CLOSE)
+                                     and any(e.code in CATALOG for e in self.current[0]) else 'disabled')
+        self.expanded = False
+        self.groups = ({} if mode == CLOSE or any(hasattr(e, 'close') for e in self.current[0])
+                       else fragment_groups(self.current[0]))
         self.list.yview_moveto(0.)
         detail = ''
         if mode == CLOSE:
@@ -508,46 +608,169 @@ class Viewer:
             self.scroll_to_selection()
         self.draw()
         error = self.current[3]
-        hint = ('표면 기준   중앙값 ≤ 3 mm   ·   3 mm 이내 ≥ 65%   ·   4 mm 이내 ≥ 70%   |   드래그로 회전 · 휠로 확대'
+        hint = (f'STL 중앙값 ≤ {STL_TOLERANCE_MM:g} mm   ·   {STL_TOLERANCE_MM:g} mm 이내   전체 ≥ 65%   ·   각 시점 ≥ 70%   |   드래그로 회전 · 휠로 확대'
                 if detail else '드래그로 회전   ·   휠로 확대   ·   후보 클릭으로 확대 및 해제   ·   '
                 '비교 촬영과 화면 회전은 실물 제어에 반영되지 않습니다.')
+        if any(getattr(e, 'close', {}).get('method') == 'top_iou' for e in self.current[0]):
+            hint = f'윗면 겹침률 ≥ {MIN_TOP_IOU:.0%}   ·   RGB 윤곽 비교   |   파지 경로와 간섭은 별도 검사'
         self.message.config(text=error or hint, fg=BAD if error else DIM)
 
+    def toggle_parts(self):
+        if self.current is None or self.mode not in (TASK, CLOSE):
+            return
+        if self.parts_mask is not None:
+            self.select(self.mode)
+            return
+        self.parts_mask = part_pixels(*self.current[:2])
+        self.parts_button.config(text='원본 보기')
+        self.fixed_only = False
+        self.expanded = True
+        if self.selected is not None and self.current[0][self.selected].code not in CATALOG:
+            self.selected, self.zoom = None, 1.
+        self.detail.pack_forget()
+        self.cards()
+        self.list.yview_moveto(0.)
+        self.draw()
+
+    def toggle_fragments(self):
+        if not self.groups:
+            return
+        self.expanded = not self.expanded
+        self.selected, self.zoom = None, 1.
+        self.detail.pack_forget()
+        self.cards()
+        self.list.yview_moveto(0.)
+        self.draw()
+
+    def toggle_note(self, event=None):
+        if self.current is None or self.short_note == self.full_note:
+            return
+        expand = self.note['text'] == self.short_note
+        self.note.config(text=self.full_note if expand else self.short_note,
+                         wraplength=self.body.winfo_width() if expand else 0, justify='left')
+
+    @property
+    def row_height(self):
+        return 110 if self.groups and not self.expanded else 123
+
     def scroll_to_selection(self, event=None):
-        if self.selected is not None:
-            count = len(self.current[0])
-            self.list.configure(scrollregion=(0, 0, 355, max(self.list.winfo_height(), count*123)))
-            self.list.yview_moveto(self.selected/count)
+        height = self.row_height
+        total = len(self.rows)*height - (height-82 if self.rows and self.rows[-1] is None else 0)
+        self.list.configure(scrollregion=(0, 0, 355, max(total, self.list.winfo_height())))
+        if self.selected is not None and self.selected in self.rows:
+            y = self.rows.index(self.selected)*height
+            top = self.list.canvasy(0)
+            if y < top or y+height > top+self.list.winfo_height():
+                self.list.yview_moveto(y/total)
 
     def cards(self):
         c = self.list
         c.delete('all')
         objects = self.current[0]
-        self.count.config(text=f'인식 {sum(e.ok for e in objects)}개   /   후보 {len(objects)}개')
-        for i, e in enumerate(objects):
-            y = 123*i
-            color = OK if e.ok else BAD
-            c.create_rectangle(1, y+1, 352, y+116, fill=PANEL, outline=CYAN if i == self.selected else PANEL)
+        self.rows = display_rows(objects, self.groups, self.expanded)
+        self.fragments_button.config(state='normal' if self.groups else 'disabled',
+                                     text='조각 묶기' if self.expanded else '조각 펼치기')
+        lying = sum(e.reason in (side_hex.CONFIRMED, side_box.CONFIRMED) for e in objects)
+        note = f'  ·  누움 {lying}개' if lying else ''
+        parts = sum(bool(e.code) for e in objects)
+        cells = sum(e.shape == RESIDUAL_BOX for e in objects)
+        unknown = len(objects)-parts-cells
+        other = f'  ·  미분류 {unknown}' if unknown else ''
+        if self.groups and not self.expanded:
+            attached = sum(objects[j].shape != RESIDUAL_BOX for key, ids in self.groups.items()
+                           if key is not None for j in ids)
+            other = f'  ·  주변 조각 {attached}  ·  별도 {unknown-attached}'
+        if cells:
+            other += f'  ·  잔여 {cells}칸'
+        self.count.config(text=f'통과 {sum(e.ok for e in objects)} / 후보 {parts}{note}{other}', wraplength=360)
+        if getattr(self, 'parts_mask', None) is not None:
+            self.rows = [i for i, obj in enumerate(objects) if obj.code in CATALOG]
+            self.fragments_button.config(state='disabled')
+            self.count.config(text=f'물체만 {len(self.rows)}개 · 미분류 {len(objects)-len(self.rows)}개 숨김')
+        for row, i in enumerate(self.rows):
+            y = self.row_height*row
+            if i is None:
+                ids = self.groups[None]
+                green = sum(objects[j].reason == 'raised green surface' for j in ids)
+                c.create_rectangle(1, y+1, 352, y+78, fill=PANEL, outline=PANEL)
+                c.create_text(12, y+18, text=f'○  별도 미분류 {len(ids)}개', fill=AMBER,
+                              anchor='w', font=('Noto Sans CJK KR', 10, 'bold'))
+                c.create_text(335, y+18, text='펼치기  ›', fill=CYAN, anchor='e')
+                c.create_text(12, y+42, text=f'초록 영역 {green}개  ·  측면 {len(ids)-green}개',
+                              fill=INK, anchor='w')
+                c.create_text(12, y+62, text='물체에 포함되지 않은 조각은 충돌 검사에 남습니다.', fill=DIM,
+                              anchor='w', font=('Noto Sans CJK KR', 9))
+                continue
+            e = objects[i]
+            side = e.shape == side_hex.SHAPE or e.shape in side_box.SHAPES or e.reason == side_box.AMBIGUOUS
+            color = AMBER if side else OK if e.ok else BAD
+            c.create_rectangle(1, y+1, 352, y+self.row_height-7, fill=PANEL,
+                               outline=CYAN if i == self.selected else PANEL)
             def line(x, dy, text, fg=INK, size=10, weight='normal'):
-                c.create_text(x, y+dy, text=text, fill=fg, anchor='w', font=('Noto Sans CJK KR', size, weight))
-            line(12, 20, f'{i+1:02}    {e.code or "미분류"}', INK, 12, 'bold')
-            line(272, 20, '통과' if e.ok else '제외', color, 11, 'bold')
+                c.create_text(x, y+dy*self.row_height/123, text=text, fill=fg, anchor='w',
+                              font=('Noto Sans CJK KR', size, weight))
+            pose = ''
+            if e.reason == side_box.AMBIGUOUS:
+                pose = ' 불명'
+            elif e.shape in side_box.SHAPES:
+                pose = ' 누움' if e.reason == side_box.CONFIRMED else ' 누움?'
+            elif e.shape == 'box' and e.code and getattr(e, 'cad', None):
+                pose = ' 모든 면' if e.code in side_box.ANY_FACE else (' 세움' if e.ok else ' 세움?')
+            label = '잔여 장애물' if e.shape == RESIDUAL_BOX else e.code or '미분류'
+            line(12, 20, f'{i+1:02}  {label}{pose}', INK, 11, 'bold')
+            info = applied_scan_floor(e)
+            if info:
+                line(118, 20, f"바닥 {info['offset_mm']:+.2f} mm", DIM, 9)
+            line(272, 20, '보류' if side else '통과' if e.ok else '제외', color, 11, 'bold')
+            if getattr(e, 'close', {}).get('method') == 'top_iou':
+                line(12, 46, f"윗면 겹침률   {e.close['top_iou'][e.code]:.1%}", DIM)
+                line(12, 70, f'통과 기준   {MIN_TOP_IOU:.0%} 이상')
+                line(12, 96, reason(e), color, 9)
+                continue
             line(12, 46, f'치수   {e.length*1000:.1f} × {e.width*1000:.1f} × {e.height*1000:.1f} mm', DIM)
-            if getattr(e, 'cad', None):
+            if i in self.groups and not self.expanded:
+                n_cells = sum(objects[j].shape == RESIDUAL_BOX for j in self.groups[i])
+                nearby = f'잔여 {n_cells}칸' if n_cells == len(self.groups[i]) else f'주변 {len(self.groups[i])}개'
+                line(263, 46, nearby, CYAN, 9)
+            if e.shape == side_hex.SHAPE:
+                line(12, 70, f'기둥 축 {math.degrees(e.yaw):+.1f}°   ·   월드 X 기준')
+            elif getattr(e, 'cad', None):
                 f = e.cad[0]
-                line(12, 70, f'거리 중앙값 {f.median:.2f} mm   ·   3 mm 내 {f.inliers:.2%}')
+                upper = getattr(e, 'consensus', {}).get('upper_fraction')
+                if upper is None:
+                    line(12, 70, f'거리 중앙값 {f.median:.2f} mm   ·   {STL_TOLERANCE_MM:g} mm 내 {f.inliers:.2%}')
+                else:
+                    line(12, 70, f'STL {STL_TOLERANCE_MM:g} mm 내   전체 {f.inliers:.1%}   ·   상부 {upper:.1%}', size=9)
             else:
                 cx, cy, cz = e.center * 1000
                 line(12, 70, f'윗면 중심   X {cx:.0f}   Y {cy:.0f}   Z {cz:.0f} mm')
-            line(12, 96, reason(e), color, 9)
-        c.config(scrollregion=(0, 0, 355, max(c.winfo_height(), len(objects)*123)))
+            detail = reason(e)
+            if e.shape in side_box.SHAPES and e.reason != side_box.AMBIGUOUS:
+                detail += f' · 기준 높이 {side_box.dimensions(e.code, e.shape)[2]*1000:.0f} mm'
+            line(12, 96, detail, color, 9)
+        self.scroll_to_selection()
 
     def focus_item(self, event):
-        i = int(self.list.canvasy(event.y)//123)
-        if self.current is None or not 0 <= i < len(self.current[0]):
+        row = int(self.list.canvasy(event.y)//self.row_height)
+        if self.current is None or not 0 <= row < len(self.rows):
+            return
+        i = self.rows[row]
+        if i is None:
+            self.toggle_fragments()
+            self.list.yview_moveto(self.groups[None][0]/len(self.rows))
             return
         self.selected = None if i == self.selected else i
         self.zoom = 1. if self.selected is None else 2.7
+        if self.mode != CLOSE:
+            details = supplement.summary(self.current[0][i]) if self.selected is not None else ''
+            if self.selected is not None and i in self.groups and not self.expanded:
+                numbers = ', '.join(f'{j+1:02d}' for j in self.groups[i])
+                details = f'주변 [{numbers}]  ·  표시만 묶음  ·  충돌 검사 유지' + ('\n'+details if details else '')
+            if details:
+                self.detail.config(text=details, wraplength=max(400, self.body.winfo_width()-28))
+                self.detail.pack(before=self.body, fill='x', padx=22, pady=(0, 10))
+            elif not any(hasattr(e, 'close') for e in self.current[0]):
+                self.detail.pack_forget()
         self.cards()
         self.draw()
 
@@ -567,6 +790,8 @@ class Viewer:
     def angle(self, a, e):
         self.az, self.el, self.selected, self.zoom = a, e, None, 1.
         if self.current is not None:
+            if self.groups:
+                self.detail.pack_forget()
             self.cards()
         self.draw()
 
@@ -580,7 +805,7 @@ class Viewer:
         w, h = c.winfo_width(), c.winfo_height()
         if w < 80 or h < 100:
             return
-        available = self.current is not None and np.any(self.current[2] == 3)
+        available = self.current is not None and self.parts_mask is None and np.isin(self.current[2], (3, FIXED_ONLY_ID)).any()
         if not available:
             self.fixed_only = False
         self.fixed_button.config(state='normal' if available else 'disabled',
@@ -589,8 +814,10 @@ class Viewer:
             c.create_text(w/2, h/2, text='인식 결과를 기다리고 있습니다', fill=DIM, font=('Noto Sans CJK KR', 13))
             return
         objects, cloud, ids, _ = self.current
-        if self.fixed_only:
-            cloud, ids = cloud[ids == 3], ids[ids == 3]
+        visible = np.isin(ids, (3, FIXED_ONLY_ID)) if self.fixed_only else ids != FIXED_ONLY_ID
+        if self.parts_mask is not None:
+            visible &= self.parts_mask
+        cloud, ids = cloud[visible], ids[visible]
         a, b = self.az, self.el
         ca, sa, cb, sb = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
         basis = np.array([[sa, -ca, 0], [-ca*sb, -sa*sb, -cb]])
@@ -620,19 +847,12 @@ class Viewer:
             layer[iy[sub], ix[sub]] = 1 << j
             channels |= cv2.dilate(layer, np.ones((2, 2), np.uint8))
         mask = channels != 0
-        image[mask] = np.array([[0,0,0], [51,183,221], [252,161,66], [235,239,245],
-                                [177,156,255], [235,239,245], [235,239,245], [235,239,245],
-                                [69,230,152], *([[235,239,245]]*7)],
-                               np.uint8)[channels[mask]]
+        image[mask] = BLEND[channels[mask]]
         tags = []
         for i, e in enumerate([] if self.fixed_only else objects):
             if e.code in CATALOG:
-                xy = outline(e.code)*1000 @ np.array([[math.cos(e.yaw), math.sin(e.yaw)],
-                                                     [-math.sin(e.yaw), math.cos(e.yaw)]]) + e.center[:2]*1000
-                z = base+CATALOG[e.code].height*1000
-                top = project(np.c_[xy, np.full(len(xy), z)])
-                bottom = project(np.c_[xy, np.full(len(xy), base)])
-                col = (98,229,178) if e.ok else (255,146,127)
+                bottom, top = map(project, end_faces(e))
+                col = (255,180,88) if e.shape in (*side_box.SHAPES, side_hex.SHAPE) else (98,229,178) if e.ok else (255,146,127)
                 cv2.polylines(image, [bottom, top], True, col, 1, cv2.LINE_AA)
                 for k in range(0, len(top), 6 if len(top)>6 else 1):
                     cv2.line(image, top[k], bottom[k], col, 1, cv2.LINE_AA)
@@ -646,7 +866,12 @@ class Viewer:
                 continue
             if not (0 <= x < w and 0 <= y < h):
                 continue
-            color = OK if e.ok else BAD
+            if i not in self.rows:
+                if self.parts_mask is None and i in self.groups.get(None, ()):
+                    cx, cy = project(e.center*1000)
+                    c.create_oval(cx-5, cy-5, cx+5, cy+5, outline=AMBER, width=2)
+                continue
+            color = AMBER if e.shape in (*side_box.SHAPES, side_hex.SHAPE) else OK if e.ok else BAD
             # Separate labels on adjacent fragments, with a leader to the original point.
             px, py = x, y
             x = int(np.clip(x, 35, w-35))
@@ -667,13 +892,20 @@ class Viewer:
             legend = [(12, '● 수직', CYAN), (77, '● 좌', AMBER), (132, '● 우', '#B19CFF'),
                       (187, '● 겹침', INK)]
         if self.fixed_only:
-            legend = [(12, '● 고정 카메라 · 융합된 점만', '#45E698')]
+            legend = [(12, f'● 융합 {np.sum(ids == 3):,}점', '#45E698'),
+                      (155, f'● 미융합 {np.sum(ids == FIXED_ONLY_ID):,}점 · 표시 전용', AMBER)]
         elif np.any(ids == 3):
             legend.append((252, '● 고정', '#45E698'))
+        for view in EXTRA.values():
+            if np.any(ids == view.cloud_id):
+                legend.append((legend[-1][0]+65, '● '+view.label.removeprefix('정면 '),
+                               f'#{VIEW_RGB[view.cloud_id]:06X}'))
         for x, txt, col in legend if np.any(ids) else legend[:1]:
             c.create_text(x, 21, anchor='w', text=txt, fill=col, font=('Noto Sans CJK KR', 10))
         c.create_text(w-16, 21, anchor='e', text=f'{len(ids):,} 점    /    격자 50 mm', fill=DIM)
         c.create_text(16, h-18, anchor='w', text='공급 영역   X 480 – 830    Y −250 – 250 mm', fill=DIM)
+        if self.parts_mask is not None:
+            c.create_text(w-12, h-18, anchor='e', text='보기 전용 · 실물 충돌 검사 유지', fill=AMBER)
 
 
 def main():

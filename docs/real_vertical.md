@@ -197,7 +197,7 @@ ros2 launch pbl_task real_vertical.launch.py \
 ### 시뮬레이션과 같은 90° 밑면 자세 점검
 
 전용 런치 `real_front90.launch.py`는 `real_vertical.launch.py`에 C3, `vertical_x340`, `front90`, 한 방향 검사를 전달한다. 기본은 무동작 점검이다. `load`에서는 고정 카메라 촬영 후 미확인(?)으로 1층에 한 개만 적재하도록 설정한다. 실물의 기본 관절 범위는 `real_pick.py`에서 관리하며 시뮬용 `pick_demo.py` 설정과 독립적이다.
-정면검사 왕복 속도는 `inspection_scaling`으로 지정한다. 기본값은 0.05이고 상한은 0.08이다. 직선 이동 및 운반 배율 중 더 낮은 값도 적용한다. 가속도 배율은 최대 0.05다. 전용 런치의 촬영 대기 `view_hold`는 기본 0.8초이며 기존 2초는 `view_hold:=2.0`으로 선택할 수 있다. 실제 이동 전 `ros2 launch pbl_task real_front90.launch.py mode:=inspection_path_preview inspection_scaling:=0.08`로 빈 그리퍼 경로와 계획 시간을 확인한다.
+정면검사 왕복 속도는 `inspection_scaling`으로 지정한다. 기본값과 상한은 0.08이다. 직선 이동 및 운반 배율 중 더 낮은 값도 적용한다. 가속도 배율은 최대 0.05다. 전용 런치의 촬영 대기 `view_hold`는 기본 0.8초이며 기존 2초는 `view_hold:=2.0`으로 선택할 수 있다. 실제 이동 전 `ros2 launch pbl_task real_front90.launch.py mode:=inspection_path_preview inspection_scaling:=0.08`로 빈 그리퍼 경로와 계획 시간을 확인한다.
 
 
 `front90`은 J4를 시뮬레이션과 같은 음수 각도로 계산한다. 진입 시 J4가 감소하고 복귀 시 증가하는지 두 경로의 계획 지점에서 확인한다. 반대 방향으로 꺾이거나 실물 관절 범위를 벗어나면 검사 이동을 시작하지 않는다.

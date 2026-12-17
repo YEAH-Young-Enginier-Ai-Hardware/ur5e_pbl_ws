@@ -1,0 +1,5 @@
+# The selected, accepted scan object in world coordinates.
+pbl_interfaces/DetectedObject target
+---
+bool success
+string message

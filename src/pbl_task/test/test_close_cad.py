@@ -52,7 +52,7 @@ def make_node():
 def test_missing_close_estimator_stops_before_approach():
     n = make_node()
     n.create_client.return_value.wait_for_service.return_value = False
-    with pytest.raises(pd.Failure, match='detect_close'):
+    with pytest.raises(pd.Failure, match='verify_top'):
         n.observe_close(NS(obj=part()))
     n.move_for_close.assert_not_called()
     n.destroy_client.assert_called_once()
@@ -70,7 +70,8 @@ def test_close_report_before_planning_even_on_rejection(failure):
 
     def wait(*args):
         n.on_objects(DetectedObjectArray(header=header, objects=[close]))
-        payload = dict(report='3D cad_wrist', entries=[dict(entry(), accepted=close.accepted)],
+        info = dict(method='top_iou', targeted=True, top_iou={'C4': .93})
+        payload = dict(report='3D cad_wrist', entries=[dict(entry(), close=info, accepted=close.accepted)],
                        oldest_ns=stamp.nanoseconds-(1500000000 if failure == 'mixed_frames' else 300000000),
                        stamp_ns=stamp.nanoseconds+int(failure == 'mismatch'))
         return NS(success=True, message=json.dumps(payload))
@@ -86,10 +87,10 @@ def test_close_report_before_planning_even_on_rejection(failure):
         else:
             n.report_close.assert_not_called()
     else:
-        n.plan_grasp.return_value = (NS(obj=close), '')
-        assert n.refine_grasp(grasp, [scan]).obj is close
+        n.plan_grasp.return_value = (NS(obj=scan), '')
+        assert n.refine_grasp(grasp, [scan]).obj is scan
         n.report_close.assert_called_once_with([close], 0, '')
-        assert n.plan_grasp.call_args.args[0] is close
+        assert n.plan_grasp.call_args.args[0] is scan
     n.destroy_client.assert_called_once()
 
 
@@ -104,10 +105,10 @@ def test_positive_floor_preserves_tip_clearance_for_selected_object_only():
         minimum = plan.call_args.kwargs['minimum_tcp_z']
         assert minimum-ba_tip.TIP_SWEEP == pytest.approx(-.015+.00381+.010)
         n.plan_grasp(part(.7), [])
-        assert plan.call_args.kwargs['minimum_tcp_z'] == -float('inf')
+        assert plan.call_args.kwargs['minimum_tcp_z'] == pytest.approx(ba_tip.min_tcp_z(-.015))
 
 
-def test_h2_grasp_uses_refit_pose_only_after_height_and_xy_checks():
+def test_h2_legacy_refit_checks_height_but_cannot_replace_targeted_verification():
     n = make_node()
     n.detection_report += '\n3D 다각도 정합'
     scan = part(.775, code='H2', z=.0297)
@@ -120,11 +121,11 @@ def test_h2_grasp_uses_refit_pose_only_after_height_and_xy_checks():
                     close=dict(offset_mm=3.38, floor_mm=3.38, rim_error_mm=.5))
     n.close_entries = [evidence]
     n.detect_here = Mock(return_value=[close])
-    n.plan_grasp.return_value = (NS(obj=close), '')
-    assert n.refine_grasp(NS(obj=scan), [scan]).obj is close
-    assert n.plan_grasp.call_args.args[0] is close
+    assert close_match(scan, [close], [evidence], .020) == (0, '')
+    with pytest.raises(pd.Failure, match='버전 불일치'):
+        n.refine_grasp(NS(obj=scan), [scan])
     close.pose.position.z = .03847  # uncorrected 53.47 mm above the nominal table
     with pytest.raises(pd.Failure, match='높이'):
         n.refine_grasp(NS(obj=scan), [scan])
-    n.plan_grasp.assert_called_once()
+    n.plan_grasp.assert_not_called()
     n.pick.assert_not_called()

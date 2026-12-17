@@ -64,7 +64,8 @@ from moveit_msgs.msg import CollisionObject, PlanningScene
 from moveit_msgs.srv import ApplyPlanningScene
 from shape_msgs.msg import SolidPrimitive
 
-from pbl_perception.catalog import CATALOG
+from pbl_perception import side_box
+from pbl_perception.catalog import CATALOG, RESIDUAL_BOX
 
 from . import ba_tip, gripper
 from .packing import Placement
@@ -139,11 +140,34 @@ class RealPick(PickDemo):
     def grasp_tcp_z(self, code, top, width):
         return ba_tip.grasp_z(code, top, pd.TABLE_Z)
 
+    def grasp_geometry(self, obj):
+        width, yaw, period = super().grasp_geometry(obj)
+        if CATALOG[obj.code].shape == 'hex':
+            # Leave the detection in its original frame for outline and close-view checks.
+            return ba_tip.approach_span(obj), yaw + ba_tip.HEX_YAW_OFFSET, math.pi / 3
+        if obj.code in side_box.ANY_FACE:
+            return side_box.envelope(obj.code).width, yaw, period
+        return width, yaw, period
+
+    def item(self, grasp, label):
+        item = super().item(grasp, label)
+        if grasp.obj.code in side_box.ANY_FACE:
+            part = side_box.envelope(grasp.obj.code)
+            item.along_closing, item.along_other = part.width, part.length
+        if item.shape == 'hex':
+            # At release the corner diagonal runs along the jaw axis.
+            item.along_closing, item.along_other = item.along_other, item.along_closing
+        return item
+
     def plan_grasp(self, obj, objects, *, minimum_tcp_z=-math.inf):
         if obj.code not in CATALOG:
             return None, 'unknown B_A contact geometry'
-        if not (0 < obj.width <= ba_tip.MAX_OPENING - 2*pd.MIN_MARGIN
-                and 0 < obj.grasp_width <= ba_tip.MAX_OPENING - 2*pd.MIN_MARGIN):
+        if CATALOG[obj.code].shape == 'hex':
+            q = obj.pose.orientation
+            if not (obj.shape == 'hex' and obj.length > 0 and abs(math.hypot(q.z, q.w)-1.) < 1.e-5):
+                return None, 'invalid hexagonal prism dimensions or yaw'
+        if not all(0 < width <= ba_tip.MAX_OPENING - 2*pd.MIN_MARGIN
+                   for width in (obj.width, obj.grasp_width, ba_tip.approach_span(obj))):
             return None, 'insufficient clearance at the 89 mm B_A tip opening'
         return super().plan_grasp(obj, objects, minimum_tcp_z=minimum_tcp_z)
 
@@ -191,6 +215,17 @@ class RealPick(PickDemo):
         obj = grasp.obj
         top = np.array([obj.pose.position.x, obj.pose.position.y, obj.pose.position.z])
         seen = self.observe_close(grasp)
+        if any((entry.get('close') or {}).get('method') == 'top_iou'
+               for entry in (getattr(self, 'close_entries', None) or ())):
+            # The 2D comparison verifies identity only. The original scan
+            # supplies all grasp coordinates, dimensions and the closing yaw.
+            obstacles = [o for o, entry in zip(seen, self.close_entries, strict=True)
+                         if not entry.get('close')]
+            refined, reason = self.plan_grasp(obj, [*objects, *obstacles])
+            if refined is None:
+                raise Failure(f'{obj.code} 윗면 일치 · 파지 경로 보류 · {reason}')
+            self.get_logger().info(f'{obj.code} 윗면 일치 · 스캔 파지 위치와 방향 유지')
+            return refined
 
         def distance(o):
             return math.hypot(o.pose.position.x - top[0], o.pose.position.y - top[1])
@@ -211,9 +246,14 @@ class RealPick(PickDemo):
         self.get_logger().info(f'{new.code} from close above: moved {np.round(shift, 1).tolist()} mm (x, y, top z), '
                                f'yaw {turn:+.1f} deg, height {new.height * 1000:.0f} mm '
                                f'(scan {obj.height * 1000:.0f} mm)')
+        # A top-only verification updates just the selected part. Even a
+        # similarly located blob in the crop cannot replace a scan obstacle.
+        top_only = any((entry.get('close') or {}).get('method') == 'top'
+                       for entry in (getattr(self, 'close_entries', None) or ()))
         others = [o for o in objects if o is not obj and
-                  all(math.hypot(o.pose.position.x - s.pose.position.x, o.pose.position.y - s.pose.position.y)
-                      > self.refine_match for s in seen)]
+                  (top_only or getattr(o, 'shape', '') == RESIDUAL_BOX or
+                   all(math.hypot(o.pose.position.x - s.pose.position.x, o.pose.position.y - s.pose.position.y)
+                       > self.refine_match for s in seen))]
         refined, reason = self.plan_grasp(new, seen + others)
         if refined is None:
             raise Failure(f'{new.code} from close above: {reason}')

@@ -231,15 +231,20 @@ def estimate_object(depth, intrinsics, rotation, translation, box, shape, params
     return finish(estimate, code, error, yaw, centre, params)
 
 
-def fit_top_face(points, pixel, shape, trim):
+def fit_top_face(points, pixel, shape, trim, *, box_axis=None):
     """Length, width, closing yaw and centre (x, y) of top-face points in metres."""
     if shape == 'cylinder':
         widths, _ = _extents(points, np.radians(np.arange(0., 180., 15.)), trim)
         diameter = float(widths.mean()) + pixel
         _, centre = _extents(points, np.array([0., math.pi / 2]), trim)
         return diameter, diameter, 0., centre
-    yaw = _closing_axis(points, trim)
+    # On a near-square, a missing corner can turn the minimum-width
+    # direction into a diagonal. Measure both actual spans in the fitted axes.
+    yaw = _closing_axis(points, trim) if box_axis is None else box_axis
     widths, mids = _extents(points, np.array([yaw, yaw + math.pi / 2]), trim)
+    if box_axis is not None and widths[0] > widths[1]:
+        yaw += math.pi / 2
+        widths, mids = widths[::-1], np.array([mids[1], -mids[0]])
     width, length = (float(w) + pixel for w in widths)
     closing = np.array([math.cos(yaw), math.sin(yaw)])
     across = np.array([-math.sin(yaw), math.cos(yaw)])

@@ -40,6 +40,8 @@ CATALOG = {
     'H1': _hex(52, 70), 'H2': _hex(62, 50), 'H3': _hex(69, 90),
 }
 SHAPES = ('box', 'cylinder', 'hex')
+# Non-pickable world-aligned collision cells. Length follows world X, width Y.
+RESIDUAL_BOX = 'residual_box'
 LABELS = ('N', 'H', 'F')
 
 

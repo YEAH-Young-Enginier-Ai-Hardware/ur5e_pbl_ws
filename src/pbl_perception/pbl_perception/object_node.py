@@ -2,7 +2,7 @@
 
 Parameter ``detector`` picks the method:
   depth  (default) objects are found from depth alone (segmentation.py). No labels.
-  cad_wrist / cad_dual  fit upright STL models to one or two aligned depth clouds.
+  cad_wrist / cad_dual  fit upright objects and detect side-lying hexagons and boxes.
   green  aligned colour outlines against a green cloth, with depth verification.
   boxes  2D boxes from ``detections_topic`` select the objects (geometry.py).
 
@@ -45,6 +45,7 @@ import numpy as np
 import rclpy
 from geometry_msgs.msg import Point
 from pbl_interfaces.msg import DetectedObject, DetectedObjectArray
+from pbl_interfaces.srv import VerifyTop
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -59,8 +60,9 @@ from vision_msgs.msg import BoundingBox2D, Detection2DArray
 from . import debug_view
 from .depth_noise import d435_like
 from .geometry import Params, estimate_all, fuse
-from .green_screen import detect_green
+from .green_screen import cloth_mask, detect_green, fuse_cloth
 from .segmentation import Workspace, detect_objects, world_points
+from .wrist_views import EXTRA, POSITION_TOLERANCE, WIDE
 
 LABEL_COLORS = {'N': (.15, .45, .9), 'H': (.95, .55, .1), 'F': (.9, .2, .2), '': (.6, .6, .6)}
 # Without a label (depth detector) markers are coloured by shape instead.
@@ -81,6 +83,14 @@ def colour_bgr(image):
     rows = np.frombuffer(image.data, dtype=np.uint8).reshape(image.height, image.step)
     pixels = rows[:, :image.width * 3].reshape(image.height, image.width, 3)
     return np.ascontiguousarray(pixels[..., ::-1] if image.encoding == 'rgb8' else pixels)
+
+
+def aligned_cloth(image, colour):
+    if (colour is None or (colour.width, colour.height) != (image.width, image.height)
+            or colour.header.frame_id != image.header.frame_id
+            or abs((Time.from_msg(colour.header.stamp)-Time.from_msg(image.header.stamp)).nanoseconds) > 34_000_000):
+        raise ValueError('CAD requires synchronised RGB and aligned depth in the same optical frame and size')
+    return cloth_mask(colour_bgr(colour))
 
 
 def depth_metres(image):
@@ -130,6 +140,9 @@ class ObjectEstimator(Node):
         self.zoom_point = np.array(declare('front_zoom_point', [.84, 0., .30]).value, float)
         self.front = dict(colour=None, info=None, boxes=None, status='')
 
+        self.cad_green = self.detector.startswith('cad_') and bool(declare('cad_green_screen', False).value)
+        self.scan_floor = self.detector.startswith('cad_') and bool(declare('cad_local_floor', self.cad_green).value)
+        sync_rgb = self.detector == 'green' or self.cad_green
         if self.detector.startswith('cad_'):
             from .cad_runtime import CadRuntime
             self.cad = CadRuntime(self, front)
@@ -143,13 +156,13 @@ class ObjectEstimator(Node):
         if self.detector == 'boxes':
             subscribers.append(message_filters.Subscriber(
                 self, Detection2DArray, boxes_topic, qos_profile=qos_profile_sensor_data))
-        if self.detector == 'green':
+        if sync_rgb:
             colour_sub = message_filters.Subscriber(self, Image, colour_topic, qos_profile=qos_profile_sensor_data)
             subscribers.append(colour_sub)
         # Pair RGB with the nearest aligned depth exposure (15 Hz on the wrist).
         self.sync = message_filters.ApproximateTimeSynchronizer(
-            subscribers, 10, .034 if self.detector == 'green' else .02)
-        if self.detector == 'green':
+            subscribers, 10, .034 if sync_rgb else .02)
+        if sync_rgb:
             self.sync.registerCallback(lambda d, info, rgb: self.on_frame(d, info, colour=rgb))
         else:
             self.sync.registerCallback(self.on_frame)
@@ -159,22 +172,26 @@ class ObjectEstimator(Node):
         if self.detector == 'cad_wrist':
             from functools import partial
             from .multiview import STAGES
-            for stage in STAGES:
+            for stage in (*STAGES, *EXTRA):
                 self.create_service(Trigger, '/pbl/perception/multiview/'+stage,
                                     partial(self.on_detect, stage=stage))
             # Dedicated entry point lets the panel detect an older estimator
             # before leaving the wide view. The capture history still starts at "start".
-            self.create_service(Trigger, '/pbl/perception/multiview/start_425',
-                                partial(self.on_detect, stage='start'))
+            self.create_service(Trigger, '/pbl/perception/multiview/start_585',
+                                partial(self.on_detect, stage='start_585'))
             self.create_service(Trigger, '/pbl/perception/multiview/reset', self.cad.reset)
-            self.create_service(Trigger, '/pbl/perception/detect_close',
-                                lambda req, res: self.on_detect(req, res, close=True))
+            # A distinct endpoint lets the real task detect an old estimator before approaching.
+            for service in ('detect_close', 'detect_close_top'):
+                self.create_service(Trigger, '/pbl/perception/'+service,
+                                    partial(self.on_detect, close=True))
+            self.create_service(VerifyTop, '/pbl/perception/verify_top',
+                                lambda req, res: self.on_detect(req, res, close=True, target=req.target))
         if self.debug_image:
             self.debug_pub = self.create_publisher(Image, '/pbl/perception/debug_image', 2)
             self.refill = None   # pick demo's refill signal (None: not running)
             self.create_subscription(Bool, '/pbl/refill', lambda message: setattr(self, 'refill', message.data),
                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-            if self.detector == 'green':
+            if sync_rgb:
                 colour_sub.registerCallback(self.on_colour)
             else:
                 self.create_subscription(Image, colour_topic, self.on_colour, qos_profile_sensor_data)
@@ -189,8 +206,10 @@ class ObjectEstimator(Node):
         if rate > 0:
             self.create_timer(1 / rate, self.on_timer)
         inputs = depth_topic + (f' and {boxes_topic}' if self.detector == 'boxes' else '')
-        if self.detector == 'green':
+        if sync_rgb:
             inputs += f' and {colour_topic}'
+        if self.detector.startswith('cad_'):
+            self.get_logger().info(f'CAD green mask={self.cad_green}, scan local floor={self.scan_floor}')
         self.get_logger().info(
             f'Detector "{self.detector}". Waiting for {inputs}. Call /pbl/perception/detect '
             f'({self.frames_wanted}-frame fusion{", simulated D435 noise" if self.noise else ""}).')
@@ -198,11 +217,17 @@ class ObjectEstimator(Node):
     def on_frame(self, image, info, boxes=None, colour=None):
         try:
             depth = depth_metres(image)
+            mask = None
+            if getattr(self, 'cad_green', False):
+                mask = aligned_cloth(image, colour)
+                colour = None  # retain the mask only, not a second full-resolution video buffer
             bgr = colour_bgr(colour) if colour is not None else None
             if colour is not None and (bgr.shape[:2] != depth.shape or
                                        colour.header.frame_id != image.header.frame_id):
                 raise ValueError('Colour and aligned depth must have the same resolution and optical frame')
         except ValueError as error:
+            if getattr(self, 'cad_green', False):
+                self.frames.clear()
             self.get_logger().error(str(error), throttle_duration_sec=5.)
             return
         if (image.width, image.height) != (info.width, info.height):
@@ -233,11 +258,11 @@ class ObjectEstimator(Node):
             self.frames.clear()
             self.last = None
         self.frames.append(dict(header=image.header, depth=depth, colour=bgr, detections=detections,
-                                intrinsics=intrinsics))
+                                intrinsics=intrinsics, cloth=mask))
 
     def capture(self):
         now = self.get_clock().now()
-        reference, chosen, stamps = None, [], []
+        reference, chosen, stamps, masks = None, [], [], []
         for frame in reversed(self.frames):
             stamp = Time.from_msg(frame['header'].stamp)
             if (now - stamp).nanoseconds * 1e-9 > self.max_age:
@@ -257,11 +282,13 @@ class ObjectEstimator(Node):
                 if moved > self.max_motion or turned * .7 > self.max_motion:
                     break  # camera moved; older frames show another view
             chosen.append(frame['depth'])
+            if getattr(self, 'cad_green', False):
+                masks.append(frame['cloth'])
             stamps.append(stamp.nanoseconds*1e-9)
             if len(chosen) == self.frames_wanted:
                 break
         if reference is None:
-            if self.detector == 'green':
+            if self.detector == 'green' or getattr(self, 'cad_green', False):
                 raise ValueError('No fresh aligned colour/depth pair with camera TF. Check both wrist streams')
             raise ValueError('No fresh depth frame with a camera TF. '
                              'Is the camera publishing and the robot still?')
@@ -271,18 +298,28 @@ class ObjectEstimator(Node):
                     max(stamps)-min(stamps) > .12*self.frames_wanted):
                 raise ValueError('need a fresh stationary wrist depth burst')
             frame = dict(frame, stamps=stamps)
+            if masks:
+                frame['cloth'] = fuse_cloth(masks)
         depth = fuse(chosen) if len(chosen) > 1 else chosen[0]
         return frame, depth, rotation, translation, len(chosen)
 
-    def run(self, *, close=False, stage=None):
+    def run(self, *, close=False, stage=None, target=None):
         if self.detector.startswith('cad_'):
             self.cad.snapshot = None
         frame, depth, rotation, translation, used = self.capture()
+        if stage == 'start_585':
+            if not np.linalg.norm(translation-WIDE) <= POSITION_TOLERANCE:
+                raise ValueError('다각도 촬영은 585 mm 수직 스캔에서 시작하세요.')
+            stage = 'start'
         debug = {}
         if self.detector.startswith('cad_'):
             from .cad import View
-            estimates = self.cad.estimate(View(depth, frame['intrinsics'], rotation, translation),
-                                          frame['stamps'], debug, close=close, stage=stage,
+            view = View(depth, frame['intrinsics'], rotation, translation,
+                        scan_floor=getattr(self, 'scan_floor', False))
+            if frame.get('cloth') is not None:
+                view.cloth = frame['cloth']
+            estimates = self.cad.estimate(view, frame['stamps'], debug, close=close, stage=stage,
+                                          target=target,
                                           stamp_ns=Time.from_msg(frame['header'].stamp).nanoseconds)
         elif self.detector == 'depth':
             estimates = detect_objects(depth, frame['intrinsics'], rotation, translation,
@@ -303,17 +340,23 @@ class ObjectEstimator(Node):
         self.objects.publish(DetectedObjectArray(header=header, objects=[self.to_message(e) for e in estimates]))
         if self.detector.startswith('cad_'):
             from .cad_runtime import add_stl, cloud_message
-            markers = self.to_markers(header, [])
-            add_stl(markers, header, estimates, self.params.table_z)
+            markers = self.to_markers(header, estimates if close else [])
+            if not close:
+                add_stl(markers, header, estimates, self.params.table_z)
+            extra = debug.pop('front_unshared', None)
+            if extra is not None and hasattr(self.cad, 'front_preview'):
+                self.cad.front_preview.publish(cloud_message(header, extra, np.full(len(extra), 3)))
             self.cad.cloud.publish(cloud_message(header, debug.pop('cloud'), debug.pop('view_ids')))
         else:
             markers = self.to_markers(header, estimates)
         self.markers.publish(markers)
         return estimates, used, header
 
-    def on_detect(self, request, response, *, close=False, stage=None):
+    def on_detect(self, request, response, *, close=False, stage=None, target=None):
         try:
-            estimates, used, header = self.run(close=close, stage=stage)
+            estimates, used, header = self.run(close=close, stage=stage, target=target)
+            if stage == 'start_585':
+                stage = 'start'
         except ValueError as error:
             if stage:
                 self.cad.sequence.clear()
@@ -323,10 +366,20 @@ class ObjectEstimator(Node):
         lines = [self.describe(e) for e in estimates]
         registration_error = ''
         if self.detector.startswith('cad_'):
-            from .cad import summary
+            from .cad import MIN_VIEW_OVERLAP, STL_TOLERANCE_MM, VIEW_TOLERANCE_MM, summary
             lines.insert(0, '3D '+self.detector)
+            if self.cad.snapshot and 'cloth_report' in self.cad.snapshot:
+                lines.append('3D '+self.cad.snapshot['cloth_report'])
+            if stage == 'tilt30':
+                plan = self.cad.snapshot['followups']
+                lines.append('3D 30° 예비 판정 · 추가 촬영 ' +
+                             (' / '.join(EXTRA[key].label for key in plan) or '없음'))
             if stage == 'finish':
                 snapshot = self.cad.snapshot
+                lines.append(f'3D 정합 한도 {VIEW_TOLERANCE_MM:g} mm · 손목·고정 ICP, 중심 XY·윗면 Z'
+                             f" · 시점 간 물체 회전 한도 {snapshot['view_yaw_tolerance_deg']:g}°")
+                lines.append(f'3D STL 표면 거리 기준 {STL_TOLERANCE_MM:g} mm · 중앙값, 전체·시점별·상부 일치율')
+                lines.append(f'3D 공통 표면 · 수직 기준 {VIEW_TOLERANCE_MM:g} mm 이내 {MIN_VIEW_OVERLAP:.0%} 이상')
                 if snapshot['quality']:
                     lines.append('3D '+snapshot['quality'])
                 registration_error = snapshot.get('registration_error', '')
@@ -334,10 +387,19 @@ class ObjectEstimator(Node):
                     lines.append('3D 정합 보류 · '+registration_error+' · 원본 점군만 표시 · 파지 차단')
                 else:
                     shifts = snapshot['shifts_mm']
+                    labels = {'left': '좌', 'right': '우', **{k: v.label for k, v in EXTRA.items()}}
+                    for key, (overlap, fine) in zip(snapshot['stages'][1:-1], snapshot['overlap_stats']):
+                        lines.append(f'3D {labels[key]} · ICP 직후 공통 영역 · '
+                                     f'{VIEW_TOLERANCE_MM:g} mm 이내 {overlap:.1%} · 5 mm 이내 {fine:.1%}')
                     if 'angles' in snapshot:
                         lines.append('3D 좌 / 우 회전 보정 ' + ' / '.join(f'{v:.2f}°' for v in snapshot['angles']))
                     if 'front_status' in snapshot:
                         lines.append('3D '+snapshot['front_status'])
+                    lines.extend('3D '+line for line in snapshot.get('extra_stats', ()))
+                    if 'noise_report' in snapshot:
+                        lines.append('3D '+snapshot['noise_report'])
+                    if 'obstacle_report' in snapshot:
+                        lines.append('3D '+snapshot['obstacle_report'])
                     lines.append('3D 다각도 정합 · 수직 / 좌 / 우 · ICP 이동량(mm) ' +
                                  ' / '.join(f'{np.linalg.norm(v):.2f}' for v in shifts))
                     for name, (median, matched, removed) in zip(('좌', '우'), snapshot['side_stats']):
@@ -354,10 +416,14 @@ class ObjectEstimator(Node):
         if close or stage:
             from .cad import fit_metrics
             # Bind each dedicated response to its exact exposure and scan session.
-            entries = [dict(code=e.code, accepted=bool(e.ok), fit=fit_metrics(e), close=getattr(e, 'close', None))
+            entries = [dict(code=e.code, accepted=bool(e.ok), fit=fit_metrics(e), extra=getattr(e, 'extra', None),
+                            consensus=getattr(e, 'consensus', None),
+                            close=getattr(e, 'close', None), floor=getattr(e, 'floor_info', None))
                        for e in estimates]
             response.message = json.dumps(dict(report=response.message, entries=entries,
                                                 registration_error=registration_error,
+                                                followups=self.cad.snapshot.get('followups'),
+                                                stages=self.cad.snapshot.get('stages'),
                                                 stage=stage, history_ns=self.cad.snapshot.get('history_ns', []),
                                                 oldest_ns=int(min(self.cad.snapshot['stamps'])*1e9),
                                                 stamp_ns=Time.from_msg(header.stamp).nanoseconds),

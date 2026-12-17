@@ -15,6 +15,7 @@ import math
 import cv2
 import numpy as np
 
+from . import side_box, side_hex
 from .catalog import CATALOG
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
@@ -31,6 +32,15 @@ def outline(e, sides=24):
     x, y = e.center[0], e.center[1]
     item = CATALOG.get(e.code) if e.ok else None
     shape = item.shape if item else e.shape
+    if shape in side_box.SHAPES:
+        return side_box.footprint(e.code, shape) @ np.array([
+            [math.cos(e.yaw), math.sin(e.yaw)], [-math.sin(e.yaw), math.cos(e.yaw)]]) + [x, y]
+    if shape == side_hex.SHAPE:
+        part = CATALOG[e.code]
+        # Horizontal axis is the length of the prism. Only its top flat is at top Z.
+        u = np.array([math.cos(e.yaw), math.sin(e.yaw)]) * part.height / 2
+        v = np.array([-math.sin(e.yaw), math.cos(e.yaw)]) * part.length / 4
+        return np.array([[x, y]+a*u+b*v for a, b in ((1, 1), (-1, 1), (-1, -1), (1, -1))])
     length, width = (item.length, item.width) if item else (e.length, e.width)
     if shape == 'box' or not shape:
         # +X of the estimate is the closing direction, across the short side.

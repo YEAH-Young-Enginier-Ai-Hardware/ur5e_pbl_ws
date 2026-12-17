@@ -1,4 +1,6 @@
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import open3d as o3d
 import pytest
@@ -38,10 +40,171 @@ def render(objects, front=False, *, wrist_z=.64):
     return cad.View(z, k, r, t)
 
 
+def test_noisy_floor_mask_is_repeatable_across_camera_workers():
+    view = render([('B4', .61, .05, .2)])
+    view.depth[:] += np.random.default_rng(348).normal(0., .003, view.depth.shape)
+    view.depth[100:145, 100:150] -= .017
+
+    def sample(_):
+        debug = {}
+        cad._cloud(view, P, W, debug, min_z=.016)
+        return debug['above']
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        masks = list(pool.map(sample, range(6)))
+    assert masks[0].any()
+    for mask in masks[1:]:
+        np.testing.assert_array_equal(mask, masks[0])
+
+
 def close_view(bias=.0038):
     v = render([('C4', .655, 0., 0.)], wrist_z=.330)
     v.translation[2] += bias
     return v
+
+
+def test_local_scan_floor_is_per_part_preserves_world_and_replays(tmp_path):
+    from pbl_perception.cad_replay import replay
+    v = render([('C4', .655, -.11, 0.), ('C4', .655, .11, 0.)])
+    # Two separate, uniformly supported objects with opposite local biases.
+    v.cloth = v.depth > .64
+    v.depth[:, :240] -= .0038
+    v.depth[:, 240:] += .0035
+    before = {}
+    raw = cad.detect_cad(v, P, W, debug=before)
+    v.scan_floor = True
+    after = {}
+    objects = cad.detect_cad(v, P, W, debug=after)
+    assert len(objects) == len(raw) == 2
+    assert all(e.ok and e.code == 'C4' for e in objects)
+    np.testing.assert_allclose(before['cloud'], after['cloud'])
+    for e, bias in zip(sorted(objects, key=lambda o: o.center[1]), (.0038, -.0035)):
+        assert e.floor_info['offset_mm'] == pytest.approx(bias*1000, abs=.01)
+        assert e.height == pytest.approx(.045, abs=.0001)
+        assert e.center[2] == pytest.approx(P.table_z+.045+bias, abs=.0001)
+        assert cad.applied_scan_floor(e) is e.floor_info
+        assert '바닥' in cad.summary(e)
+    path = tmp_path/'masked.npz'
+    np.savez_compressed(path, **vars(v))
+    assert sorted(e.floor_info['offset_mm'] for e in replay(path)) == pytest.approx([-3.5, 3.8], abs=.01)
+    assert not any(hasattr(e, 'floor_info') for e in replay(path, scan_floor=False))
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+def test_extended_floor_rejects_missing_conflicting_and_uneven_evidence(sign):
+    xy = np.mgrid[-100:101:3, -100:101:3].reshape(2, -1).T
+    def at(z):
+        return np.column_stack((xy, np.full(len(xy), z*sign)))
+
+    final, center, empty = at(6.), np.zeros(2), np.empty((0, 3))
+    assert cad.local_floor(final, center)[1]
+    assert cad.scan_datum(final, center, (at(5.5), at(5.), empty))[1] == ''
+    assert cad.scan_datum(at(6.5), center, (final, empty, final))[1] == ''
+    folded = final.copy()
+    folded[xy[:, 0] < 0, 2] += 4.
+    for shots in ((empty, final, final), (final, empty, empty), (at(5.), final, final),
+                  (final, at(4.4), final), (at(6.6), final, final), (folded, final, final)):
+        assert cad.scan_datum(final, center, shots)[1]
+    for invalid in (folded, at(6.6), final[xy[:, 0] > 0]):
+        assert cad.scan_datum(invalid, center, (final, final, final))[1]
+    assert cad.scan_datum(at(4.), center, (at(4.), at(1.), empty))[1]
+
+
+@pytest.mark.parametrize('problem', ['missing', 'wrinkle', 'too_high'])
+def test_scan_without_reliable_cloth_keeps_raw_height(problem):
+    v = render([('C4', .655, 0., 0.)])
+    v.translation[2] += .006 if problem == 'too_high' else .0038
+    v.cloth = v.depth > .64
+    if problem == 'missing':
+        v.cloth[:] = False
+    if problem == 'wrinkle':
+        v.depth[:, :200] -= .007
+    raw, = cad.detect_cad(v, P, W)
+    v.scan_floor = True
+    obj, = cad.detect_cad(v, P, W)
+    assert obj.floor_info['reason'] and obj.floor_info['offset_mm'] == 0.
+    assert cad.applied_scan_floor(obj) is None
+    assert '바닥' not in cad.summary(obj)
+    assert (obj.height, obj.ok, obj.reason) == (raw.height, raw.ok, raw.reason)
+
+
+def test_green_cloud_retains_obstacles_and_close_is_corrected_once():
+    v = close_view()
+    v.scan_floor = True
+    v.cloth = v.depth > .32
+    e, = cad.detect_cad(v, P, W, close=True)
+    assert e.ok and e.close['offset_mm'] == pytest.approx(3.8, abs=.01)
+    assert not hasattr(e, 'floor_info')
+    v.cloth[:] = True
+    d = {}
+    blocked, = cad.detect_cad(v, P, W, debug=d)
+    assert not blocked.ok and blocked.reason == 'raised green surface'
+    assert not len(d['cloud']) and d['cloth_pixels'] > 0
+    assert not d['above'].any()
+    v.cloth = v.cloth[::2]
+    with pytest.raises(ValueError, match='cloth mask'):
+        cad.detect_cad(v, P, W)
+
+
+def test_green_alignment_and_temporal_majority():
+    from sensor_msgs.msg import Image
+    from pbl_perception.object_node import aligned_cloth
+    from pbl_perception.green_screen import fuse_cloth
+    depth = Image(header=Header(frame_id='camera'), height=1, width=3)
+    rgb = Image(header=Header(frame_id='camera'), height=1, width=3, step=9, encoding='rgb8',
+                data=bytes([20, 160, 50, 10, 42, 20, 200, 200, 200]))
+    valid = aligned_cloth(depth, rgb)
+    np.testing.assert_array_equal(valid, [[True, False, False]])
+    np.testing.assert_array_equal(fuse_cloth([valid, ~valid, valid, ~valid, valid]), valid)
+    assert not fuse_cloth([valid, ~valid]).any()
+    rgb.header.stamp.nanosec = 35000000
+    with pytest.raises(ValueError, match='synchronised'):
+        aligned_cloth(depth, rgb)
+    rgb.header.stamp.nanosec = 0
+    rgb.header.frame_id = 'wrong'
+    with pytest.raises(ValueError, match='same optical frame'):
+        aligned_cloth(depth, rgb)
+
+
+def test_wrist_and_front_fuse_only_the_selected_rgbd_burst():
+    from collections import deque
+    from unittest.mock import Mock
+    from geometry_msgs.msg import TransformStamped
+    from rclpy.clock import ClockType
+    from rclpy.time import Time
+    from sensor_msgs.msg import CameraInfo, Image
+    from pbl_perception.cad_runtime import CadRuntime
+
+    node = ObjectEstimator.__new__(ObjectEstimator)
+    node.world, node.detector, node.noise = 'world', 'cad_wrist', False
+    node.cad_green, node.max_age, node.max_motion = True, 1.5, .002
+    node.frames, node.frames_wanted = deque(), 5
+    node.tf, node.get_clock = Mock(), Mock()
+    node.get_clock.return_value.now.return_value = Time(seconds=1.4, clock_type=ClockType.ROS_TIME)
+    node.tf.lookup_transform.return_value = TransformStamped()
+    runtime = CadRuntime.__new__(CadRuntime)
+    runtime.node, runtime.frames = node, deque()
+    runtime.k, runtime.size = np.array([100., 100., 0., 0.]), (1, 1)
+    runtime.calibration = dict(xyz=[0., 0., 0.], quat_xyzw=[0., 0., 0., 1.])
+    for frame in ('camera_color_optical_frame', cal.FRONT):
+        for i in range(6):
+            header = Header(frame_id=frame)
+            header.stamp.sec, header.stamp.nanosec = 1, 65000000*i
+            depth = Image(header=header, width=1, height=1, encoding='16UC1',
+                          step=2, data=(400+i).to_bytes(2, 'little'))
+            rgb = Image(header=header, width=1, height=1, encoding='bgr8', step=3,
+                        data=bytes([10, 160 if i >= 3 else 10, 10]))
+            info = CameraInfo(header=header, width=1, height=1)
+            info.k[0] = info.k[4] = 100.
+            if frame == cal.FRONT:
+                runtime.on_front(depth, info, rgb)
+            else:
+                node.on_frame(depth, info, colour=rgb)
+    frame, depth, _, _, _ = node.capture()
+    assert frame['cloth'].item() and depth.item() == pytest.approx(.403)
+    fixed, stamps = runtime.fixed_burst(frame['stamps'])
+    assert fixed.cloth.item() and fixed.depth.item() == pytest.approx(.403)
+    assert stamps == sorted(frame['stamps'])
 
 
 @pytest.mark.parametrize('hole_mm', [0, 17])
@@ -88,8 +251,12 @@ def test_close_only_compensates_independent_support(bias, tmp_path):
     before, after = {}, {}
     raw, = cad.detect_cad(v, P, W, debug=before)
     corrected, = cad.detect_cad(v, P, W, debug=after, close=True)
-    if bias:
-        assert not raw.ok and raw.reason == 'poor 3D surface agreement'
+    # A 3.8 mm bias now fits the 10 mm surface band. The close pass must
+    # still measure the local floor and remove the bias independently.
+    assert raw.ok and raw.code == 'C4'
+    assert raw.cad[0].median == pytest.approx(abs(bias)*1000, abs=.01)
+    assert raw.height == pytest.approx(.045+bias, abs=.0001)
+    assert corrected.cad[0].median < .01
     assert not hasattr(raw, 'close')
     assert corrected.ok and corrected.code == 'C4'
     assert corrected.close['offset_mm'] == pytest.approx(bias*1000, abs=.01)
@@ -105,7 +272,8 @@ def test_close_only_compensates_independent_support(bias, tmp_path):
 
 @pytest.mark.parametrize('problem', ['missing', 'uneven', 'too_high', 'wrong_part_height', 'far'])
 def test_close_never_snaps_a_surface_to_the_catalog(problem):
-    v = close_view(.007 if problem == 'too_high' else 0.)
+    # Keep the raw C4 fit so that the independent 5 mm floor limit is exercised.
+    v = close_view(.0055 if problem == 'too_high' else 0.)
     if problem == 'missing':
         v.depth[v.depth > .32] = 0
     if problem == 'uneven':
@@ -124,6 +292,39 @@ def test_close_never_snaps_a_surface_to_the_catalog(problem):
     assert {'uneven': 'uneven local floor', 'missing': 'insufficient local floor coverage',
             'too_high': 'local floor offset exceeds 5 mm',
             'far': 'invalid close view distance or tilt'}[problem] == obj.reason
+
+
+@pytest.mark.parametrize('green', [True, False])
+def test_close_keeps_actual_arc_without_filling_empty_space(green):
+    from pbl_perception.close_top import _clearance
+    from pbl_perception.geometry import Estimate
+    from pbl_perception.catalog import RESIDUAL_BOX
+
+    obj = Estimate('cylinder', (0.,)*4, ok=True, code='C3',
+                   center=np.array([.670, -.172, .095]), length=.072, width=.072, height=.110)
+    obj.close = dict(targeted=True)
+    # One connected depth component. The bounding box of this arc covers
+    # the target axis even though the arc itself is outside the cylinder.
+    angle = np.linspace(-np.pi/2, np.pi/2, 140)
+    radii = np.array([.030, .046, .047])
+    xyz = np.zeros((len(radii), len(angle), 3))
+    xyz[:, :, 0] = .670 + radii[:, None]*np.cos(angle)
+    xyz[:, :, 1] = -.172 + radii[:, None]*np.sin(angle)
+    xyz[:, :, 2] = .075
+    valid = np.ones(xyz.shape[:2], dtype=bool)
+    cloth, face = np.full_like(valid, green), np.zeros_like(valid)
+    cells = list(_clearance(xyz, valid, cloth, face, valid, obj, P, W, {}))
+    assert obj.close['contained_points'] == len(angle)
+    assert 1 < len(cells) <= 64 and sum(c.num_points for c in cells) == 2*len(angle)
+    for cell in cells:
+        assert cell.shape == RESIDUAL_BOX and not cell.ok
+        delta = np.abs(cell.center[:2]-obj.center[:2]) - np.array([cell.length, cell.width])/2
+        assert np.linalg.norm(np.maximum(delta, 0.)) > .036
+    # Keep even a single point above the top. Never drop the whole cluster.
+    xyz[0, 0, 2] = .113
+    cells = list(_clearance(xyz, valid, cloth, face, valid, obj, P, W, {}))
+    assert sum(c.num_points for c in cells) == 2*len(angle)+1
+    assert max(c.center[2] for c in cells) == pytest.approx(.115)
 
 
 def test_close_ignores_off_axis_neighbour_and_refuses_dual_correction():
@@ -155,17 +356,41 @@ def test_close_service_keeps_raw_capture_and_matches_cloud_and_object_stamps():
     node.cad = CadRuntime.__new__(CadRuntime)
     node.cad.node, node.cad.dual, node.cad.cloud = node, False, Mock()
     normal = node.on_detect(None, Trigger.Response())
-    assert normal.message.startswith('0/1') and not node.cad.snapshot['close']
+    assert normal.message.startswith('1/1') and not node.cad.snapshot['close']
+    assert 'within 10 mm 100.00%, per-view 10 mm 100.00%' in normal.message
+    # RGB verification must not fall back to fitting the available depth.
+    missing = node.on_detect(None, Trigger.Response(), close=True)
+    assert not missing.success and 'green_screen' in missing.message
+    frame['cloth'] = view.depth > .33
     response = node.on_detect(None, Trigger.Response(), close=True)
+    assert response.success, response.message
     payload = json.loads(response.message)
     objects = node.objects.publish.call_args.args[0]
     assert objects.header == node.cad.cloud.publish.call_args.args[0].header
     assert objects.header.frame_id == 'world' and objects.objects[0].accepted
     assert payload['stamp_ns'] == 10_000_000_000 and payload['oldest_ns'] == 9_720_000_000
     assert payload['report'].startswith('1/1') and payload['entries'][0]['accepted']
-    assert payload['entries'][0]['close']['offset_mm'] == pytest.approx(3.8, abs=.01)
+    info = payload['entries'][0]['close']
+    assert info['method'] == 'top_iou' and not info['targeted']
+    assert info['top_iou']['C4'] >= cad.MIN_TOP_IOU
     assert node.cad.snapshot['close']
     np.testing.assert_array_equal(node.cad.snapshot['depth'], raw_depth)
+
+
+@pytest.mark.parametrize('code', [code for code in CATALOG if CATALOG[code].shape == 'box'])
+def test_box_icp_closest_xy_matches_all_mesh_poses(code):
+    from pbl_perception import side_box
+    rng = np.random.default_rng(43)
+    for pose in ('', *side_box.poses(code)):
+        scene, vertices = cad.model(code, pose) if pose else cad.model(code)
+        bounds = vertices.max(axis=0)
+        pts = rng.uniform([-75., -75., -10.], [75., 75., 120.], (2000, 3)).astype('f')
+        expected = scene.compute_closest_points(pts, nthreads=1)['points'].numpy()
+        # Float32 raycasting can snap to a triangle seam on a flat face.
+        xy = cad._box_nearest_xy(pts, bounds)
+        np.testing.assert_allclose(xy, expected[:, :2], atol=.01)
+        exterior = (pts[:, 2] > bounds[2]) | (pts[:, 2] < 0)
+        np.testing.assert_allclose(xy[exterior], np.clip(pts[exterior, :2], -bounds[:2], bounds[:2]))
 
 
 @pytest.mark.parametrize('code', list(CATALOG))
@@ -195,6 +420,25 @@ def test_close_objects_and_occlusion():
     assert any('fixed view' in e.reason for e in ee)
     pair = [('B4', .65, .033, 0.), ('B4', .65, -.033, 0.)]
     assert not any(e.ok for e in cad.detect_cad(render(pair), P, W))
+
+
+@pytest.mark.parametrize(('code', 'height_error'), [('C1', -.003), ('C2', .005)])
+def test_upright_cylinder_circular_top_resolves_lateral_box_fit(code, height_error):
+    v = render([(code, .655, .0, 0.)])
+    v.translation[2] += height_error
+    obj, = cad.detect_cad(v, P, W)
+    assert obj.ok and obj.code == code, cad.summary(obj)
+
+
+@pytest.mark.parametrize(('stretch', 'height_error'), [(1.12, -.0025), (1.18, -.002)])
+def test_winning_c1_ignores_lateral_box_gap_with_distorted_top(stretch, height_error):
+    v = render([('C1', .655, .0, 0.)])
+    fx, fy, cx, cy = v.intrinsics
+    v.intrinsics = fx/stretch, fy, cx, cy
+    v.translation[2] += height_error
+    obj, = cad.detect_cad(v, P, W)
+    assert obj.ok and obj.code == 'C1', cad.summary(obj)
+    assert all(not fit.pose for fit in obj.cad)
 
 
 def test_stale_duplicate_or_missing_depth_is_not_reused():

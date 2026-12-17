@@ -2,13 +2,17 @@
 # Frame: the header of the enclosing DetectedObjectArray (world).
 
 string code          # catalog code B1..B6, C1..C4, H1..H3 (closest match)
-string shape         # box | cylinder | hex
+string shape         # box | cylinder | hex. Diagnostic only: hex_side, box_side_width, box_side_length
 string label         # N | H | F, empty when no sticker was found
 float32 label_score
 
 # position: centre of the top face. orientation: rotation about +Z only;
 # its +X axis is the gripper closing direction (box short side, hexagon
 # across flats). Any yaw works for cylinders.
+# For hex_side and box_side_*, +X follows the original Z axis, modulo pi.
+# The box suffix identifies the catalog dimension now pointing vertically. The top
+# centre is still in world. Length/width bound the axial/transverse footprint.
+# No closing direction or commanded opening is provided for these obstacles.
 geometry_msgs/Pose pose
 float32 yaw_symmetry # yaw period in rad: pi box, pi/2 square box, pi/3 hex, 0 any (cylinder)
 

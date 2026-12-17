@@ -7,6 +7,25 @@ from pbl_task import feed_panel as panel
 from pbl_task.real_feed import RealFeed
 
 
+def test_panel_displays_only_fixed_preview_matching_the_current_scan():
+    import numpy as np
+    from pbl_interfaces.msg import DetectedObjectArray
+    from std_msgs.msg import Header
+    from pbl_perception.cad_runtime import cloud_message
+    from pbl_perception.cad_viewer import FIXED_ONLY_ID
+    header = Header(frame_id='world')
+    header.stamp.sec = 82
+    def cloud(hdr, x, view):
+        return cloud_message(hdr, np.array([[x, 0., .05]]), np.array([view]))
+    node = SimpleNamespace(detected_frame=DetectedObjectArray(header=header), tf=Mock(),
+                           detection_report='3D cad_wrist\n3D 고정 제외 · 공통 표면 부족',
+                           clouds=[cloud(header, .65, 0)], fixed_previews=[
+                               cloud(header, .66, 3), cloud(Header(frame_id='world'), .79, 3)])
+    scene, *_ = panel.scene_event(node, tilt=0.)
+    assert scene[2].tolist() == [0, FIXED_ONLY_ID]
+    np.testing.assert_allclose(scene[1][:, 0], [650., 660.])
+
+
 def test_panel_one_click_per_cycle_no_queued_restart():
     queue = Queue()
     node = Mock(saved=[{'name': 'C3'}])
@@ -240,3 +259,16 @@ def test_both_multi_buttons_require_explicit_confirmation():
     p.submit('multi')
     p.submit('multi_load')
     assert p.commands.qsize() == 1 and p.commands.get_nowait()[0] == 'multi'
+
+
+def test_panel_summarises_fragments_but_keeps_other_obstacles_and_raw_data():
+    def part(reason):
+        return SimpleNamespace(accepted=False, reason=reason, shape='', code='',
+                               length=.037, width=.012, height=.04)
+    objects = [part('raised green surface'), part('unconfirmed side surface'),
+               part('unstable vertical fragment')]
+    messages = []
+    panel.report_detections(SimpleNamespace(), objects, lambda _, text: messages.append(text))
+    assert len(messages) == 2
+    assert '불안정' in messages[0] and '조각 2개' in messages[1]
+    assert len(objects) == 3 and not any(o.accepted for o in objects)
