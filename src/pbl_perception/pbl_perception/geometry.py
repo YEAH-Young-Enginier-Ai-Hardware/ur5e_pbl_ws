@@ -46,6 +46,7 @@ class Params:
     trim_points: int = 2          # outermost points ignored on each side when measuring extents
     min_points: int = 40
     max_match_error: float = 1.5  # catalog residual above which the estimate is rejected (sim max 0.9)
+    min_top_area: float = 0.0012  # minimum depth-segmented top area (m²)
     split_merged_tops: bool = False  # retry oversized, rejected depth regions in the same frame
 
 
@@ -80,7 +81,15 @@ def wrap(angle, period):
 
 def fuse(frames):
     """Per-pixel median of several depth frames (m). Pixels valid in under half are 0."""
-    stack = np.stack(frames).astype(np.float32)
+    stack = np.stack(frames).astype(np.float32, copy=False)
+    if len(frames) == 5:
+        # The normal wrist capture. Avoid a full masked-array nanmedian on
+        # 5 x 1080p. Missing values sort before all valid (positive) depths.
+        stack[~np.isfinite(stack)] = 0
+        stack.sort(axis=0)
+        a, b, c, d, _ = stack
+        # With 5, 4 or 3 valid depths the median is c, (c+d)/2 or d.
+        return np.where(a > 0, c, np.where(b > 0, (c+d)*.5, np.where(c > 0, d, 0.)))
     stack[~(stack > 0)] = np.nan
     count = np.isfinite(stack).sum(axis=0)
     with warnings.catch_warnings():
@@ -97,9 +106,12 @@ def _extents(points, angles, trim):
     few points, and a percentage trim cuts them off on diagonal directions.
     """
     directions = np.stack((np.cos(angles), np.sin(angles)))
-    projected = np.sort(points @ directions, axis=0)
+    # At full HD a single top can span thousands of points. Only two order
+    # statistics per direction are needed, with the points contiguous.
+    projected = np.einsum('ij,jk->ki', points, directions, order='C')
     k = min(int(trim), (len(points) - 1) // 2)
-    low, high = projected[k], projected[len(points) - 1 - k]
+    projected.partition((k, len(points) - 1 - k), axis=1)
+    low, high = projected[:, k], projected[:, -1-k]
     return high - low, (high + low) / 2
 
 
@@ -219,15 +231,20 @@ def estimate_object(depth, intrinsics, rotation, translation, box, shape, params
     return finish(estimate, code, error, yaw, centre, params)
 
 
-def fit_top_face(points, pixel, shape, trim):
+def fit_top_face(points, pixel, shape, trim, *, box_axis=None):
     """Length, width, closing yaw and centre (x, y) of top-face points in metres."""
     if shape == 'cylinder':
         widths, _ = _extents(points, np.radians(np.arange(0., 180., 15.)), trim)
         diameter = float(widths.mean()) + pixel
         _, centre = _extents(points, np.array([0., math.pi / 2]), trim)
         return diameter, diameter, 0., centre
-    yaw = _closing_axis(points, trim)
+    # On a near-square, a missing corner can turn the minimum-width
+    # direction into a diagonal. Measure both actual spans in the fitted axes.
+    yaw = _closing_axis(points, trim) if box_axis is None else box_axis
     widths, mids = _extents(points, np.array([yaw, yaw + math.pi / 2]), trim)
+    if box_axis is not None and widths[0] > widths[1]:
+        yaw += math.pi / 2
+        widths, mids = widths[::-1], np.array([mids[1], -mids[0]])
     width, length = (float(w) + pixel for w in widths)
     closing = np.array([math.cos(yaw), math.sin(yaw)])
     across = np.array([-math.sin(yaw), math.cos(yaw)])

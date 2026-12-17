@@ -10,8 +10,8 @@ above) and +Y the closing direction.
 import numpy as np
 
 JOINT = 'ag95_left_outer_knuckle_joint'
-# Measured opening between the pads (std_msgs/Float64, m). The simulator
-# publishes it from the finger geometry; a real gripper driver should too. The
+# Nominal opening (std_msgs/Float64, m). The simulator uses the stock pads.
+# The real DH bridge reports register stroke, converted in ba_tip. The
 # drive joint alone is not enough: under load the AG95 linkage joints drift
 # apart, and the drive angle then over-reports the opening by up to 8 mm.
 OPENING_TOPIC = '/gripper/opening'
@@ -40,6 +40,7 @@ _REACH = np.array([
     [.0180, .0180, .0396, .0411, .0635, .0635, .0635],
     [.0129, .0129, .0345, .0375, .0635, .0635, .0635],
 ])
+TIP_SWEEP = .002  # neighbour threshold at release with stock open pads
 SIDE_HALF_WIDTH = .0254  # the same parts, across the closing axis
 
 MAX_GAP = float(_GAP[0])

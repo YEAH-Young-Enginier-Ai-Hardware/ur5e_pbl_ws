@@ -25,7 +25,7 @@
     <joint name="ag95_left_outer_knuckle_joint" value="0" />
   </group_state>
   <group_state group="gripper" name="closed">
-    <joint name="ag95_left_outer_knuckle_joint" value="0.93" />
+    <joint name="ag95_left_outer_knuckle_joint" value="0.82" />
   </group_state>
   <disable_collisions link1="ag95_ag95_base_link" link2="ag95_ag95_body" reason="Adjacent or coupled" />
   <disable_collisions link1="ag95_ag95_base_link" link2="ag95_grasp_link" reason="Adjacent or coupled" />
@@ -67,6 +67,43 @@
     <joint name="wrist_2_joint" value="-1.473365243" />
     <joint name="wrist_3_joint" value="3.753250789" />
   </group_state>
+  <!-- Detail scan only. Calibrated optical centre at (0.610, 0.024, 0.425) m. -->
+  <group_state name="scan_detail" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-0.2914913473" />
+    <joint name="shoulder_lift_joint" value="-1.5842894469" />
+    <joint name="elbow_joint" value="1.6821885843" />
+    <joint name="wrist_1_joint" value="-1.6889535742" />
+    <joint name="wrist_2_joint" value="-1.5569031891" />
+    <joint name="wrist_3_joint" value="-0.2940641002" />
+  </group_state>
+  <!-- Centre-only observation. Calibrated optical centre at (0.655, 0, 0.480) m. -->
+  <group_state name="scan_near" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-0.3100812184" />
+    <joint name="shoulder_lift_joint" value="-1.4758478542" />
+    <joint name="elbow_joint" value="1.4284345309" />
+    <joint name="wrist_1_joint" value="-1.5435003500" />
+    <joint name="wrist_2_joint" value="-1.5563064248" />
+    <joint name="wrist_3_joint" value="-0.3137842544" />
+  </group_state>
+  <!-- Observation only. Calibrated wrist optical axis, degrees from down.
+       Both face +X on Y=0, level image, aimed at (0.655, 0, 0.040) m.
+       Range 0.600 m at 30 deg and 0.500 m at 45 deg (detail ROI). -->
+  <group_state name="scan_30" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-0.8975550146" />
+    <joint name="shoulder_lift_joint" value="-2.3957589122" />
+    <joint name="elbow_joint" value="2.0612215165" />
+    <joint name="wrist_1_joint" value="-1.5970290134" />
+    <joint name="wrist_2_joint" value="-1.1458293831" />
+    <joint name="wrist_3_joint" value="-0.8235439242" />
+  </group_state>
+  <group_state name="scan_45" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-1.4931915720" />
+    <joint name="shoulder_lift_joint" value="-2.9361331048" />
+    <joint name="elbow_joint" value="2.5447319866" />
+    <joint name="wrist_1_joint" value="-1.2567534318" />
+    <joint name="wrist_2_joint" value="-0.7600923062" />
+    <joint name="wrist_3_joint" value="-1.4655426370" />
+  </group_state>
   <group_state name="vertical" group="ur_manipulator">
     <joint name="shoulder_pan_joint" value="-0.246155" />
     <joint name="shoulder_lift_joint" value="-1.173898" />
@@ -75,13 +112,66 @@
     <joint name="wrist_2_joint" value="-1.570867" />
     <joint name="wrist_3_joint" value="-0.246196" />
   </group_state>
+  <!-- B_A tips, nominal front90 at (0.84, 0, 0.30) m, with the calibrated real UR5e.
+       Arm targets only. The actual task compensates for measured grasp height. -->
+  <group_state name="front90_C1" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-0.2678261133" />
+    <joint name="shoulder_lift_joint" value="-0.9538316662" />
+    <joint name="elbow_joint" value="1.8582180672" />
+    <joint name="wrist_1_joint" value="-4.0463946284" />
+    <joint name="wrist_2_joint" value="-1.3078795540" />
+    <joint name="wrist_3_joint" value="0.0055514474" />
+  </group_state>
+  <group_state name="front90_C3" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-0.2719521978" />
+    <joint name="shoulder_lift_joint" value="-0.9655397598" />
+    <joint name="elbow_joint" value="1.8818428977" />
+    <joint name="wrist_1_joint" value="-4.0583110901" />
+    <joint name="wrist_2_joint" value="-1.3038032255" />
+    <joint name="wrist_3_joint" value="0.0054638795" />
+  </group_state>
+  <!-- Empty-hand lateral observations for the real calibrated wrist camera.
+       +Y left, -Y right. Return through vertical_compact between views. -->
+  <group_state name="wrist_left35" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="0.5959466710" />
+    <joint name="shoulder_lift_joint" value="-1.5152056201" />
+    <joint name="elbow_joint" value="1.3305443814" />
+    <joint name="wrist_1_joint" value="-1.3587405121" />
+    <joint name="wrist_2_joint" value="-2.1846819719" />
+    <joint name="wrist_3_joint" value="0.5673634921" />
+  </group_state>
+  <group_state name="wrist_right35" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-1.1492135814" />
+    <joint name="shoulder_lift_joint" value="-1.3730825257" />
+    <joint name="elbow_joint" value="1.1713356553" />
+    <joint name="wrist_1_joint" value="-0.9846590475" />
+    <joint name="wrist_2_joint" value="-1.0602918810" />
+    <joint name="wrist_3_joint" value="-1.2249019596" />
+  </group_state>
+  <!-- Wrist optical centre in world, mm: (490,324,425) and (490,-276,425). -->
+  <group_state name="wrist_left35_425" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="0.5040001336" />
+    <joint name="shoulder_lift_joint" value="-1.6003357732" />
+    <joint name="elbow_joint" value="1.7905205058" />
+    <joint name="wrist_1_joint" value="-1.7970340194" />
+    <joint name="wrist_2_joint" value="-2.1842984084" />
+    <joint name="wrist_3_joint" value="0.4583761231" />
+  </group_state>
+  <group_state name="wrist_right35_425" group="ur_manipulator">
+    <joint name="shoulder_pan_joint" value="-1.0608664403" />
+    <joint name="shoulder_lift_joint" value="-1.5580768052" />
+    <joint name="elbow_joint" value="1.7468854911" />
+    <joint name="wrist_1_joint" value="-1.4243658657" />
+    <joint name="wrist_2_joint" value="-1.0284184369" />
+    <joint name="wrist_3_joint" value="-1.1259135341" />
+  </group_state>
   <group_state name="vertical_compact" group="ur_manipulator">
-    <joint name="shoulder_pan_joint" value="-0.245430254" />
-    <joint name="shoulder_lift_joint" value="-1.356717949" />
-    <joint name="elbow_joint" value="0.860299116" />
-    <joint name="wrist_1_joint" value="-1.074377494" />
-    <joint name="wrist_2_joint" value="-1.570796327" />
-    <joint name="wrist_3_joint" value="-0.245430254" />
+    <joint name="shoulder_pan_joint" value="-0.3096812705" />
+    <joint name="shoulder_lift_joint" value="-1.4281923500" />
+    <joint name="elbow_joint" value="1.1012086836" />
+    <joint name="wrist_1_joint" value="-1.2639104272" />
+    <joint name="wrist_2_joint" value="-1.5565639698" />
+    <joint name="wrist_3_joint" value="-0.3154874352" />
   </group_state>
   <group_state name="vertical_refill" group="ur_manipulator">
     <joint name="shoulder_pan_joint" value="-0.250058621" />

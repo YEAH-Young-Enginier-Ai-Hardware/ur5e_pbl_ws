@@ -7,11 +7,17 @@
   <license>See bundled licenses</license>
 
   <exec_depend>rclpy</exec_depend>
+  <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>builtin_interfaces</exec_depend>
   <exec_depend>control_msgs</exec_depend>
+  <exec_depend>controller_manager_msgs</exec_depend>
+  <exec_depend>shape_msgs</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <exec_depend>python3-tk</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>moveit_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>message_filters</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>trajectory_msgs</exec_depend>
   <exec_depend>pbl_cell</exec_depend>
@@ -25,6 +31,9 @@
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>ur5e_ag95_moveit_config</exec_depend>
   <test_depend>python3-pytest</test_depend>
+  <test_depend>python3-scipy</test_depend>
+  <test_depend>python3-pykdl</test_depend>
+  <test_depend>xacro</test_depend>
 
   <export>
     <build_type>ament_python</build_type>

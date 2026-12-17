@@ -9,8 +9,9 @@ cameras:
     serial: '263822070496'
     namespace: camera
     camera_name: camera
-    color_profile: 640x360x15
-    depth_profile: 640x360x15
+    # Keep short-range depth for close rechecks and align it to full HD RGB.
+    color_profile: 1920x1080x15
+    depth_profile: 848x480x15
     parent: d435_mount
     # Hand-eye validation: docs/midterm/2026-12-12/README.md
     optical_pose: {xyz: [0.0351177369, 0.0018734061, -0.0018798673], quat_xyzw: [0.0001534636, 0.0111834050, -0.9999361288, 0.0016267086]}

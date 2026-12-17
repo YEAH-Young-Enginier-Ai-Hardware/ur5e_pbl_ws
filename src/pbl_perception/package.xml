@@ -16,6 +16,11 @@
   <exec_depend>vision_msgs</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
   <exec_depend>pbl_interfaces</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-reportlab</exec_depend>
+  <exec_depend>python3-pil.imagetk</exec_depend>
+  <exec_depend>python3-tk</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
 

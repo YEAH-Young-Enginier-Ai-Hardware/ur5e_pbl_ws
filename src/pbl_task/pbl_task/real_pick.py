@@ -46,26 +46,28 @@ It reuses PickDemo's motions (scan, plan_grasp, pick, place 'back', recover), so
 real robot runs exactly the steps tested in the simulation. Needs real.launch.py with
 perception:=true (and gripper:=dh for mode pick) running.
 """
+from dataclasses import asdict
+import json
 import math
+import os
+import tempfile
 import time
 
 import numpy as np
 import rclpy
 from rclpy.time import Time
 
-import json
-import os
-from dataclasses import asdict
-
 from geometry_msgs.msg import Pose
 from rcl_interfaces.msg import ParameterDescriptor
+from rcl_interfaces.srv import GetParameters
 from moveit_msgs.msg import CollisionObject, PlanningScene
 from moveit_msgs.srv import ApplyPlanningScene
 from shape_msgs.msg import SolidPrimitive
 
-from pbl_perception.catalog import CATALOG
+from pbl_perception import side_box
+from pbl_perception.catalog import CATALOG, RESIDUAL_BOX
 
-from . import gripper
+from . import ba_tip, gripper
 from .packing import Placement
 from . import pick_demo as pd
 from .pick_demo import APPROACH, Failure, PickDemo, tool_pose
@@ -73,23 +75,24 @@ from .pick_demo import APPROACH, Failure, PickDemo, tool_pose
 WRIST_CAMERA = 'camera_color_optical_frame'
 
 
-CABLE_RANGE = pd.CABLE_RANGE
+# Keep hardware defaults independent of simulation joint ranges.
+CABLE_RANGE = '150,115,140,200,105,150'
 
 
 class RealPick(PickDemo):
+    FINGERS = ba_tip
+    DEFAULT_CABLE_RANGE = CABLE_RANGE
     NODE_NAME = 'pbl_real_pick'
+    MODES = ('approach', 'pick', 'hover', 'inspect', 'load', 'pallet_check', 'unwind')
     REQUIRE_CABLE_LIMITS = True
     MOTION_DEFAULTS = (.15, .10, .10)
     INSPECTION_DEFAULTS = (2, .8)
-    # 2026-12-12: tilted 90 deg at (0.84, 0, 0.30) the object needs wrist_1 156 deg from
-    # scan, past its 125 deg cable range (no inspection was possible). 65 deg at
-    # (0.72, 0, 0.38) needs 103 deg (both views inside the ranges), and the fixed camera
-    # still sees the bottom 43 deg off its axis (40 deg before).
+    # Legacy real_pick view. RealVertical selects its own inspection pose.
     INSPECTION_POSE = ([.72, 0., .38], 65.)
 
     def __init__(self):
         super().__init__()
-        self.mode = self.declare_parameter('mode', 'approach').value
+        self.mode = self.declare_parameter('mode', self.MODES[0]).value
         self.target = str(self.declare_parameter('target', '').value).upper()
         self.hold_seconds = float(self.declare_parameter('hold', 3.).value)
         self.clearance = float(self.declare_parameter('clearance', .02).value)
@@ -116,9 +119,8 @@ class RealPick(PickDemo):
         self.state_path = os.path.expanduser(str(self.declare_parameter(
             'pallet_state', f'~/ur5e_pbl_ws/data/real/pallet_state{suffix}.json').value))
         self.reset_pallet = bool(self.declare_parameter('reset_pallet', False).value)
-        modes = ('approach', 'pick', 'hover', 'inspect', 'load', 'pallet_check', 'unwind')
-        if self.mode not in modes:
-            raise ValueError(f"mode must be one of {modes}, not {self.mode!r}")
+        if self.mode not in self.MODES:
+            raise ValueError(f"mode must be one of {self.MODES}, not {self.mode!r}")
         self.apply_scene = self.create_client(ApplyPlanningScene, '/apply_planning_scene')
         self.scene_ids = []
         self.label_camera = self.wrist_camera = None   # no sticker reading before the pick
@@ -129,17 +131,48 @@ class RealPick(PickDemo):
 
     def open_gap(self, width):
         # Also used for the neighbour check, so a fully open grasp is checked fully open.
-        return gripper.MAX_GAP if self.full_open else super().open_gap(width)
+        return gripper.MAX_GAP if self.full_open else super().open_gap(width + 2*ba_tip.LIP_INSET)
 
-    def refine_grasp(self, grasp, objects):
-        """Detect the target again from close above it and plan the grasp from that view.
+    @staticmethod
+    def expected_gap(obj):
+        return ba_tip.contact_gap(obj.code)
 
-        From the scan pose the target is 0.4-0.6 m away and seen at an angle, so small
-        errors in the camera pose move the estimate by several mm. Here the wrist camera
-        looks straight down at it from refine_height above its top. The new estimate must
-        lie within refine_match of the scan one; neighbours the close view does not show
-        keep their scan estimates.
-        """
+    def grasp_tcp_z(self, code, top, width):
+        return ba_tip.grasp_z(code, top, pd.TABLE_Z)
+
+    def grasp_geometry(self, obj):
+        width, yaw, period = super().grasp_geometry(obj)
+        if CATALOG[obj.code].shape == 'hex':
+            # Leave the detection in its original frame for outline and close-view checks.
+            return ba_tip.approach_span(obj), yaw + ba_tip.HEX_YAW_OFFSET, math.pi / 3
+        if obj.code in side_box.ANY_FACE:
+            return side_box.envelope(obj.code).width, yaw, period
+        return width, yaw, period
+
+    def item(self, grasp, label):
+        item = super().item(grasp, label)
+        if grasp.obj.code in side_box.ANY_FACE:
+            part = side_box.envelope(grasp.obj.code)
+            item.along_closing, item.along_other = part.width, part.length
+        if item.shape == 'hex':
+            # At release the corner diagonal runs along the jaw axis.
+            item.along_closing, item.along_other = item.along_other, item.along_closing
+        return item
+
+    def plan_grasp(self, obj, objects, *, minimum_tcp_z=-math.inf):
+        if obj.code not in CATALOG:
+            return None, 'unknown B_A contact geometry'
+        if CATALOG[obj.code].shape == 'hex':
+            q = obj.pose.orientation
+            if not (obj.shape == 'hex' and obj.length > 0 and abs(math.hypot(q.z, q.w)-1.) < 1.e-5):
+                return None, 'invalid hexagonal prism dimensions or yaw'
+        if not all(0 < width <= ba_tip.MAX_OPENING - 2*pd.MIN_MARGIN
+                   for width in (obj.width, obj.grasp_width, ba_tip.approach_span(obj))):
+            return None, 'insufficient clearance at the 89 mm B_A tip opening'
+        return super().plan_grasp(obj, objects, minimum_tcp_z=minimum_tcp_z)
+
+    def move_for_close(self, grasp):
+        """Aim the wrist camera at the estimated top centre."""
         obj = grasp.obj
         top = np.array([obj.pose.position.x, obj.pose.position.y, obj.pose.position.z])
         try:
@@ -172,7 +205,27 @@ class RealPick(PickDemo):
         except Failure as error:
             self.get_logger().info(f'{error}; planning instead')
             self.move_to(joints, what)
-        seen = self.detect_here(settle=1.)
+
+    def observe_close(self, grasp):
+        self.move_for_close(grasp)
+        return self.detect_here(settle=1.)
+
+    def refine_grasp(self, grasp, objects):
+        """Replan from close above, keeping scan neighbours outside the close view."""
+        obj = grasp.obj
+        top = np.array([obj.pose.position.x, obj.pose.position.y, obj.pose.position.z])
+        seen = self.observe_close(grasp)
+        if any((entry.get('close') or {}).get('method') == 'top_iou'
+               for entry in (getattr(self, 'close_entries', None) or ())):
+            # The 2D comparison verifies identity only. The original scan
+            # supplies all grasp coordinates, dimensions and the closing yaw.
+            obstacles = [o for o, entry in zip(seen, self.close_entries, strict=True)
+                         if not entry.get('close')]
+            refined, reason = self.plan_grasp(obj, [*objects, *obstacles])
+            if refined is None:
+                raise Failure(f'{obj.code} 윗면 일치 · 파지 경로 보류 · {reason}')
+            self.get_logger().info(f'{obj.code} 윗면 일치 · 스캔 파지 위치와 방향 유지')
+            return refined
 
         def distance(o):
             return math.hypot(o.pose.position.x - top[0], o.pose.position.y - top[1])
@@ -193,9 +246,14 @@ class RealPick(PickDemo):
         self.get_logger().info(f'{new.code} from close above: moved {np.round(shift, 1).tolist()} mm (x, y, top z), '
                                f'yaw {turn:+.1f} deg, height {new.height * 1000:.0f} mm '
                                f'(scan {obj.height * 1000:.0f} mm)')
+        # A top-only verification updates just the selected part. Even a
+        # similarly located blob in the crop cannot replace a scan obstacle.
+        top_only = any((entry.get('close') or {}).get('method') == 'top'
+                       for entry in (getattr(self, 'close_entries', None) or ()))
         others = [o for o in objects if o is not obj and
-                  all(math.hypot(o.pose.position.x - s.pose.position.x, o.pose.position.y - s.pose.position.y)
-                      > self.refine_match for s in seen)]
+                  (top_only or getattr(o, 'shape', '') == RESIDUAL_BOX or
+                   all(math.hypot(o.pose.position.x - s.pose.position.x, o.pose.position.y - s.pose.position.y)
+                       > self.refine_match for s in seen))]
         refined, reason = self.plan_grasp(new, seen + others)
         if refined is None:
             raise Failure(f'{new.code} from close above: {reason}')
@@ -313,16 +371,52 @@ class RealPick(PickDemo):
             obj.primitives, obj.primitive_poses = [prim], [pose]
         return obj
 
-    def apply_objects(self, objects):
-        if not objects:
+    def apply_objects(self, objects, attached=()):
+        if not objects and not attached:
             return
         if not self.apply_scene.wait_for_service(timeout_sec=5.):
-            self.get_logger().warning('/apply_planning_scene not available: pallet objects not in MoveIt')
-            return
+            raise Failure('/apply_planning_scene not available')
         scene = PlanningScene(is_diff=True)
         scene.robot_state.is_diff = True
+        scene.robot_state.attached_collision_objects = list(attached)
         scene.world.collision_objects = objects
-        self.wait(self.apply_scene.call_async(ApplyPlanningScene.Request(scene=scene)), 5., 'apply scene')
+        response = self.wait(self.apply_scene.call_async(ApplyPlanningScene.Request(scene=scene)), 5., 'apply scene')
+        if not response.success:
+            raise Failure('MoveIt rejected the planning scene update')
+
+    def _pallet_scene_ids(self):
+        request = pd.GetPlanningScene.Request()
+        request.components.components = (pd.PlanningSceneComponents.WORLD_OBJECT_NAMES |
+                                         pd.PlanningSceneComponents.ROBOT_STATE_ATTACHED_OBJECTS)
+        scene = self.wait(self.scene.call_async(request), 5., 'check pallet reset').scene
+        if scene.robot_state.attached_collision_objects:
+            raise Failure('pallet reset blocked: MoveIt still has an attached object')
+        ids = {obj.id for obj in scene.world.collision_objects}
+        if 'pallet_deck' not in ids:
+            raise Failure('pallet reset blocked: pallet_deck is missing from MoveIt')
+        return {name for name in ids if name.startswith('pallet_') and name != 'pallet_deck'}
+
+    def _reset_pallet_scene(self, entries):
+        # A restarted MoveIt may have only the deck. REMOVE for an absent
+        # object fails the entire diff, even if other removals already ran.
+        saved = set()
+        for entry in entries:
+            name = entry.get('scene_id')
+            if not isinstance(name, str) or not name.startswith('pallet_') or name == 'pallet_deck':
+                raise Failure(f'pallet reset blocked: invalid stored object ID {name!r}')
+            saved.add(name)
+        present = self._pallet_scene_ids()
+        unexpected = present - saved
+        if unexpected:
+            raise Failure(f'pallet reset blocked: unrecorded MoveIt objects {sorted(unexpected)}')
+        if present:
+            self.apply_objects([self.scene_object(name, None, None, 0, remove=True)
+                                for name in sorted(present)])
+            remaining = self._pallet_scene_ids()
+            if remaining:
+                raise Failure(f'pallet reset incomplete: MoveIt still contains {sorted(remaining)}')
+        self.get_logger().info(f'팔레트 초기화 확인 · MoveIt에서 제거 {len(present)}개, '
+                               f'이미 없는 물체 {len(saved - present)}개')
 
     def load_pallet(self):
         entries = []
@@ -330,14 +424,16 @@ class RealPick(PickDemo):
             with open(self.state_path) as f:
                 state = json.load(f)
             entries = state.get('placed', [])
-            if entries and not self.reset_pallet and tuple(state.get('pallet', ())) != self.pallet_area:
+            same_deck = (tuple(state.get('pallet', ())) == self.pallet_area
+                         and state.get('top', pd.PALLET_TOP) == self.pallet.top)
+            if entries and not self.reset_pallet and not same_deck:
                 raise Failure('saved pallet belongs to a different layout; check pallet_state')
         if self.reset_pallet:
-            self.apply_objects([self.scene_object(e['scene_id'], e['shape'], None, 0, remove=True)
-                                for e in entries if e.get('scene_id')])
-            entries = []
+            self._reset_pallet_scene(entries)
             self.save_pallet([])
+            self.saved = []
             self.get_logger().info('pallet reset: empty')
+            return
         objects = []
         for e in entries:
             placement = Placement(**{k: (tuple(v) if k == 'box' else v) for k, v in e['placement'].items()})
@@ -350,9 +446,13 @@ class RealPick(PickDemo):
                                    ', '.join(f'{e["name"]}:{e["label"]} (layer {e["placement"]["layer"]})' for e in entries))
 
     def save_pallet(self, entries):
-        os.makedirs(os.path.dirname(self.state_path), exist_ok=True)
-        with open(self.state_path, 'w') as f:
-            json.dump({'pallet': list(self.pallet_area), 'placed': entries}, f, indent=1)
+        directory = os.path.dirname(os.path.abspath(self.state_path))
+        os.makedirs(directory, exist_ok=True)
+        state = json.dumps({'pallet': list(self.pallet_area), 'top': self.pallet.top, 'placed': entries},
+                           indent=1, allow_nan=False)
+        with tempfile.NamedTemporaryFile('w', dir=directory, delete=False) as f:
+            f.write(state)
+        os.replace(f.name, self.state_path)
 
     def label_for(self, code):
         return self.code_labels.get(code, self.default_label)
@@ -395,7 +495,7 @@ class RealPick(PickDemo):
             self.straight(tool_pose(x, y, z + APPROACH, reached), False, 'rise')
         self.get_logger().info(f'pallet check: {len(checked)}/{len(points)} points shown')
         self.go_to_scan()
-        return True
+        return len(checked) == len(points)
 
     def scan_for_load(self, expected_more):
         objects = self.scan()
@@ -482,8 +582,31 @@ class RealPick(PickDemo):
         t = self.tf.lookup_transform(pd.WORLD, pd.TCP, Time()).transform.translation
         return np.array([t.x, t.y, t.z])
 
+    def check_tip_model(self):
+        """Both TF and move_group must have been restarted with the new hand."""
+        try:
+            offset = self.tf.lookup_transform('ag95_ag95_base_link', pd.TCP, Time()).transform.translation
+        except Exception as error:
+            raise Failure(f'cannot verify B_A TCP transform: {error}') from error
+        if not np.allclose([offset.x, offset.y, offset.z], [0., 0., ba_tip.TCP_Z], atol=1e-6, rtol=0):
+            raise Failure('stale AG95 TF, expected B_A TCP 215.1 mm. Restart real.launch.py')
+        self.check_moveit_tip()
+
+    def check_moveit_tip(self):
+        client = self.create_client(GetParameters, '/move_group/get_parameters')
+        try:
+            if not client.wait_for_service(timeout_sec=3.):
+                raise Failure('cannot verify MoveIt B_A tip model')
+            request = GetParameters.Request(names=['robot_description'])
+            values = self.wait(client.call_async(request), 5., 'MoveIt tip model').values
+            if len(values) != 1 or not ba_tip.model_matches(values[0].string_value):
+                raise Failure('MoveIt is missing the B_A collision model. Restart real.launch.py')
+        finally:
+            self.destroy_client(client)
+
     def check_layout(self):
         """Require the selected MoveIt surfaces before the first vertical move."""
+        self.check_tip_model()
         layout = pd.CELL_LAYOUTS[self.cell_layout]
         regions = {'staging': layout['staging'], 'pallet_deck': layout['pallet'],
                    'buffer_n': layout['buffers']['N'], 'buffer_f': layout['buffers']['F']}
@@ -527,6 +650,8 @@ class RealPick(PickDemo):
         self.wait_for_servers()
         if self.cell_layout in pd.VERTICAL_POSES:
             self.check_layout()
+        else:
+            self.check_tip_model()
         self.get_logger().info(f'real pick: mode {self.mode}, target {self.target or "any"}, '
                                f'scan pose {self.scan_pose}, table_z {pd.TABLE_Z:+.3f} m, speed {self.speed}')
         if self.mode == 'unwind':
@@ -557,7 +682,7 @@ class RealPick(PickDemo):
         obj = grasp.obj
         x, y = obj.pose.position.x, obj.pose.position.y
         self.get_logger().info(f'target {obj.code} at ({x:.3f}, {y:.3f}), closing yaw {math.degrees(grasp.yaw):+.0f} deg, '
-                               f'grasp TCP height {grasp.tcp_z:.3f} m, finger opening {obj.grasp_width * 1000:.0f} mm')
+                               f'grasp TCP height {grasp.tcp_z:.3f} m, expected stroke {self.expected_gap(obj) * 1000:.0f} mm')
         try:
             if self.refine:
                 grasp = self.refine_grasp(grasp, objects)

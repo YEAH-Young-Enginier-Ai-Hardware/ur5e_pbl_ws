@@ -40,6 +40,8 @@ CATALOG = {
     'H1': _hex(52, 70), 'H2': _hex(62, 50), 'H3': _hex(69, 90),
 }
 SHAPES = ('box', 'cylinder', 'hex')
+# Non-pickable world-aligned collision cells. Length follows world X, width Y.
+RESIDUAL_BOX = 'residual_box'
 LABELS = ('N', 'H', 'F')
 
 
@@ -88,7 +90,13 @@ def width_profile(code, angles=PROFILE_ANGLES, corner=None):
     return flats * 2 / math.sqrt(3) * np.cos(np.radians(offset)) + 2 * r
 
 
-_PROFILES = {code: width_profile(code) for code in CATALOG}
+def _rotated_profiles(code):
+    template = width_profile(code)
+    period = {'box': 180, 'hex': 60, 'cylinder': 1}[CATALOG[code].shape]
+    return np.stack([np.roll(template, shift) for shift in range(period)])
+
+
+_PROFILES = {code: _rotated_profiles(code) for code in CATALOG}
 
 
 def match_profile(widths, height):
@@ -99,10 +107,8 @@ def match_profile(widths, height):
     """
     widths = np.asarray(widths)
     best, best_error = '', math.inf
-    for code, template in _PROFILES.items():
+    for code, shifted in _PROFILES.items():
         item = CATALOG[code]
-        period = {'box': 180, 'hex': 60, 'cylinder': 1}[item.shape]
-        shifted = np.stack([np.roll(template, shift) for shift in range(period)])
         side = float(np.sqrt(np.mean((shifted - widths) ** 2, axis=1)).min())
         error = math.sqrt((2 * (side / SIDE_TOLERANCE) ** 2 +
                            ((height - item.height) / HEIGHT_TOLERANCE) ** 2) / 3)

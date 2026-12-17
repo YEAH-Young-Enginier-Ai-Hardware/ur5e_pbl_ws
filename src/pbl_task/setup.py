@@ -9,7 +9,8 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
-        ('share/' + package_name + '/launch', ['launch/sim_pick.launch.py', 'launch/real_pick.launch.py']),
+        ('share/' + package_name + '/launch', ['launch/sim_pick.launch.py', 'launch/real_pick.launch.py',
+                                                'launch/real_vertical.launch.py', 'launch/real_front90.launch.py']),
     ],
     install_requires=['setuptools'],
     tests_require=['pytest'],
@@ -22,6 +23,10 @@ setup(
         'console_scripts': [
             'pick_demo = pbl_task.pick_demo:main',
             'real_pick = pbl_task.real_pick:main',
+            'real_vertical = pbl_task.real_vertical:main',
+            'real_feed = pbl_task.real_feed:main',
+            'feed_panel = pbl_task.feed_panel:main',
+            'jog = pbl_task.jog:main',
         ],
     },
 )

@@ -6,7 +6,7 @@ pick_demo and MoveIt use the simulation's gripper interface; the DH driver has i
   cell / MoveIt side                                   DH driver side
   /gripper_controller/follow_joint_trajectory  ---->   /gripper/forward_position_controller/commands
   /joint_states  ag95_left_outer_knuckle_joint  <---   /gripper/joint_states  left_outer_knuckle_joint
-  /gripper/opening  (pad gap, m)                <---
+  /gripper/opening  (nominal stroke, m)                <---
 
 The two joint angles mean different things. The simulation model's drive angle
 (0..0.93 rad) follows the AG95 linkage, and the pad gap is a non-linear function of
@@ -17,8 +17,9 @@ scaled to 0..0.93 rad, and that register is linear in the opening: 1000 = fully 
   command:  model angle -> gripper.gap_for_angle -> DH angle = CLOSED * (1 - gap / STROKE)
   state:    DH angle -> gap = STROKE * (1 - angle / CLOSED) -> gripper.angle_for_gap -> model angle
 
-The measured gap is published on /gripper/opening, as the simulator does: pick_demo
-uses it to check what it is holding.
+/gripper/opening stays in nominal stroke units. With the real B_A tips, the
+usable gap at the lips is 6 mm less. The task accounts for the V contact.
+The DH driver scale remains 0.93 even though the new command limit is 0.82.
 
 A trajectory goal is done when the fingers reach the target or stop moving (blocked
 by an object), like the simulated gripper; pick_demo then reads the settled opening.
@@ -35,7 +36,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64, Float64MultiArray
 
-from pbl_task import gripper
+from pbl_task import ba_tip, gripper
 
 MODEL_JOINT = gripper.JOINT                  # ag95_left_outer_knuckle_joint
 DH_JOINT = 'left_outer_knuckle_joint'
@@ -89,6 +90,10 @@ class Ag95Bridge(Node):
         trajectory = goal.trajectory
         if trajectory.joint_names != [MODEL_JOINT] or not trajectory.points:
             self.get_logger().warning(f'rejected gripper goal for joints {list(trajectory.joint_names)}')
+            return GoalResponse.REJECT
+        if any(len(p.positions) != 1 or not 0. <= p.positions[0] <= ba_tip.CLOSED_ANGLE
+               for p in trajectory.points):
+            self.get_logger().warning('rejected opening outside B_A tip joint limits')
             return GoalResponse.REJECT
         return GoalResponse.ACCEPT
 

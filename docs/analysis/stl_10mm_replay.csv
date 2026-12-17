@@ -1,0 +1,77 @@
+﻿저장 파일,후보,변경 후 X mm,Y mm,윗면 Z mm,기존 인식,변경 후 인식,STL 중앙값 mm,전체 10 mm 이내,기본 시점별 10 mm 이내 최저,기존 상부 20 mm 이내,변경 후 상부 10 mm 이내,기존 간섭 없는 방향 수,기존 검사 방향 수,기존 상승 간섭 검사,변경 후 간섭 없는 방향 수,변경 후 검사 방향 수,변경 후 상승 간섭 검사,변경 후 추가 판정
+cad_1797518389287035512.npz,H3,717.343,158.714,78.452,outside wrist image or truncated,outside wrist image or truncated,2.351,99.52%,98.80%,100.00%,99.51%,,,,,,,480 mm와 정면의 독립 판정 부족
+cad_1797518389287035512.npz,C3,713.849,-119.572,97.622,통과,통과,1.036,100.00%,100.00%,100.00%,99.01%,0,12,통과,0,12,통과,
+cad_1797518389287035512.npz,B4,725.035,5.502,53.038,"possible side-lying box, check oblique views","possible side-lying box, check oblique views",1.934,99.03%,98.45%,100.00%,99.03%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797517396267706228.npz,C3,714.27,-119.425,97.322,통과,통과,0.984,100.00%,100.00%,100.00%,99.57%,0,12,차단,0,12,차단,
+cad_1797517396267706228.npz,H3,717.6,158.537,78.498,outside wrist image or truncated,outside wrist image or truncated,2.397,99.54%,98.84%,100.00%,99.53%,,,,,,,시점 간 회전 불일치
+cad_1797517396267706228.npz,B4,725.422,5.407,52.716,"possible side-lying box, check oblique views","possible side-lying box, check oblique views",1.413,98.78%,97.58%,100.00%,98.78%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797513384323177364.npz,B4,579.514,-78.666,53.08,"side-lying box, grasp disabled","side-lying box, grasp disabled",1.981,96.02%,94.75%,100.00%,95.98%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797513384323177364.npz,H3,587.088,113.799,78.963,통과,통과,1.303,100.00%,100.00%,100.00%,100.00%,6,6,통과,6,6,통과,
+cad_1797513384323177364.npz,C3,718.276,-33.741,96.128,통과,통과,2.057,100.00%,100.00%,100.00%,98.92%,12,12,통과,12,12,통과,
+cad_1797513384323177364.npz,B4,722.836,130.181,58.943,outside wrist image or truncated,outside wrist image or truncated,2.85,99.99%,99.97%,100.00%,99.99%,,,,,,,480 mm와 정면의 독립 판정 부족
+cad_1797511993701799680.npz,B4,590.442,-78.366,53.099,"side-lying box, grasp disabled","side-lying box, grasp disabled",1.944,96.01%,91.86%,100.00%,95.98%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797511993701799680.npz,H3,595.355,114.644,79.082,통과,통과,1.308,100.00%,100.00%,100.00%,100.00%,6,6,통과,6,6,통과,
+cad_1797511993701799680.npz,C3,727.134,-32.81,96.117,outside wrist image or truncated,통과,2.764,100.00%,100.00%,100.00%,98.92%,,,,0,12,차단,
+cad_1797511993701799680.npz,B4,731.247,133.369,59.04,outside wrist image or truncated,outside wrist image or truncated,3.058,100.00%,100.00%,100.00%,100.00%,,,,,,,시점 간 형상 불일치
+cad_1797510033215524446.npz,B4,589.919,-79.737,53.607,"possible side-lying box, check oblique views","side-lying box, grasp disabled",2.501,94.79%,92.36%,100.00%,94.72%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797510033215524446.npz,H3,595.397,112.964,78.785,poor 3D surface agreement,통과,2.855,100.00%,100.00%,100.00%,100.00%,,,,0,6,차단,
+cad_1797510033215524446.npz,C3,726.915,-31.744,96.974,통과,통과,2.022,100.00%,100.00%,100.00%,99.95%,12,12,통과,12,12,통과,
+cad_1797510033215524446.npz,B4,731.623,131.92,59.057,outside wrist image or truncated,outside wrist image or truncated,3.126,100.00%,100.00%,100.00%,100.00%,,,,,,,480 mm와 정면의 독립 판정 부족
+cad_1797509670809270382.npz,B4,589.665,-78.05,53.555,"possible side-lying box, check oblique views","possible side-lying box, check oblique views",2.434,92.69%,89.13%,99.82%,92.57%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797509670809270382.npz,H3,594.087,114.833,78.485,통과,통과,2.628,99.99%,99.97%,100.00%,99.99%,6,6,통과,0,6,차단,
+cad_1797509670809270382.npz,C3,726.996,-31.931,96.69,outside wrist image or truncated,통과,2.119,100.00%,100.00%,100.00%,99.22%,,,,12,12,통과,
+cad_1797509670809270382.npz,B4,730.63,133.585,58.345,outside wrist image or truncated,outside wrist image or truncated,2.527,99.98%,99.94%,100.00%,99.98%,,,,,,,480 mm와 정면의 독립 판정 부족
+cad_1797504199458596224.npz,B4,588.554,-79.438,53.431,"possible side-lying box, check oblique views","side-lying box, grasp disabled",2.279,96.17%,93.97%,100.00%,96.12%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797504199458596224.npz,H3,594.499,113.079,78.437,통과,통과,1.329,99.97%,99.93%,100.00%,100.00%,6,6,통과,6,6,통과,
+cad_1797504199458596224.npz,C3,726.941,-32.032,96.535,통과,통과,1.918,100.00%,100.00%,100.00%,99.40%,12,12,통과,12,12,통과,
+cad_1797504199458596224.npz,B4,730.308,132.417,58.305,outside wrist image or truncated,outside wrist image or truncated,2.611,100.00%,100.00%,100.00%,100.00%,,,,,,,480 mm와 정면의 독립 판정 부족
+cad_1797503680841203888.npz,B4,589.935,-79.431,52.211,"possible side-lying box, check oblique views","possible side-lying box, check oblique views",2.476,94.88%,92.35%,100.00%,94.76%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797503680841203888.npz,H3,595.211,113.792,78.228,통과,통과,1.526,99.95%,99.87%,100.00%,100.00%,0,6,차단,0,6,차단,
+cad_1797503680841203888.npz,C3,727.023,-31.949,96.762,통과,통과,2.494,100.00%,100.00%,100.00%,99.24%,0,12,차단,0,12,차단,
+cad_1797503680841203888.npz,B4,731.588,132.697,58.246,outside wrist image or truncated,outside wrist image or truncated,3.137,100.00%,100.00%,100.00%,100.00%,,,,,,,시점 간 형상 불일치
+cad_1797503337710072755.npz,B4,589.896,-78.471,53.295,"possible side-lying box, check oblique views","possible side-lying box, check oblique views",2.148,94.11%,92.74%,99.82%,94.06%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797503337710072755.npz,H3,593.968,114.603,78.222,poor 3D surface agreement,통과,2.674,99.99%,99.97%,100.00%,99.99%,,,,0,6,차단,
+cad_1797503337710072755.npz,C3,727.575,-32.946,96.116,outside wrist image or truncated,통과,2.014,100.00%,100.00%,100.00%,98.95%,,,,0,12,통과,
+cad_1797503337710072755.npz,B4,731.033,133.939,58.316,outside wrist image or truncated,outside wrist image or truncated,2.582,100.00%,100.00%,100.00%,100.00%,,,,,,,시점 간 형상 불일치
+cad_1797501977956917134.npz,B4,589.925,-78.9,52.424,"possible side-lying box, check oblique views","side-lying box, grasp disabled",2.243,96.09%,94.46%,100.00%,96.07%,,,,,,,누움 또는 자세 불명 · 파지 보류
+cad_1797501977956917134.npz,H3,594.459,114.365,78.239,통과,통과,1.362,100.00%,100.00%,100.00%,100.00%,6,6,차단,6,6,차단,
+cad_1797501977956917134.npz,C3,727.667,-32.7,96.062,통과,통과,2.943,100.00%,100.00%,100.00%,98.94%,12,12,통과,12,12,통과,
+cad_1797501977956917134.npz,B4,730.934,132.585,58.149,통과,통과,1.077,100.00%,100.00%,100.00%,100.00%,0,4,차단,0,4,차단,
+cad_1797500062057563220.npz,B4,589.138,-78.55,53.163,"possible side-lying box, check oblique views","possible side-lying box, check oblique views",2.252,96.63%,94.90%,,,,,,,,,
+cad_1797500062057563220.npz,H3,594.158,113.916,78.947,통과,통과,1.225,100.00%,100.00%,,,0,6,통과,0,6,통과,
+cad_1797500062057563220.npz,C3,727.007,-32.504,97.119,outside wrist image or truncated,outside wrist image or truncated,1.183,100.00%,100.00%,,,,,,,,,
+cad_1797500062057563220.npz,B4,730.501,132.778,58.963,outside wrist image or truncated,outside wrist image or truncated,2.979,100.00%,100.00%,,,,,,,,,
+cad_1797498384409198661.npz,B4,590.061,-79.463,53.601,"possible side-lying box, check oblique views","side-lying box, grasp disabled",2.213,94.86%,92.79%,,,,,,,,,
+cad_1797498384409198661.npz,H3,595.36,113.347,78.717,통과,통과,1.48,100.00%,100.00%,,,0,6,통과,0,6,통과,
+cad_1797498384409198661.npz,C3,727.67,-33.261,96.735,outside wrist image or truncated,outside wrist image or truncated,1.111,100.00%,100.00%,,,,,,,,,
+cad_1797498384409198661.npz,B4,731.657,132.203,58.813,outside wrist image or truncated,outside wrist image or truncated,2.82,100.00%,100.00%,,,,,,,,,
+cad_1797498039649738042.npz,H3,485.584,118.208,78.578,outside wrist image or truncated,outside wrist image or truncated,3.369,99.32%,98.62%,,,,,,,,,
+cad_1797498039649738042.npz,B4,527.345,-74.149,53.181,"side-lying box, grasp disabled","side-lying box, grasp disabled",1.551,98.95%,97.45%,,,,,,,,,
+cad_1797498039649738042.npz,C3,643.043,-13.851,97.725,통과,통과,1.479,97.43%,96.78%,,,0,12,통과,0,12,통과,
+cad_1797498039649738042.npz,B4,646.701,132.501,58.696,"ambiguous box orientation, grasp disabled","ambiguous box orientation, grasp disabled",2.004,100.00%,100.00%,,,,,,,,,
+cad_1797497422254442487.npz,H3,485.646,118.555,78.581,outside wrist image or truncated,outside wrist image or truncated,2.901,99.75%,99.47%,,,,,,,,,
+cad_1797497422254442487.npz,B4,527.901,-73.484,53.331,"side-lying box, grasp disabled","side-lying box, grasp disabled",1.532,98.65%,96.38%,,,,,,,,,
+cad_1797497422254442487.npz,C3,643.713,-12.958,97.412,통과,통과,1.211,98.44%,97.41%,,,0,12,통과,0,12,통과,
+cad_1797497422254442487.npz,B4,646.878,132.817,58.471,"ambiguous box orientation, grasp disabled","ambiguous box orientation, grasp disabled",1.959,100.00%,100.00%,,,,,,,,,
+cad_1797495805976103457.npz,H3,486.227,118.796,77.739,outside wrist image or truncated,outside wrist image or truncated,2.003,99.94%,99.83%,,,,,,,,,
+cad_1797495805976103457.npz,B4,521.166,-114.473,54.406,"ambiguous box orientation, grasp disabled","ambiguous box orientation, grasp disabled",1.234,99.28%,98.29%,,,,,,,,,
+cad_1797495805976103457.npz,C3,647.306,-59.291,98.618,통과,통과,2.15,99.78%,99.49%,,,0,12,통과,0,12,통과,
+cad_1797495805976103457.npz,B4,648.65,133.525,57.712,"ambiguous box orientation, grasp disabled","ambiguous box orientation, grasp disabled",1.923,100.00%,100.00%,,,,,,,,,
+cad_1797445184285956798.npz,C3,541.697,-134.149,97.635,outside 425 mm scan region,outside 425 mm scan region,1.267,99.61%,99.20%,,,,,,,,,
+cad_1797445184285956798.npz,H3,547.719,183.625,77.776,outside 425 mm scan region,outside 425 mm scan region,1.615,99.99%,99.94%,,,,,,,,,
+cad_1797445184285956798.npz,C4,559.756,-2.434,33.573,poor 3D surface agreement,통과,3.616,99.80%,99.69%,,,,,,0,12,통과,
+cad_1797445184285956798.npz,B3,657.631,50.872,41.042,"ambiguous box orientation, grasp disabled","ambiguous box orientation, grasp disabled",1.319,99.65%,99.22%,,,,,,,,,
+cad_1797445184285956798.npz,C2,658.993,-112.96,47.82,통과,통과,1.689,100.00%,100.00%,,,6,12,통과,6,12,통과,
+cad_1797445184285956798.npz,B4,678.632,194.514,53.972,"ambiguous box orientation, grasp disabled","ambiguous box orientation, grasp disabled",1.308,99.84%,99.61%,,,,,,,,,
+cad_1797444474648609524.npz,C3,541.597,-134.352,97.981,outside 425 mm scan region,outside 425 mm scan region,1.449,99.89%,99.70%,,,,,,,,,
+cad_1797444474648609524.npz,H3,547.706,183.687,77.707,outside 425 mm scan region,outside 425 mm scan region,1.983,99.99%,99.96%,,,,,,,,,
+cad_1797444474648609524.npz,C4,559.56,-3.205,33.234,poor 3D surface agreement,통과,3.36,100.00%,100.00%,,,,,,0,12,통과,
+cad_1797444474648609524.npz,C2,658.663,-112.977,48.112,통과,통과,2.049,100.00%,100.00%,,,6,12,통과,6,12,통과,
+cad_1797444474648609524.npz,B3,657.584,50.901,41.495,"ambiguous box orientation, grasp disabled","ambiguous box orientation, grasp disabled",1.465,99.95%,99.88%,,,,,,,,,
+cad_1797444474648609524.npz,B4,678.034,194.198,53.859,"ambiguous box orientation, grasp disabled","ambiguous box orientation, grasp disabled",1.815,99.85%,99.68%,,,,,,,,,
+cad_1797444082649575959.npz,C3,541.221,-134.466,98.194,outside 425 mm scan region,outside 425 mm scan region,1.657,99.92%,99.76%,,,,,,,,,
+cad_1797444082649575959.npz,H3,547.177,183.82,78.016,outside 425 mm scan region,outside 425 mm scan region,1.45,100.00%,100.00%,,,,,,,,,
+cad_1797444082649575959.npz,C4,559.649,-3.211,33.136,poor 3D surface agreement,통과,3.162,100.00%,100.00%,,,,,,0,12,통과,
+cad_1797444082649575959.npz,C2,658.365,-113.422,48.236,통과,통과,2.086,100.00%,100.00%,,,6,12,통과,6,12,통과,
+cad_1797444082649575959.npz,B3,656.89,50.93,42.156,"possible side-lying box, check oblique views","possible side-lying box, check oblique views",1.408,100.00%,100.00%,,,,,,,,,
+cad_1797444082649575959.npz,B4,678.034,193.817,54.063,"ambiguous box orientation, grasp disabled","ambiguous box orientation, grasp disabled",1.168,95.59%,84.89%,,,,,,,,,
