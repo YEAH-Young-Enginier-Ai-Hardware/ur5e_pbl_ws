@@ -770,3 +770,17 @@ B6 C3 C1 H1 H2 B1 6개를 놓았다. B4·B5·C4·H3는 AG95보다 크고, B2·B3
 - (해결, 2026-11-30) STL 치수에서는 13종 모두 AG95로 잡을 수 있다. 팀 그리퍼로 바꿀 때는 손가락 형상 표 [gripper.py](src/pbl_task/pbl_task/gripper.py)만 바꾸면 된다.
 - (해결) 적재 규칙(H는 바닥, F 위에 금지, 층수 제한 없음)은 [packing.py](src/pbl_task/pbl_task/packing.py)로 구현했다(위 "파렛트 적재").
 - 적재함 먼 쪽 자리는 경로 계획이 가끔 실패한다(재시도로 해결). 고정된 중간 자세를 거치게 하면 더 안정적일 것이다.
+
+## 고정 D435i 스티커 검출 (YOLO11n, 2026-12-17)
+
+[모델 패키지 다운로드](docs/sticker-vision/hfn-20261217/sticker_hfn_release.zip?raw=true) · [실행 방법과 평가 결과](docs/sticker-vision/hfn-20261217/README.md)
+
+고정 카메라의 RGB 영상에서 스티커 위치와 중량물(H), 취급주의(F), 일반(N)을 검출한다.
+이 모델의 N은 일반 스티커를 뜻한다. 시뮬레이션에서 스티커가 없는 물체를 N으로 두는 규칙과 구분하며, 미검출 시 판정을 보류한다.
+
+| 중량물 H1 | 취급주의 F3 | 일반 N2 |
+| --- | --- | --- |
+| ![원기둥의 중량물 스티커](docs/sticker-vision/hfn-20261217/examples/H1.jpg) | ![직육면체의 취급주의 스티커](docs/sticker-vision/hfn-20261217/examples/F3.jpg) | ![육각기둥의 일반 스티커](docs/sticker-vision/hfn-20261217/examples/N2.jpg) |
+
+사람이 물체를 회전시킨 시험 사진 291장 중 288장에서 위치와 클래스가 일치했다(검출 점수 ≥ 0.50, IoU ≥ 0.50).
+실제 UR5e 파지 상태에서 작업대의 다른 스티커를 배제하는 성능은 아직 검증하지 않았다.
