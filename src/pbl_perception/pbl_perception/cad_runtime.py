@@ -17,10 +17,10 @@ from std_srvs.srv import Trigger
 from tf2_ros import TransformException
 from visualization_msgs.msg import Marker
 
-from . import cad, front_calibration, grasp_obstacles, multiview, scene_alignment, side_box, side_hex
+from . import cad, front_calibration, grasp_obstacles, lower_preview, multiview, scene_alignment, side_box, side_hex
 from .geometry import fuse
 from .green_screen import fuse_cloth
-from .object_node import aligned_cloth, depth_metres
+from .object_node import after_cutoff, aligned_cloth, depth_metres
 from .wrist_views import EXTRA, VIEW_RGB
 
 
@@ -135,6 +135,8 @@ class CadRuntime:
             self.sync.registerCallback(self.on_front)
 
     def on_front(self, image, info, colour=None):
+        if not after_cutoff(self.node, image, info, colour):
+            return
         if (image.header.frame_id != front_calibration.FRONT or info.header.frame_id != image.header.frame_id
                 or (image.width, image.height) != self.size or (info.width, info.height) != self.size
                 or not np.allclose(np.array(info.k)[[0, 4, 2, 5]], self.k, atol=.1)):
@@ -200,6 +202,7 @@ class CadRuntime:
                 return self.sequence.capture(stage, wrist, stamps, stamp_ns,
                                              node.params, node.workspace, debug, diagnostic=True)
 
+            fixed = None
             if front is None:
                 estimates, batch = capture()
             else:
@@ -210,15 +213,20 @@ class CadRuntime:
                     cloud = pool.submit(cad._cloud, front, node.params, node.workspace, front_debug,
                                         min_z=multiview.MIN_SIDE_Z)
                     estimates, batch = capture()
-                multiview.fuse_front(front, node.params, node.workspace, debug, estimates,
-                                     calibrated=bool(self.calibration), raw=cloud.result())
+                fixed = multiview.fuse_front(
+                    front, node.params, node.workspace, debug, estimates,
+                    calibrated=bool(self.calibration), raw=cloud.result(), floor_plane=front_debug.get('floor_plane'))
             if stage == 'finish':
                 estimates = grasp_obstacles.separate(estimates, batch, debug, node.params.table_z)
+                lower_preview.collect(estimates, batch, fixed, debug, node.params.table_z, multiview.MIN_SIDE_Z)
         else:
             if hasattr(self, 'sequence'):
                 self.sequence.clear()
+            vertical = not close and -wrist.rotation[2, 2] >= 0.996194698
             estimates = cad.detect_cad(wrist, node.params, node.workspace, front, debug,
-                                       close=close, top_only=close, reference=reference)
+                                       close=close, top_only=close, reference=reference,
+                                       merge_near_surface_for_replay=vertical and front is None,
+                                       **({'min_z': multiview.VERTICAL_VIEW_MIN_Z} if vertical else {}))
         self.snapshot = dict(stamps=stamps, table_z=node.params.table_z, close=close, top_only=close,
                              view_tolerance_mm=cad.VIEW_TOLERANCE_MM,
                              stl_tolerance_mm=cad.STL_TOLERANCE_MM,
@@ -244,6 +252,8 @@ class CadRuntime:
                 self.snapshot['followups'] = debug['followups']
             if stage == 'finish':
                 self.snapshot['quality'] = debug.get('quality', '')
+                if 'lower_cloud' in debug:
+                    self.snapshot['lower_points'] = len(debug['lower_cloud'])
                 self.snapshot['view_yaw_tolerance_deg'] = cad.VIEW_YAW_TOLERANCE_DEG
                 self.snapshot['min_view_overlap'] = cad.MIN_VIEW_OVERLAP
                 if front is not None:

@@ -22,8 +22,14 @@ def from_messages(objects):
     return estimates
 
 
-def end_faces(e):
-    """Two parallel end polygons of the STL in world mm, including lateral poses."""
+def end_faces(e, *, from_top=False):
+    """Two parallel end polygons of the STL in world mm, including lateral poses.
+
+    By default the model stands at the measured top minus the measured height,
+    which footprint() and the fragment checks rely on. from_top=True hangs the
+    model from the measured top instead (display only), so a part on a cloth
+    above the configured table is drawn where its points are.
+    """
     xy = outline(e.code)*1000
     ends = []
     for z in (0., CATALOG[e.code].height*1000):
@@ -33,8 +39,11 @@ def end_faces(e):
         elif side_box.fitted_pose(e):
             xyz = side_box.from_stl(e.code, side_box.fitted_pose(e), xyz)
         xyz[:, :2] = xyz[:, :2] @ rotation(e.yaw).T + e.center[:2]*1000
-        xyz[:, 2] += (e.center[2]-e.height)*1000
         ends.append(xyz)
+    height = max(end[:, 2].max() for end in ends)
+    base = e.center[2]*1000 - height if from_top else (e.center[2]-e.height)*1000
+    for xyz in ends:
+        xyz[:, 2] += base
     return ends
 
 

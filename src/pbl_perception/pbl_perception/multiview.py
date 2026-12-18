@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.transform import Rotation
 
-from . import cad, consensus, grasp_obstacles, side_box, side_hex, supplement
+from . import cad, consensus, grasp_obstacles, lower_preview, side_box, side_hex, supplement
 from .silhouette import outline, project
 from .wrist_views import (CAPTURE_POSITIONS, DETAIL, DETAIL_MAX, DETAIL_MIN, EXTRA,
                           FOLLOWUPS, POSITION_TOLERANCE, WIDE, WIDE_CAPTURES, aligned)
@@ -20,6 +20,11 @@ ROUTES = (STAGES, *(('start', 'left', 'right', 'tilt30', *steps, 'finish') for s
 MAX_SECONDS = 90.
 MIN_SIDE_Z = .016
 MIN_VERTICAL_MM = 28.
+# Height cutoff (m above the supply plane) of the straight-down wrist views
+# only: 585 mm start, finish and single scans, and 480 mm. 0 keeps every
+# point above the plane. The fitted floor plane (cad.FLOOR_CLEARANCE) and
+# the green mask still apply. MIN_VERTICAL_MM keeps its other roles.
+VERTICAL_VIEW_MIN_Z = 0.
 FINE_MM = 5.  # Fine alignment diagnostics, scene stability and obstacle evidence.
 MATCH_MM = cad.VIEW_TOLERANCE_MM
 MIN_OVERLAP = cad.MIN_VIEW_OVERLAP
@@ -47,6 +52,7 @@ class Sample:
     estimates: list = field(default_factory=list)
     # Raw table-relative mm -> aligned mm, for projecting residuals back into depth.
     alignment: tuple = None
+    floor_plane: np.ndarray = None  # Accepted plane in raw world metres, for display only.
 
     def scene(self):
         # Colour filtering must not hide a change between the two vertical views.
@@ -496,7 +502,7 @@ def _front_alignment(reference, raw, aligned, shift, angle, *, calibrated, detai
     return raw, np.zeros(3), 0., before, before, '초기 위치 유지'
 
 
-def fuse_front(front, params, workspace, debug, estimates, *, calibrated=False, raw=None):
+def fuse_front(front, params, workspace, debug, estimates, *, calibrated=False, raw=None, floor_plane=None):
     """Add a fourth view without moving the wrist anchor or promoting rejected candidates."""
     if 'registration_error' in debug:
         return
@@ -505,14 +511,17 @@ def fuse_front(front, params, workspace, debug, estimates, *, calibrated=False, 
     detail = not debug.get('wide_primary', False)
     reference = _core(points[debug['view_ids'] == 0], workspace, detail)
     if raw is None:
-        raw = cad._cloud(front, params, workspace, {}, min_z=MIN_SIDE_Z)
+        front_debug = {}
+        raw = cad._cloud(front, params, workspace, front_debug, min_z=MIN_SIDE_Z)
+        floor_plane = front_debug.get('floor_plane')
+    sample = Sample(front, raw, (), 0, stage='front', floor_plane=floor_plane)
     # Keep unmatched observations on a separate diagnostic channel. On failure
     # they stay in the input pose, without applying a rejected transform.
     debug['front_unshared'] = raw/1000 + origin
     source = _core(raw, workspace, detail)
     try:
         shift = _register(reference, source)
-        aligned, angle = refine_rotation(reference, source, raw, shift)
+        aligned, angle = refine_rotation(reference, source, raw, shift, sample=sample)
     except RegistrationError as exc:
         debug['front_status'] = f'고정 제외 · {exc} · 손목 정합 유지'
         return
@@ -535,6 +544,8 @@ def fuse_front(front, params, workspace, debug, estimates, *, calibrated=False, 
     _append_cloud(debug, shared, 3, params.table_z)
     debug['front_unshared'] = aligned[~shared_mask]/1000 + origin
     debug['front_shift'] = shift
+    if not angle:  # Preview may have backed off to a smaller translation or the original TF.
+        sample.alignment = (np.eye(3), shift)
     metrics = []
     for number, e in enumerate(estimates, 1):
         if not getattr(e, 'cad', None):
@@ -563,6 +574,7 @@ def fuse_front(front, params, workspace, debug, estimates, *, calibrated=False, 
                              f'· {FINE_MM:g} mm 이내 {np.mean(before <= FINE_MM):.1%} → {np.mean(after <= FINE_MM):.1%} '
                              f'· {mode} · STL {cad.STL_TOLERANCE_MM:g} mm 이내 '
                              + ' / '.join(metrics))
+    return sample
 
 
 class Sequence:
@@ -590,7 +602,8 @@ class Sequence:
                 # Keep the lower side wall band only for ICP and verification.
                 floor = {} if stage == 'overhead480' and view.scan_floor else None
                 raw = cad._foreground(view, params, workspace, debug, floor, excluded=sample.excluded,
-                                      min_z=MIN_VERTICAL_MM/1000 if stage == 'overhead480' else MIN_SIDE_Z)
+                                      min_z=VERTICAL_VIEW_MIN_Z if stage == 'overhead480' else MIN_SIDE_Z)
+                sample.floor_plane = debug.get('floor_plane')
                 sample.points = cad._voxel(raw)
                 parts = sample.points if stage == 'overhead480' else cad._voxel(raw[raw[:, 2] > MIN_VERTICAL_MM])
                 for mask in cad._clusters(parts):
@@ -614,7 +627,7 @@ class Sequence:
                 return [], list(self.samples)
             if stage == 'finish':
                 floor = {} if view.scan_floor else None
-                sample.points = cad._cloud(view, params, workspace, debug, floor, min_z=MIN_VERTICAL_MM/1000,
+                sample.points = cad._cloud(view, params, workspace, debug, floor, min_z=VERTICAL_VIEW_MIN_Z,
                                            excluded=sample.excluded)
                 sample.cloth_pixels = debug.get('cloth_pixels', 0)
                 batch = [*self.samples, sample]
@@ -624,7 +637,8 @@ class Sequence:
                 return result, batch
             floor = {} if view.scan_floor and view.cloth.size else None
             result = cad.detect_cad(view, params, workspace, debug=debug, floor_samples=floor,
-                                    min_z=MIN_VERTICAL_MM/1000 if stage == 'start' else MIN_SIDE_Z)
+                                    min_z=VERTICAL_VIEW_MIN_Z if stage == 'start' else MIN_SIDE_Z)
+            sample.floor_plane = debug.get('floor_plane')
             if floor is not None:
                 sample.floor_points = floor['points']
             sample.points = (debug['cloud'] - [0., 0., params.table_z])*1000
@@ -652,7 +666,11 @@ def replay_views(data, params, workspace, debug, *, diagnostic=False):
         view = cad.View.from_snapshot(data, prefix)
         result, batch = sequence.capture(stage, view, data[prefix+'stamps'], int(stamp),
                                          params, workspace, debug, diagnostic=diagnostic, replay=True)
+    fixed = None
     if 'front_depth' in data and 'registration_error' not in debug:
         front = cad.View.from_snapshot(data, 'front_')
-        fuse_front(front, params, workspace, debug, result, calibrated=bool(data.get('front_validated', False)))
-    return grasp_obstacles.separate_for_replay(result, batch, debug, params.table_z)
+        fixed = fuse_front(front, params, workspace, debug, result,
+                           calibrated=bool(data.get('front_validated', False)))
+    result = grasp_obstacles.separate_for_replay(result, batch, debug, params.table_z)
+    lower_preview.collect(result, batch, fixed, debug, params.table_z, MIN_SIDE_Z)
+    return result

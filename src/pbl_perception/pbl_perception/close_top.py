@@ -1,40 +1,227 @@
 """Verify a scan target in the wrist RGB image, independently of depth clearance."""
+from copy import copy
 import math
 
 import cv2
 import numpy as np
 
-from . import cad
-from .catalog import CATALOG, RESIDUAL_BOX, yaw_symmetry
+from . import cad, side_box
+from .catalog import CATALOG, HEIGHT_TOLERANCE, RESIDUAL_BOX, yaw_symmetry
 from .geometry import Estimate
 from .grasp_obstacles import collision_columns
 from .silhouette import back_project, outline, project
 
 
 def scan_reference(target):
-    """Copy the approved world pose into the request's immutable image reference."""
+    """Copy the approved world pose into the request's immutable image reference.
+
+    A box accepted on a side face (the real task's posed grasp) carries its
+    pose; its yaw is then the closing direction across the posed top face.
+    """
     p, q = target.pose.position, target.pose.orientation
-    if (not target.accepted or target.code not in CATALOG or target.shape != CATALOG[target.code].shape
+    posed = target.code in CATALOG and (
+        (target.shape in side_box.SHAPES and CATALOG[target.code].shape == 'box')
+        or (target.shape == side_box.HEX_SIDE and CATALOG[target.code].shape == 'hex'))
+    if (not target.accepted or target.code not in CATALOG
+            or (target.shape != CATALOG[target.code].shape and not posed)
             or not np.isfinite([p.x, p.y, p.z, q.z, q.w, target.length, target.width, target.height]).all()
             or abs(math.hypot(q.z, q.w)-1.) > 1.e-5):
         raise ValueError('근접 대조에는 스캔에서 통과한 세운 물체가 필요합니다.')
     return dict(code=target.code, center=[p.x, p.y, p.z], yaw=2*math.atan2(q.z, q.w),
-                length=target.length, width=target.width, height=target.height)
+                length=target.length, width=target.width, height=target.height,
+                pose=target.shape if posed else '')
 
 
-def _template(reference, camera, shape):
-    """Project the selected top at the original pose. Do not fit or rescale it to the new image."""
+def _outline(reference):
+    """Top outline at yaw 0, +X = closing. A posed box shows its posed top face."""
+    if reference.get('pose'):
+        part = side_box.posed(reference['code'], reference['pose'])
+        hx, hy = part.width/2, part.length/2
+        return np.array([[hx, hy], [-hx, hy], [-hx, -hy], [hx, -hy]])
+    return outline(reference['code'])
+
+
+def _part(reference):
+    pose = reference.get('pose')
+    return side_box.posed(reference['code'], pose) if pose else CATALOG[reference['code']]
+
+
+def _symmetry(reference):
+    part = _part(reference)
+    if reference.get('pose'):
+        return math.pi/2 if math.isclose(part.length, part.width) else math.pi
+    return yaw_symmetry(reference['code'])
+
+
+# The scan fixes identity, height and the top Z. The close top outline only
+# refines XY and yaw, within these bounds of the scan pose. A larger move
+# means another object or a contaminated silhouette, so it is never searched.
+MAX_SHIFT = .010
+MAX_TURN = math.radians(10.)
+# Coarse search over the whole bound, then a fine search around the best.
+_STEPS = ((.002, math.radians(2.)), (.0005, math.radians(.5)))
+# Another shape than the scan's: any yaw, coarser (identity, then a 1 mm, 1 deg pose).
+_FULL_STEPS = ((.004, math.radians(6.)), (.001, math.radians(1.)))
+SEARCH_PIXELS = 160
+# Share of the silhouette within this of its top height. A flat top (upright
+# part, box on a side face) is mostly at its top; a hexagonal prism lying on a
+# flat face shows its top flat (half its width) between two downward slopes.
+FLAT_BAND = .004
+SLOPED_BELOW = .75
+
+
+def _vertices(reference, dx=0., dy=0., turn=0.):
     x, y, z = reference['center']
-    xy = outline(reference['code']) @ cad.rotation(reference['yaw']).T + [x, y]
-    vertices = np.c_[xy, np.full(len(xy), z)]
+    xy = _outline(reference) @ cad.rotation(reference['yaw']+turn).T + [x+dx, y+dy]
+    return np.c_[xy, np.full(len(xy), z)]
+
+
+def _pixels(reference, camera, shape, dx=0., dy=0., turn=0.):
+    """Template polygon in pixels, or None if it is behind the camera or leaves the image."""
+    vertices = _vertices(reference, dx, dy, turn)
     if np.any(((vertices-camera[2]) @ camera[1])[:, 2] <= 0):
-        raise ValueError('스캔 대상이 손목 카메라 앞에 없습니다.')
+        return None
     uv = project(vertices, *camera)
-    if (not np.isfinite(uv).all() or np.any(uv < 0) or np.any(uv >= np.array(shape[::-1])-1)):
-        raise ValueError('스캔 대상 윗면이 카메라 화면에서 잘렸습니다.')
+    if not np.isfinite(uv).all() or np.any(uv < 0) or np.any(uv >= np.array(shape[::-1])-1):
+        return None
+    return uv
+
+
+def _fill(uv, shape):
     model = np.zeros(shape, np.uint8)
     cv2.fillConvexPoly(model, np.rint(uv*16).astype(np.int32), 1, shift=4)
     return model.astype(bool)
+
+
+def _template(reference, camera, shape):
+    """Project the selected top at the given pose. Never rescale it to the new image."""
+    vertices = _vertices(reference)
+    if np.any(((vertices-camera[2]) @ camera[1])[:, 2] <= 0):
+        raise ValueError('스캔 대상이 손목 카메라 앞에 없습니다.')
+    uv = _pixels(reference, camera, shape)
+    if uv is None:
+        raise ValueError('스캔 대상 윗면이 카메라 화면에서 잘렸습니다.')
+    return _fill(uv, shape)
+
+
+def _align(reference, face, camera, *, full_turn=False):
+    """Best overlap of the catalog top with one silhouette near the reference pose.
+
+    Returns (IoU, dx, dy, turn). Size, code and top Z stay those of the scan.
+    Ties prefer the smaller move. Every IoU is exact: the crop holds the whole
+    silhouette and every candidate template, which are skipped otherwise.
+    full_turn searches every yaw of the template's symmetry period, for a
+    candidate whose shape differs from the scan's (its scan yaw means nothing).
+    """
+    shape = face.shape
+    rows, cols = np.nonzero(face)
+    if not len(rows):
+        return 0., 0., 0., 0.
+    base = _pixels(reference, camera, shape)
+    if base is None:
+        return 0., 0., 0., 0.
+    radius = float(np.max(np.linalg.norm(_outline(reference), axis=1)))
+    distance = float(np.linalg.norm(np.asarray(reference['center'])-camera[2]))
+    sweep = radius if full_turn else radius*MAX_TURN
+    margin = int(math.ceil(1.5*max(camera[0][:2])*(MAX_SHIFT+sweep)/distance))+2
+    low = np.maximum(np.minimum([cols.min(), rows.min()], base.min(axis=0)).astype(int)-margin, 0)
+    high = np.minimum(np.maximum([cols.max(), rows.max()], base.max(axis=0)).astype(int)+margin+1,
+                      shape[::-1])
+    full = face[low[1]:high[1], low[0]:high[0]]
+    turns = _symmetry(reference) > 0
+    # Search on a reduced copy (<= SEARCH_PIXELS a side), then score the
+    # chosen pose once at full resolution. Full HD wrist frames are too large
+    # to render every candidate pose within the detection time limit.
+    factor = min(1., SEARCH_PIXELS/max(full.shape))
+    size = (max(1, round(full.shape[1]*factor)), max(1, round(full.shape[0]*factor)))
+    small = cv2.resize(full.astype(np.uint8)*255, size, interpolation=cv2.INTER_AREA) >= 128 \
+        if factor < 1. else full
+
+    def score(dx, dy, turn, crop=small, scale=factor):
+        uv = _pixels(reference, camera, shape, dx, dy, turn)
+        if uv is None:
+            return -1.
+        uv = (uv-low)*scale
+        if np.any(uv < 0) or np.any(uv >= np.array(crop.shape[::-1])-1):
+            return -1.
+        model = _fill(uv, crop.shape)
+        both = int(np.count_nonzero(model & crop))
+        return both / (int(np.count_nonzero(model))+int(np.count_nonzero(crop))-both)
+
+    best = (score(0., 0., 0.), 0., 0., 0.)
+    for i, (step, angle) in enumerate(_FULL_STEPS if full_turn else _STEPS):
+        if i == 0:
+            shifts = np.arange(-MAX_SHIFT, MAX_SHIFT+1e-9, step)
+            xs, ys = shifts, shifts
+            angles = np.arange(-MAX_TURN, MAX_TURN+1e-9, angle) if turns else [0.]
+            if full_turn and turns:
+                period = _symmetry(reference)
+                angles = np.arange(-period/2, period/2, angle)
+        else:
+            offsets = np.arange(-3, 4)
+            xs, ys = best[1]+offsets*step, best[2]+offsets*step
+            angles = best[3]+offsets*angle if turns else [0.]
+        for turn in angles:
+            if abs(turn) > MAX_TURN+1e-9 and not full_turn:
+                continue
+            for dx in xs:
+                for dy in ys:
+                    if math.hypot(dx, dy) > MAX_SHIFT+1e-9:
+                        continue
+                    value = score(dx, dy, turn)
+                    candidate = (value, float(dx), float(dy), float(turn))
+                    key = (value, -math.hypot(dx, dy), -abs(turn))
+                    if key > (best[0], -math.hypot(best[1], best[2]), -abs(best[3])):
+                        best = candidate
+    exact = score(*best[1:], crop=full, scale=1.)
+    return (max(exact, 0.), *best[1:])
+
+
+def top_flatness(wrist, face):
+    """Fraction of the silhouette's valid depth at its top height, or None."""
+    if not face.any():
+        return None
+    xyz = wrist.points()
+    valid = face & np.isfinite(wrist.depth) & (wrist.depth > 0)
+    heights = xyz[valid][:, 2]
+    if len(heights) < 50:
+        return None
+    top = np.percentile(heights, 95)
+    return float(np.mean(np.abs(heights-top) <= FLAT_BAND))
+
+
+def _code(key):
+    return key.split(' ')[0]
+
+
+def identity(reference):
+    """Key of a top hypothesis: the code, plus ' 누움' for a box on a side face."""
+    pose = reference.get('pose')
+    return f"{reference['code']} 누움" if pose else reference['code']
+
+
+def _candidates(reference):
+    """Every catalog top the scan's measured height could explain.
+
+    Upright parts and boxes resting on a side face, each at its own height,
+    of every other catalog part. The scan's footprint size is not used: the
+    close outline decides shape.
+    """
+    height, out = reference['height'], []
+    for code, part in CATALOG.items():
+        if code == reference['code']:
+            # Another pose of the same part is no rival identity (B3 upright
+            # 72 x 58 x 55 and B3 on its 72 x 55 face, 58 tall, look alike).
+            # The scan's 3D fit decides the pose.
+            continue
+        if abs(part.height-height) <= HEIGHT_TOLERANCE:
+            out.append(dict(reference, code=code, pose=''))
+        poses = (side_box.poses(code) if part.shape == 'box' and code not in side_box.ANY_FACE
+                 else (side_box.HEX_SIDE,) if part.shape == 'hex' else ())
+        for pose in poses:
+            if abs(side_box.posed(code, pose).height-height) <= HEIGHT_TOLERANCE:
+                out.append(dict(reference, code=code, pose=pose))
+    return out
 
 
 def _preview(labels, camera):
@@ -80,22 +267,87 @@ def _verify_rgb(wrist, reference):
     model = _template(reference, camera, labels.shape)
     # Count the complete silhouette, including spill outside the template.
     # The background label and disconnected fragments never vote together.
+    # The scan pose only selects the silhouette. Alignment cannot switch it.
     hits = np.bincount(labels[model], minlength=count)
     hits[0] = 0
     number = int(np.argmax(hits))
     face = (labels == number) if number else np.zeros_like(model)
-    score = int(hits[number]) / int(np.count_nonzero(model | face))
+    initial = int(hits[number]) / int(np.count_nonzero(model | face))
+    reference_at_scan = reference
+    score, dx, dy, turn = _align(reference, face, camera)
+    if score > initial:
+        x, y, z = reference['center']
+        reference = dict(reference, center=[x+dx, y+dy, z], yaw=reference['yaw']+turn)
+        model = _template(reference, camera, labels.shape)
+    else:
+        score, dx, dy, turn = initial, 0., 0., 0.
+    # Identity. The scan estimated size and height. The close outline now
+    # compares every top that height allows, each aligned on its own (other
+    # shapes over any yaw). A clearly better different top replaces the
+    # scan's identity: e.g. a square top scanned as a C1 cylinder.
+    scan = reference_at_scan
+    scan_key = identity(scan)
+    scores, poses = {scan_key: float(score)}, {scan_key: (reference, dx, dy, turn)}
+    lying_hex = {scan_key: scan.get('pose') == side_box.HEX_SIDE}
+    for candidate in _candidates(scan):
+        key = identity(candidate)
+        if key == scan_key:
+            continue
+        value, cdx, cdy, cturn = _align(candidate, face, camera, full_turn=True)
+        x, y, z = scan['center']
+        scores[key] = float(value)
+        poses[key] = (dict(candidate, center=[x+cdx, y+cdy, z], yaw=candidate['yaw']+cturn), cdx, cdy, cturn)
+        lying_hex[key] = candidate.get('pose') == side_box.HEX_SIDE
+    # The outline of a lying hexagon equals a box top (H1 70 x 60, B3 72 x 58).
+    # Depth separates them: compare only the tops the flatness allows.
+    flat = top_flatness(wrist, face)
+    sloped = flat is not None and flat < SLOPED_BELOW
+    eligible = {k for k in scores if flat is None or lying_hex[k] == sloped} or set(scores)
+    best = max(eligible, key=scores.get)
+    # Rivals are other parts. Two poses of one part (B2 upright 80 x 42 x 45,
+    # B2 on its 80 x 45 face 42 tall) look alike and need no lead.
+    rival = max((scores[k] for k in eligible if _code(k) != _code(best)), default=0.)
+    reclassified = None
+    if best != scan_key and scores[best] >= cad.MIN_TOP_IOU and scores[best]-rival >= cad.MIN_TOP_LEAD:
+        reclassified = dict(scan=scan_key, close=best)
+        reference, dx, dy, turn = poses[best]
+        score = scores[best]
+        model = _template(reference, camera, labels.shape)
+        part = _part(reference)
+        # The scan measured another shape. Report the catalog size of this one.
+        reference = dict(reference, length=part.length, width=part.width)
+    key = identity(reference)
+    rival = max((scores[k] for k in eligible if _code(k) != _code(key)), default=0.)
+    if key not in eligible:
+        # The scan's top contradicts the measured flatness: never accept it.
+        rival = max(rival, scores[best], 1.)
     code = reference['code']
-    part = CATALOG[code]
+    part = _part(reference)
     x, y, w, h = cv2.boundingRect((model | face).astype(np.uint8))
-    obj = Estimate(part.shape, (x, y, x+w, y+h), ok=score >= cad.MIN_TOP_IOU, code=code,
-                   center=np.asarray(reference['center']), yaw=reference['yaw'], grip=part.grip,
+    ok = score >= cad.MIN_TOP_IOU and score-rival >= cad.MIN_TOP_LEAD
+    obj = Estimate(reference.get('pose') or part.shape, (x, y, x+w, y+h), ok=ok, code=code,
+                   center=np.asarray(reference['center'], float), yaw=float(reference['yaw']), grip=part.grip,
                    height=reference['height'], length=reference['length'], width=reference['width'],
-                   symmetry=yaw_symmetry(code), num_points=int(face.sum()), match_error=1.-score)
+                   symmetry=_symmetry(reference), num_points=int(face.sum()), match_error=1.-score)
     obj.roi, obj.mask = obj.box, face[y:y+h, x:x+w]
-    obj.close = dict(method='top_iou', targeted=targeted, top_iou={code: score})
-    if not obj.ok:
-        obj.reason = f'{code} 윗면 겹침률 {score:.1%} · 기준 {cad.MIN_TOP_IOU:.0%} 미만'
+    obj.close = dict(method='top_iou', targeted=targeted, top_iou=scores, identity=key, aligned=True,
+                     top_flat=flat, top_shape=None if flat is None else ('sloped' if sloped else 'flat'),
+                     scan_iou=float(initial), shift_mm=float(math.hypot(dx, dy)*1000),
+                     turn_deg=float(math.degrees(turn)), max_shift_mm=MAX_SHIFT*1000,
+                     max_turn_deg=math.degrees(MAX_TURN))
+    if reclassified:
+        obj.close['reclassified'] = reclassified
+    if score < cad.MIN_TOP_IOU:
+        obj.reason = f'{key} 윗면 겹침률 {score:.1%} · 기준 {cad.MIN_TOP_IOU:.0%} 미만'
+        if best != key:
+            obj.reason += f' · 최고 {best} {scores[best]:.1%}'
+    elif key not in eligible:
+        obj.reason = (f'{key} 윗면 겹침률 {score:.1%} · 근접 윗면이 '
+                      f"{'비스듬함(누운 육각기둥)' if sloped else '평평함'} · 평탄 비율 {flat:.0%}")
+    elif not ok:
+        other = max((k for k in eligible if _code(k) != _code(key)), key=scores.get)
+        obj.reason = (f'{key} 윗면 겹침률 {score:.1%} · {other} {rival:.1%}와 차이 '
+                      f'{100*(score-rival):.1f}%p · 기준 {100*cad.MIN_TOP_LEAD:.0f}%p 미만')
     return obj, face, model
 
 
@@ -134,7 +386,17 @@ def _clearance(xyz, valid, cloth, face, model, obj, params, workspace, debug):
             if targeted or (obj.ok and reason == 'raised green surface'):
                 # The selected solid already occupies these voxels. A rejected
                 # or untargeted RGB template cannot claim a nearby object.
-                inside_target = cad.inside_part(obj, points, params.table_z)
+                solid = obj
+                if obj.shape == side_box.HEX_SIDE:
+                    # inside_part() has no lying-hexagon solid: the target's own
+                    # face pixels are already excluded above.
+                    solid = None
+                elif obj.shape in side_box.SHAPES:
+                    # inside_part() uses the side-box frame, not the closing yaw.
+                    solid = copy(obj)
+                    solid.yaw = side_box.axis_yaw(obj.code, obj.shape, obj.yaw)
+                inside_target = (cad.inside_part(solid, points, params.table_z) if solid is not None
+                                 else np.zeros(len(points), dtype=bool))
                 obj.close['contained_points'] += int(inside_target.sum())
                 points = points[~inside_target]
                 if not len(points):

@@ -1,5 +1,7 @@
 """One operator command per real front90 pick, with a fresh scan each time."""
 import argparse
+from copy import deepcopy
+import math
 import os
 import select
 import sys
@@ -7,26 +9,36 @@ import termios
 import time
 from types import SimpleNamespace
 
+import numpy as np
 import rclpy
 from rclpy.time import Time
+from tf2_ros import TransformException
 
-from pbl_perception.catalog import CATALOG
+from pbl_perception import side_box
+from pbl_perception.catalog import CATALOG, RESIDUAL_BOX
+from pbl_perception.fragments import FRAGMENT_REASONS
 
-from . import gripper, pick_demo as pd, real_vertical, wrist_scan
+from . import ba_tip, gripper, pick_demo as pd, real_vertical, wrist_scan
+from .labels import rotation_matrix
 from .pick_demo import Failure
+from .front_yolo import LABELS
 from .real_vertical import ARM, SPEEDS, RealVertical
 
 # Same families as the forward simulation's feed.py. The deck coordinates
 # themselves are resolved by vertical_packing for the actual x340 layout.
 BASES = ('C4', 'C3', 'B4', 'H1', 'B1')
+INSPECTION_MODES = ('yolo', 'photo')
+BATCH_COUNT = 4          # parts per multi-view batch (panel button)
+IDENTITY_MATCH = .020    # m, vertical rescan to multi-view identity
 
 
 def task_args(options):
     joint, linear, inspection = SPEEDS[options.speed]
     # ROS parses unquoted '?' as YAML. Pass the literal unknown label.
-    params = dict(mode='load', cell_layout='vertical_x340', table_z=-.015, count=1, max_layers=1,
+    params = dict(mode='load', cell_layout='vertical_x340', table_z=-.015, count=1, max_layers=2,
                   execute=options.execute, inspection_pose='front90', inspect_views=1,
                   label="'?'", detector=options.detector, show_before_load=not options.detector, view_hold=.8,
+                  front_yolo=not options.detector and getattr(options, 'inspection', 'yolo') == 'yolo',
                   velocity_scaling=joint, cartesian_scaling=linear, carry_scaling=linear,
                   inspection_scaling=inspection, wrist_speed=.4, full_open=True, refine=True,
                   refine_match=.02, read_labels=False, wrist_labels=False, startup_timeout=30.,
@@ -61,6 +73,14 @@ def request_cycle(node, number):
     return False
 
 
+def reason_text(reason):
+    try:
+        from pbl_perception.cad_viewer import translate_reason
+    except ImportError:   # no display libraries
+        return reason
+    return translate_reason(reason)
+
+
 def sticker_label(top, held):
     """Do not infer N from missing, partial or conflicting single-view evidence."""
     seen = {label for label in (top, held) if label in ('H', 'F')}
@@ -71,13 +91,272 @@ class RealFeed(RealVertical):
     MANUAL_FEED = True
     moving_cycle = False
 
+    def __init__(self):
+        super().__init__()
+        enabled = self.declare_parameter('front_yolo', not self.detector).value
+        self.front_yolo = None
+        if enabled:
+            from .front_yolo import FrontYolo
+
+            try:
+                self.front_yolo = FrontYolo(self)
+            except Exception as error:
+                raise Failure(f'정면 YOLO 초기화 실패: {error}. 검사 없이 실행하려면 --inspection photo를 선택하세요.') from error
+
     def run_action(self, client, goal, timeout, what):
         if not self.moving_cycle:
             raise RuntimeError(f'feed waiting: motion disabled ({what})')
         return super().run_action(client, goal, timeout, what)
 
+    def relax(self, objects):
+        """Accept the scan's identity of soft-rejected parts. Log only the reason.
+
+        A box lying on a side face becomes a part of its posed size: the top
+        it now shows and its posed height, closing across the shorter side.
+        """
+        for obj in objects:
+            if real_vertical.relaxable(obj):
+                obj.accepted = True
+                obj.grasp_width = CATALOG[obj.code].grip
+                self.get_logger().warning(f'{obj.code} rejected ({obj.reason}); identity accepted as a grasp candidate')
+                self.status(f'{obj.code} · 제외 사유 {reason_text(obj.reason)} · 판정 유지, 파지 후보로 진행')
+            elif real_vertical.lying_box(obj):
+                real_vertical.pose_lying_box(obj)
+                part = side_box.posed(obj.code, obj.shape)
+                self.get_logger().warning(f'{obj.code} on a side face ({obj.reason}); grasping its posed '
+                                          f'{part.length*1000:.0f} x {part.width*1000:.0f} x {part.height*1000:.0f} mm')
+                self.status(f'{obj.code} 누움 · 제외 사유 {reason_text(obj.reason)} · 누운 자세 그대로 파지 후보 '
+                            f'(윗면 {part.length*1000:.0f} × {part.width*1000:.0f} mm, 높이 {part.height*1000:.0f} mm)')
+
+    # Translate the held part toward the optical centre without changing its face.
+    CLOSER = .05
+    FRONT_OPTICAL = 'front_camera_color_optical_frame'
+    TOP_RETRY_HEIGHT = .260
+    TOP_MAX_DESCENT = .040
+
+    def wrist_retry_offset(self, obj, tcp):
+        """Follow the downward optical axis from the verified close pose."""
+        camera = self.tf.lookup_transform(pd.WORLD, real_vertical.WRIST_CAMERA, Time()).transform
+        axis = rotation_matrix(camera.rotation)[:, 2]
+        height = camera.translation.z - obj.pose.position.z
+        if not np.isfinite(axis).all() or axis[2] > -math.cos(math.radians(5)):
+            raise Failure('손목 카메라가 수직 촬영 범위를 벗어남')
+        if not self.TOP_RETRY_HEIGHT < height <= .340:
+            raise Failure(f'윗면 촬영 높이 {height*1000:.1f} mm · 추가 접근 불가')
+        travel = min(self.TOP_MAX_DESCENT, (height - self.TOP_RETRY_HEIGHT) / -axis[2])
+        offset = axis * travel
+        if tcp[2] + offset[2] - ba_tip.TIP_SWEEP < pd.TABLE_Z + ba_tip.FLOOR_CLEARANCE:
+            raise Failure('손목 재검사 손가락 바닥 여유 부족')
+        return offset, f'윗면 높이 {height*1000:.1f} → {(height + offset[2])*1000:.1f} mm'
+
+    def closer_read(self, grasp):
+        """Retry an unknown front label once at the same orientation, then return."""
+        return self.retry_inspection(grasp.obj, held_grasp=grasp)
+
+    def retry_inspection(self, obj, *, held_grasp=None):
+        """Plan both legs first. Only the front camera reads a held part."""
+        top = held_grasp is None
+        code = obj.code
+        name = '손목 윗면 근접' if top else '정면 근접'
+
+        def skip(reason):
+            message = f'{code} {name} 생략 · {reason}'
+            self.get_logger().warning(message)
+            self.status(message)
+            return '?'
+
+        def check_state(expected):
+            if top:
+                self.check_feedback()
+                if self.opening < .090:
+                    raise Failure(f'{name} · 그리퍼 열림 확인 실패')
+            else:
+                self.check_gap(self.expected_gap(obj))
+            attached = set() if top else {real_vertical.HELD}
+            if self.attached() != attached or not np.allclose(self.arm(), expected, atol=.005, rtol=0.):
+                raise Failure(f'{name} · 파지 물체 또는 관절 위치 불일치')
+
+        start = list(self.arm())
+        check_state(start)
+        try:
+            here = self.tf.lookup_transform(pd.WORLD, pd.TCP, Time()).transform
+            tcp = np.array([here.translation.x, here.translation.y, here.translation.z])
+            if not np.isfinite(tcp).all():
+                return skip('TCP 위치 확인 실패')
+            if top:
+                offset, detail = self.wrist_retry_offset(obj, tcp)
+            else:
+                camera = self.tf.lookup_transform(pd.WORLD, self.FRONT_OPTICAL, Time()).transform
+                centre = np.array([camera.translation.x, camera.translation.y, camera.translation.z])
+                towards = centre - np.asarray(self.inspection_centre, float)
+                distance = np.linalg.norm(towards)
+                if not np.isfinite(distance) or distance <= self.CLOSER:
+                    return skip('고정 카메라 위치 확인 실패')
+                offset = towards * (self.CLOSER / distance)
+                detail = f'고정 카메라 쪽 {self.CLOSER*1000:.0f} mm'
+        except TransformException as error:
+            return skip(f'TF 확인 실패 · {error}')
+        except Failure as error:
+            return skip(error)
+
+        def pose_at(point):
+            pose = pd.Pose()
+            pose.position.x, pose.position.y, pose.position.z = (float(v) for v in point)
+            pose.orientation = here.rotation
+            return pose
+
+        speed = min(self.carry_speed, self.slow, self.inspection_scaling)
+        accel = min(speed, .05)
+        try:
+            forward = self.plan_straight(pose_at(tcp + offset), True, f'{name} 이동', speed,
+                                         max_duration=10., start=start, acceleration_scaling=accel)
+            end = forward.joint_trajectory
+            self.check_arm_path(end, f'{name} 이동', start)
+            near = [end.points[-1].positions[end.joint_names.index(j)] for j in pd.ARM_JOINTS]
+            back = self.plan_straight(pose_at(tcp), True, f'{name} 복귀', speed, max_duration=10.,
+                                      expect=start, start=near, acceleration_scaling=accel)
+            home = back.joint_trajectory
+            self.check_arm_path(home, f'{name} 복귀', near)
+            goal = [home.points[-1].positions[home.joint_names.index(j)] for j in pd.ARM_JOINTS]
+            if not np.allclose(goal, start, atol=.005, rtol=0.):
+                return skip('복귀 경로 종점 불일치')
+        except Failure as error:
+            return skip(error)
+        check_state(start)
+        message = f'{code} {name} · 미확인 (?) · 같은 면 유지 · {detail}'
+        self.get_logger().info(message)
+        self.status(message)
+        stream = self.front_yolo.cameras['wrist' if top else 'front']
+        self.execute_straight(forward, f'{name} 이동')
+        self.pause(.3)
+        check_state(near)
+        with self.stationary_capture() as since:
+            stream.start(since)
+            try:
+                self.pause(self.view_hold)
+                check_state(near)
+                try:
+                    if top:
+                        label = self.front_yolo.decide_top(obj)
+                        self.status('윗면 재검사 · ' + self.front_yolo.report)
+                    else:
+                        label = self.front_yolo.decide(held_grasp)
+                        self.status(self.front_yolo.report.replace('정면 YOLO', f'{name} YOLO', 1))
+                except (ValueError, RuntimeError) as error:
+                    self.get_logger().warning(f'{name} YOLO 판정 실패: {error}')
+                    label = '?'
+            finally:
+                stream.stop()
+        check_state(near)
+        self.execute_straight(back, f'{name} 복귀')
+        self.pause(.3)
+        check_state(start)
+        self.get_logger().info(f'{code} {name} 재검사 {label} · 원위치 복귀 완료')
+        return label
+
+    def turned_grasp(self, grasp, objects, turn=math.pi/2):
+        """The part gripped turned by 90 or 180 deg from grasp, or (None, reason).
+
+        90 deg: the other pair of sides (jaw width = the other top side).
+        180 deg: the same sides with the gripper half a turn round, exactly.
+        """
+        obj = grasp.obj
+        part = side_box.part_of(obj)
+        if part.shape == 'hex' or getattr(obj, 'shape', '') == side_box.HEX_SIDE:
+            return None, '육각기둥은 정해진 한 방향으로만 잡을 수 있음'
+        if getattr(obj, 'label', '') in (side_box.TURNED, side_box.TURNED180):
+            return None, '이미 돌려 잡음'
+        turned = deepcopy(obj)
+        if abs(turn - math.pi) < 1e-6:
+            yaw = grasp.yaw + math.pi
+            turned.label = side_box.TURNED180
+        else:
+            yaw = real_vertical.yaw_of(obj) + turn
+            turned.length, turned.width = obj.width, obj.length
+            turned.label = side_box.TURNED
+        turned.pose.orientation.z, turned.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+        turned.grasp_width = side_box.part_of(turned).grip
+        turned.yaw_symmetry = math.pi
+        others = list(objects)
+        others[self.source_index] = turned
+        result, reason = self.plan_grasp(turned, others)
+        return (result, '') if result else (None, reason)
+
+    def top_decision(self):
+        """None routes to the fixed camera. An unresolved wrist retry stays '?'."""
+        top = getattr(self, 'top_label', None)
+        if top in LABELS:
+            return top
+        return '?' if getattr(self, 'top_retry', False) else None
+
+    def front_needed(self):
+        top = self.top_decision()
+        if not getattr(self, 'front_yolo', None) or top is None:
+            return True
+        result = f'{top} 확정' if top in LABELS else '후보 미확인 (?)'
+        self.status(f'근접 윗면 YOLO {result} · 정면 90° 검사 생략')
+        return False
+
     def feed_label(self, obj, held):
+        if getattr(self, 'front_yolo', None):
+            top = self.top_decision()
+            if top is not None:
+                self.label_view = 'top'
+                return top
+            self.label_view = 'front'
+            return held if held in LABELS else '?'
         return sticker_label(self.prelabel(obj), held) if self.detector else '?'
+
+    def look_at_held(self, grasp):
+        with self.stationary_capture() as since:
+            if self.front_yolo is None:
+                return super().look_at_held(grasp)
+            front = self.front_yolo.cameras['front']
+            front.start(since)
+            try:
+                photo = super().look_at_held(grasp)
+                if not self.presentation_ok:
+                    return photo
+                try:
+                    label = self.front_yolo.decide(grasp)
+                    self.status(self.front_yolo.report)
+                except (ValueError, RuntimeError) as error:
+                    self.get_logger().warning(f'정면 YOLO 판정 실패: {error}')
+                    self.status(f'정면 YOLO · {grasp.obj.code} · 미확인 (?) · 판정 오류 {error}')
+                    return '?'
+            finally:
+                front.stop()
+        # A valid '?' includes zero detections. Stop the initial stream before
+        # moving so the retry can only vote on new frames at the closer pose.
+        return self.closer_read(grasp) if label == '?' else label
+
+    def observe_close(self, grasp):
+        self.top_label = None
+        self.top_retry = False
+        # Complete 3D verification before subscribing for the sticker vote. A
+        # failed burst leaves no parallel YOLO frames to leak into the retry.
+        seen = super().observe_close(grasp)
+        wrist = getattr(self, 'front_yolo', None) and self.front_yolo.cameras.get('wrist')
+        if not wrist or not self.close_entries:
+            return seen
+        index = next(i for i, entry in enumerate(self.close_entries) if entry.get('close'))
+        with self.stationary_capture() as since:
+            wrist.start(since)
+            try:
+                self.pause(self.view_hold)
+                self.top_label = self.front_yolo.decide_top(seen[index])
+                self.status(self.front_yolo.report)
+            except (ValueError, RuntimeError) as error:
+                self.get_logger().warning(f'근접 윗면 YOLO 판정 실패: {error}')
+                self.status(f'근접 윗면 YOLO · {grasp.obj.code} · 미확인 (?) · 판정 오류 {error}')
+            else:
+                # Latch this before another reading overwrites the frame counts.
+                self.top_retry = self.top_label == '?' and self.front_yolo.associated_frames > 0
+            finally:
+                wrist.stop()
+        if self.top_retry:
+            self.top_label = self.retry_inspection(seen[index])
+        return seen
 
     def require_scan(self):
         self.require_empty()
@@ -108,7 +387,7 @@ class RealFeed(RealVertical):
                 return True
         return False
 
-    def report_skip(self, obj, reason):
+    def report_skip(self, obj, reason, objects):
         self.get_logger().warning(f'{obj.code} skipped: {reason}')
 
     def select_part(self, objects, *, preview=False):
@@ -119,22 +398,22 @@ class RealFeed(RealVertical):
         for obj in sorted((o for o in objects if o.accepted and o.code in CATALOG), key=priority):
             grasp, reason = self.plan_grasp(obj, objects)
             if not grasp:
-                self.report_skip(obj, reason)
+                self.report_skip(obj, reason, objects)
                 continue
             spot = self.placement(self.item(grasp, '?'))
-            if spot is None:
-                self.report_skip(obj, 'no free deck position')
+            if spot is None and not self.has_destination(grasp, '?'):
+                self.report_skip(obj, 'no free deck position', objects)
                 continue
             try:
                 self.check_closed_grasp(grasp)
-                self.check_front90(obj.code)
+                self.check_front90(obj.code, getattr(obj, 'shape', ''))
                 self.inspection_plan(grasp)
             except Failure as error:
-                self.report_skip(obj, str(error))
+                self.report_skip(obj, str(error), objects)
                 continue
             p = obj.pose.position
-            self.get_logger().info(f'{obj.code} supply ({p.x:.3f}, {p.y:.3f}), '
-                                   f'candidate deck ({spot.x:.3f}, {spot.y:.3f}) m')
+            where = f'candidate deck ({spot.x:.3f}, {spot.y:.3f})' if spot else 'deck full, N buffer'
+            self.get_logger().info(f'{obj.code} supply ({p.x:.3f}, {p.y:.3f}), {where} m')
             return grasp
         return None
 
@@ -165,6 +444,102 @@ class RealFeed(RealVertical):
         finally:
             self.moving_cycle = False
 
+    def item(self, grasp, label):
+        # Unique names across the pallet and both buffers.
+        it = super().item(grasp, label)
+        it.name = f'{grasp.obj.code}#{len(getattr(self, "saved", ())) + 1}'
+        return it
+
+    def feed_batch(self, count=BATCH_COUNT, progress=None):
+        """One multi-view capture, then up to count parts one by one.
+
+        Before every later part a single 585 mm vertical capture updates the
+        positions. Identities come from the multi-view result (with_identities).
+        Each part is verified close, picked, inspected and placed: F into the
+        F buffer, others on the pallet (two layers), the N buffer if the pallet
+        has no position. Returns the number of parts placed.
+        """
+        progress = progress or (lambda text: None)
+        self.check_drivers()
+        self.check_layout()
+        self.pause(.3)
+        self.require_scan()
+        self.wait_for_front()
+        self.require_scan()
+        objects = self.multiview()
+        if getattr(self, 'registration_error', ''):
+            return 0
+        self.require_scan()
+        identities = [o for o in objects if o.code in CATALOG and getattr(o, 'shape', '') != RESIDUAL_BOX]
+        known = [deepcopy(o) for o in identities]
+        origin = {id(o): i for i, o in enumerate(identities)}
+        objects = [*objects, *getattr(self, 'multiview_context', ())]
+        done = 0
+        self.use_buffers = True
+        try:
+            while done < count:
+                self.wait_for_front()
+                self.require_scan()
+                if done:
+                    objects, origin = self.with_identities(self.capture_at_rest(), known)
+                self.relax(objects)
+                self.sync_supply(objects)
+                grasp = self.select_part(objects)
+                if grasp is None:
+                    progress(f'연속 적재 · 남은 파지 후보 없음 · {done}/{count}개 처리')
+                    break
+                previous = len(self.saved)
+                self.moving_cycle = True
+                try:
+                    self.cycle(objects, grasp)
+                    self.go_to_scan()
+                finally:
+                    self.moving_cycle = False
+                self.pause(.3)
+                self.require_scan()
+                if len(self.saved) != previous + 1 or self.pallet.check():
+                    raise Failure('check pallet after unexpected placement state')
+                done += 1
+                # The picked part has left the supply: retire its identity.
+                index = origin.get(id(objects[self.source_index]))
+                if index is not None:
+                    known[index] = None
+                last = self.saved[-1]
+                where = {'F': 'F 버퍼', 'N': 'N 버퍼'}.get(last.get('area'),
+                                                         f"팔레트 {last['placement']['layer']}층")
+                progress(f"연속 적재 {done}/{count} · {last['name']} ({last['label']}) → {where}")
+        finally:
+            self.use_buffers = False
+            self.destination = 'pallet'
+        return done
+
+    def with_identities(self, scan, known):
+        """New vertical positions with the multi-view identities (within 20 mm).
+
+        Residual and fragment returns stay as scanned. A scanned part no
+        multi-view identity explains stays as scanned. Unmatched identities
+        (moved away) are left out; picked ones are None. Returns the objects
+        and, for each adopted identity, id(object) -> index in known.
+        """
+        out, used, origin = [], {i for i, k in enumerate(known) if k is None}, {}
+        for d in scan:
+            fragment = not d.code and (getattr(d, 'shape', '') == RESIDUAL_BOX
+                                       or getattr(d, 'reason', '') in FRAGMENT_REASONS)
+            p = d.pose.position
+            free = [i for i in range(len(known)) if i not in used]
+            best = None if fragment or not free else min(
+                free, key=lambda i: math.hypot(known[i].pose.position.x-p.x, known[i].pose.position.y-p.y))
+            if best is not None and math.hypot(known[best].pose.position.x-p.x,
+                                               known[best].pose.position.y-p.y) <= IDENTITY_MATCH:
+                used.add(best)
+                part = deepcopy(known[best])
+                part.pose.position.x, part.pose.position.y = p.x, p.y
+                origin[id(part)] = best
+                out.append(part)
+            else:
+                out.append(d)
+        return out, origin
+
     def feed_step(self, *, preview=False, multiview=False):
         # A refill can change the driver state, geometry and every detection.
         self.check_drivers()
@@ -186,12 +561,13 @@ class RealFeed(RealVertical):
             self.wait_for_front()
             self.require_scan()
         else:
-            objects = self.detect_here(settle=1.)
+            objects = self.capture_at_rest()
         self.prelabels = []
         if self.detector:
             if not all(self.count_publishers(t) for t in (self.label_topic, '/pbl/detections_2d')):
                 raise Failure('sticker publisher disconnected, check detector before picking')
             self.read_staging_labels(objects)
+        self.relax(objects)
         self.sync_supply(objects)
         grasp = self.select_part(objects, preview=preview)
         if grasp is None:
@@ -240,13 +616,15 @@ def main():
     parser.add_argument('--panel', action='store_true',
                         help='Connect the operator panel. Only the on-screen button starts a cycle.')
     parser.add_argument('--speed', choices=SPEEDS, default='standard', help='standard 10/8/8%% or fast 15/10/8%%')
+    parser.add_argument('--inspection', choices=INSPECTION_MODES, default='yolo',
+                        help='yolo: classify H/F/N; photo: keep the inspection motion and save a photo')
     parser.add_argument('--detector', action='store_true', help='Require wrist and fixed sticker publishers')
     options = parser.parse_args()
     if options.panel:
         if options.detector:
-            parser.error('The panel uses photo-only inspection. Remove --detector or use terminal mode.')
+            parser.error('--detector uses external publishers and is available in terminal mode only.')
         from .feed_panel import main as show_panel
-        return show_panel(speed=options.speed, connect=True)
+        return show_panel(speed=options.speed, inspection=options.inspection, connect=True)
     if options.execute and not sys.stdin.isatty():
         parser.error('--execute requires an interactive terminal')
     real_vertical.main(RealFeed, task_args(options))

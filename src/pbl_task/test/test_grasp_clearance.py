@@ -1,4 +1,5 @@
 """Real feed grasp checks, using ROS messages without any robot connection."""
+from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -17,6 +18,9 @@ def arm(monkeypatch):
     node = RealFeed.__new__(RealFeed)
     node.cell_layout, node.full_open = 'vertical_x340', True
     node.refine_match, node.close_entries = .020, None
+    # Most checks below cover the residual handling itself. The closed-world
+    # tests at the end switch this on, as the real task does by default.
+    node.closed_world = False
     node.solve_ik = Mock(side_effect=AssertionError('unexpected IK'))
     node.get_logger = Mock()
     return node
@@ -186,6 +190,41 @@ def test_report_names_the_patch_blocking_every_yaw(arm):
     assert any('→ 12/12' in s and '비교 전용' in s for s in lines)
 
 
+def test_loading_logs_the_obstacle_after_grasp_is_deferred(arm, monkeypatch):
+    obj, wide = target(), fragment(.6324)
+    wide.length, wide.width = .071, .009
+    wide.reason = 'wide scan obstacle'
+    events = Queue()
+
+    def run_panel_node(node_type, args, on_error):
+        node = node_type.__new__(node_type)
+        node.__dict__.update(arm.__dict__)
+        node.detector = False
+        node.report_scene = Mock()
+        assert node.select_part([obj, wide], preview=False) is None
+        node.solve_ik.assert_not_called()
+
+    monkeypatch.setattr(rv, 'main', run_panel_node)
+    feed_panel.worker('standard', 'photo', Queue(), events)
+    logs = [line for kind, line in events.queue if kind == 'log']
+    i = logs.index('01 C3 파지 보류 · 모든 방향에서 주변 장애물과 간섭')
+    assert '간섭 원인 · 02 조각' in logs[i+1]
+    assert '585 mm 촬영' in logs[i+1] and '71 × 9 × 85 mm' in logs[i+1]
+    assert '12/12방향' in logs[i+1]
+
+
+def test_lift_rejection_logs_only_the_retained_obstacle_card(arm):
+    obj, large, small = target(), column(.638, .100), column(.638, .045)
+    large.length, large.width, large.num_points = .015, .015, 10
+    objects = [obj, small, large]
+    grasp, reason = arm.plan_grasp(obj, objects)
+    assert grasp is None and reason == rv.LIFT_COLLISION_REASON
+    log = Mock()
+    feed_panel.report_grasp_skip(arm, obj, reason, objects, log)
+    assert log.call_args.args[1] == '01 C3 · 간섭 원인 · 03 잔여 10점'
+    arm.solve_ik.assert_not_called()
+
+
 def test_close_report_identifies_intersecting_cards_from_recorded_geometry(arm):
     obj = target(x=.670)
     obj.pose.position.y = -.172
@@ -263,3 +302,154 @@ def test_tall_part_preflight_never_ignores_a_failed_check(arm, failure):
                     [SimpleNamespace(valid=False, contacts=[])])
     with pytest.raises(pd.Failure, match='closed-gripper preflight'):
         arm.check_closed_grasp(grasp)
+
+
+def test_closed_world_ignores_residuals_in_moveit_planner_and_report(arm):
+    """The default real task: one CAD obstacle list for MoveIt, fingers, lift and the panel."""
+    arm.closed_world = True
+    obj, cell, patch = target(), column(.638, .110), fragment(.6324)
+    cell.length, cell.width, cell.num_points = .015, .015, 10
+    objects = [obj, cell, patch]
+    assert all(map(rv.residual, (cell, patch))) and not rv.residual(obj)
+    assert [i for i, _ in rv.collision_supply(objects, True)] == [0]
+    assert [b.id for b in rv.supply_bodies(objects, True)] == [rv.SUPPLY+'0']
+    assert len(rv.supply_bodies(objects)) == 3   # the open-world default is unchanged
+    planned = [o for _, o in rv.collision_supply(objects, True)]
+    assert not rv.lift_blocked(obj, planned)
+    assert len(arm.finger_directions(obj, planned)[0]) == 12
+    lines = []
+    feed_panel.report_clearance(arm, objects, lambda _, text: lines.append(text))
+    assert any('닫힌 세계' in s and '2개' in s for s in lines)
+    assert any('12/12' in s for s in lines)
+    assert not any('상승 시' in s or '간섭 원인' in s or '잔여 칸·조각 전체 제외 가정' in s for s in lines)
+    arm.solve_ik = Mock(return_value=None)
+    assert arm.plan_grasp(obj, objects)[1] == 'no IK solution above or at the object'
+    arm.closed_world = False
+    assert arm.plan_grasp(obj, objects)[1] == rv.LIFT_COLLISION_REASON
+
+
+def test_closed_world_keeps_parts_failed_detections_and_wide_survey(arm):
+    arm.closed_world = True
+    rejected, side = target(x=.700), target('B4', x=.760)
+    rejected.accepted = False
+    side.accepted, side.shape = False, 'box_side_width'
+    unknown = fragment(.800)
+    unknown.reason = 'unstable vertical fragment'
+    wide = fragment(.636)
+    wide.reason = 'wide scan obstacle'
+    objects = [target(), rejected, side, unknown, wide, column(.650)]
+    assert [i for i, _ in rv.collision_supply(objects, True)] == [0, 1, 2, 3, 4]
+    assert not any(map(rv.residual, objects[:5]))
+
+
+def test_closed_world_sync_removes_previous_residual_bodies(arm):
+    arm.closed_world = True
+    obj, cell = target(), column()
+    stale = [SimpleNamespace(id=rv.SUPPLY+'1'), SimpleNamespace(id=rv.SUPPLY+'0'),
+             SimpleNamespace(id='pallet_deck')]
+    arm.supply_scene = Mock(return_value=SimpleNamespace(world=SimpleNamespace(collision_objects=stale)))
+    arm.apply_objects = Mock()
+    arm.sync_supply([obj, cell])
+    sent, = arm.apply_objects.call_args.args
+    assert [(o.id, o.operation) for o in sent] == [
+        (rv.SUPPLY+'1', rv.CollisionObject.REMOVE), (rv.SUPPLY+'0', rv.CollisionObject.ADD)]
+
+
+def wide_duplicate(obj, dx=.003, code='B6', dz=0.):
+    """The 585 mm survey rejected a part that the multi-view result verified."""
+    p = CATALOG[code]
+    wide = DetectedObject(code=code, shape=p.shape, accepted=False, length=.070, width=.065,
+                          height=obj.height+dz, reason='wide scan obstacle')
+    wide.pose.position.x, wide.pose.position.y = obj.pose.position.x+dx, obj.pose.position.y
+    wide.pose.position.z = obj.pose.position.z+dz
+    wide.pose.orientation.w = 1.
+    return wide
+
+
+def test_closed_world_drops_rejected_survey_part_on_verified_part(arm):
+    """Real failure: a 585 mm B6 left on C3 blocked the MoveIt descent at 75%."""
+    arm.closed_world = True
+    obj, other = target(x=.540), target('B4', x=.529)
+    obj.pose.position.y, other.pose.position.y = -.069, .089
+    wide = wide_duplicate(obj)
+    objects = [other, obj, wide]
+    assert rv.duplicate(wide, rv.verified_parts(objects))
+    assert [i for i, _ in rv.collision_supply(objects, True)] == [0, 1]
+    assert [b.id for b in rv.supply_bodies(objects, True)] == [rv.SUPPLY+'0', rv.SUPPLY+'1']
+    assert [i for i, _ in rv.collision_supply(objects, False)] == [0, 1, 2]
+    assert rv.closed_world_excluded(objects) == (0, 1)
+    lines = []
+    feed_panel.report_detections(arm, objects, lambda _, text: lines.append(text))
+    assert any(s.startswith('B6') and '인식 부품과 중복' in s for s in lines)
+
+
+@pytest.mark.parametrize('case', ['off_footprint', 'stacked', 'accepted', 'no_part'])
+def test_closed_world_keeps_obstacles_that_are_not_the_same_part(arm, case):
+    arm.closed_world = True
+    obj = target(x=.540)
+    wide = wide_duplicate(obj, dx=.045 if case == 'off_footprint' else .003,
+                          dz=.020 if case == 'stacked' else 0.)
+    if case == 'accepted':
+        obj.accepted = False   # no verified part to explain the survey detection
+    objects = [obj, wide] if case != 'no_part' else [wide]
+    kept = [o for _, o in rv.collision_supply(objects, True)]
+    assert wide in kept
+
+
+def test_supply_boundary_is_shown_not_enforced(arm):
+    """Real run: C4 centred at Y +241 mm reaches Y +281 mm, 31 mm past the +250 mm edge."""
+    obj = target('C4', x=.700)
+    obj.pose.position.y = .241
+    area = pd.CELL_LAYOUTS['vertical_x340']['staging']
+    assert rv.supply_overhang(obj, area) == pytest.approx(.031)
+    arm.solve_ik = Mock(return_value=None)
+    grasp, reason = arm.plan_grasp(obj, [obj])
+    assert reason == 'no IK solution above or at the object'      # reached the real checks
+    arm.solve_ik.assert_called()
+    lines = []
+    feed_panel.report_detections(arm, [obj], lambda _, text: lines.append(text))
+    assert 'C4 · 공급 영역 경계 밖 31 mm · 표시만 · 파지 판정 계속' in lines
+    inside = target('C4', x=.700)
+    assert rv.supply_overhang(inside, area) == 0.
+    lines.clear()
+    feed_panel.report_detections(arm, [inside], lambda _, text: lines.append(text))
+    assert not any('경계 밖' in line for line in lines)
+
+
+def test_a_centre_beyond_the_supply_area_is_not_a_supply_part(arm):
+    obj = target('C4', x=.700)
+    obj.pose.position.y = .260               # e.g. standing on the neighbouring pallet
+    assert arm.plan_grasp(obj, [obj]) == (None, rv.CENTRE_OUTSIDE_REASON)
+    log = Mock()
+    feed_panel.report_grasp_skip(arm, obj, rv.CENTRE_OUTSIDE_REASON, [obj], log)
+    assert '중심이 공급 영역 밖' in log.call_args.args[1]
+
+
+def test_real_planner_grasps_a_posed_lying_b2_and_its_top_is_checked(arm):
+    import math
+    from pbl_task import ba_tip
+    from pbl_task.real_feed import RealFeed
+    obj = DetectedObject(code='B2', shape='box_side_length', accepted=False,
+                         reason='possible side-lying box, check oblique views', length=.0608, width=.0529, height=.0828)
+    obj.pose.position.x, obj.pose.position.y, obj.pose.position.z = .606, -.157, pd.TABLE_Z+.0828
+    obj.pose.orientation.z, obj.pose.orientation.w = math.sin(.05), math.cos(.05)
+    assert arm.plan_grasp(obj, [obj]) == (None, 'side-lying box is an obstacle only')
+    arm.status = Mock()
+    RealFeed.relax(arm, [obj])
+    arm.solve_ik = Mock(return_value=[0.]*6)
+    arm.arm = Mock(return_value=[0.]*6)
+    grasp, reason = arm.plan_grasp(obj, [obj])
+    assert grasp is not None, reason
+    assert arm.expected_gap(obj) == pytest.approx(ba_tip.contact_gap('B2', side_box_part(obj)))
+    # Fingers grip the 42 mm sides below the measured 82.8 mm top (posed contact geometry),
+    # about as deep below the top as for an upright part.
+    top = obj.pose.position.z
+    assert grasp.tcp_z == pytest.approx(ba_tip.grasp_z('B2', top, pd.TABLE_Z, side_box_part(obj)))
+    assert .020 < top - grasp.tcp_z < .030
+    yaw = 2*math.atan2(obj.pose.orientation.z, obj.pose.orientation.w)
+    assert abs(math.remainder(grasp.yaw - yaw, math.pi)) < 1e-6
+
+
+def side_box_part(obj):
+    from pbl_perception import side_box
+    return side_box.part_of(obj)

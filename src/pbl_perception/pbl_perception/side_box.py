@@ -3,9 +3,11 @@
 The upright STL has width along X, length along Y and its base at Z=0.
 Dimensions below are in metres. Vertex arrays and shifts are in mm.
 """
+import math
+
 import numpy as np
 
-from .catalog import CATALOG, HEIGHT_TOLERANCE, SIDE_TOLERANCE
+from .catalog import CATALOG, HEIGHT_TOLERANCE, SIDE_TOLERANCE, yaw_symmetry
 
 WIDTH = 'box_side_width'
 LENGTH = 'box_side_length'
@@ -79,3 +81,83 @@ def from_stl(code, pose, xyz):
 def footprint(code, pose):
     x, y, _ = dimensions(code, pose)
     return np.array([[x, y], [-x, y], [-x, -y], [x, -y]])/2.
+
+
+# ---- a box lying on a side face, grasped as it now stands ----------------
+# The real task may grasp a box resting on a side face from above, exactly
+# like an upright box of its posed size: the top face it now shows and its
+# posed height. As for upright boxes, width is the shorter top side and the
+# closing direction (yaw) runs along it. Side-box estimates point their yaw
+# along the former vertical axis instead (local +X of footprint()).
+
+# A hexagonal prism lying on a flat face (side_hex.SHAPE). Its top view is
+# axis length x corner-to-corner, its height the across-flats size. The only
+# parallel faces the jaws can hold are the two hexagonal ends, so it is
+# gripped along its axis.
+HEX_SIDE = 'hex_side'
+POSES = (*SHAPES, HEX_SIDE)
+
+
+def posed(code, pose):
+    """Catalog item of a part lying on a side face, as it stands now."""
+    part = CATALOG[code]
+    if pose == HEX_SIDE:
+        return part._replace(shape='box', length=part.length, width=part.height,
+                             height=part.width, grip=part.height)
+    along, across, height = dimensions(code, pose)
+    return part._replace(length=max(along, across), width=min(along, across),
+                         height=height, grip=min(along, across))
+
+
+def closing_yaw(code, pose, yaw):
+    """Side-estimate yaw (former vertical axis) to the closing direction."""
+    if pose == HEX_SIDE:
+        return yaw            # the jaws close along the prism axis
+    along, across, _ = dimensions(code, pose)
+    return yaw if along <= across else yaw + math.pi/2
+
+
+def axis_yaw(code, pose, closing):
+    """Inverse of closing_yaw(): back to the frame of footprint() and from_stl()."""
+    if pose == HEX_SIDE:
+        return closing
+    along, across, _ = dimensions(code, pose)
+    return closing if along <= across else closing - math.pi/2
+
+
+# Marker (in DetectedObject.label) of a part the real task re-gripped turned
+# 90 deg about the vertical, to show the sides its jaws covered before.
+TURNED = 'turned90'
+# Re-gripped with the jaws turned 180 deg from the first grip: same sides, the
+# gripper rotated, so front90 shows the side that faced down before. The grasp
+# planner must keep exactly this closing direction (pick_demo.finger_directions).
+TURNED180 = 'turned180'
+
+
+def _turned(obj, part):
+    if getattr(obj, 'label', '') == TURNED and part.shape == 'box':
+        return part._replace(length=part.width, width=part.length, grip=part.length)
+    return part
+
+
+def part_of(obj):
+    """Catalog item of a detection, posed when it lies on a side face."""
+    shape = getattr(obj, 'shape', '')
+    return _turned(obj, posed(obj.code, shape) if shape in POSES else CATALOG[obj.code])
+
+
+def envelope_of(obj):
+    """Transport and placement volume, posed when it lies on a side face."""
+    shape = getattr(obj, 'shape', '')
+    return _turned(obj, posed(obj.code, shape) if shape in POSES else envelope(obj.code))
+
+
+def symmetry_of(obj):
+    """Yaw period of the grasp: a posed top is square only if its two sides match."""
+    if getattr(obj, 'label', '') in (TURNED, TURNED180):
+        return math.pi   # keep the turned jaws on the newly exposed sides
+    shape = getattr(obj, 'shape', '')
+    if shape in POSES:
+        part = posed(obj.code, shape)
+        return math.pi/2 if math.isclose(part.length, part.width) else math.pi
+    return yaw_symmetry(obj.code)

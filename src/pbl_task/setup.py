@@ -9,6 +9,8 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/models',
+         ['../../docs/sticker-vision/hfn-20261217/sticker_hfn_release.zip']),
         ('share/' + package_name + '/launch', ['launch/sim_pick.launch.py', 'launch/real_pick.launch.py',
                                                 'launch/real_vertical.launch.py', 'launch/real_front90.launch.py']),
     ],

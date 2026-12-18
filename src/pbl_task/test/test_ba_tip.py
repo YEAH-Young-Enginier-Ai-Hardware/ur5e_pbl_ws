@@ -31,7 +31,9 @@ def vec(element, key):
 
 
 @pytest.mark.parametrize('code,shape', [('B4', 'box_side_width'), ('B1', 'box_side_length')])
-def test_side_box_is_never_a_grasp_and_keeps_its_clearance(code, shape):
+def test_unaccepted_side_box_is_never_a_grasp_and_keeps_its_clearance(code, shape):
+    # A side box becomes a grasp only after the real feed accepts it at its
+    # posed size (real_vertical.pose_lying_box); see test_real_feed.
     from pbl_perception.side_box import dimensions
     from pbl_task.real_vertical import supply_object
 
@@ -42,7 +44,7 @@ def test_side_box_is_never_a_grasp_and_keeps_its_clearance(code, shape):
     obj.height = height - .004
     obj.pose.position.z = pd.TABLE_Z + obj.height
     n = RealVertical.__new__(RealVertical)
-    for accepted in (False, True):
+    for accepted in (False,):
         obj.accepted = accepted
         assert n.plan_grasp(obj, [obj])[0] is None
         assert pd.PickDemo.plan_grasp(n, obj, [obj])[0] is None
@@ -314,7 +316,7 @@ def test_front90_states_match_calibrated_hand_and_part_centres():
 
 
 @pytest.mark.parametrize('code', ['H1', 'H2', 'H3'])
-def test_side_hex_remains_an_obstacle_and_only_turns_in_offline_model(code):
+def test_unaccepted_side_hex_is_an_obstacle_and_only_turns_in_offline_model(code):
     from pbl_task.real_vertical import supply_object
 
     path = Path(__file__).resolve().parents[1]/'tools/side_hex_review/review.py'
@@ -333,8 +335,8 @@ def test_side_hex_remains_an_obstacle_and_only_turns_in_offline_model(code):
     assert bound[0] >= part.width and bound[1] >= math.hypot(obj.width, obj.length)/2
     xy = (np.array(pd.outline(obj)) - [.63, .02]) @ Rotation.from_euler('z', axis).as_matrix()[:2, :2]
     np.testing.assert_allclose(np.ptp(xy, axis=0), [obj.length+.020, obj.width+.020])
-    obj.accepted = True
-    assert n.plan_grasp(obj, [obj])[0] is None
+    # Once the real feed accepts it (pose_lying_box) it is gripped along its
+    # axis: test_real_feed.test_lying_hexagon_is_gripped_along_its_axis_on_the_flat_ends.
 
     angle, offset = review.contact(code)
     stroke = gripper.gap_for_angle(angle)

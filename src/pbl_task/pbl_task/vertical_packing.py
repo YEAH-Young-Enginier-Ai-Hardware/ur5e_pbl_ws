@@ -122,23 +122,28 @@ def near(board, item, x, y, **kw):
     return find(board, item, region=(x-dx, x+dx, y-dy, y+dy), **kw)
 
 
-def choose(board, item, skip=()):
-    """Prefer supported upper positions, similar footprints, and then far stations."""
+def choose(board, item, skip=(), *, deck_first=False):
+    """Prefer supported upper positions, similar footprints, and then far stations.
+
+    deck_first (real feed): fill the first layer before stacking on it.
+    """
     code = item.name.split('#')[0]
     cx, cy = (board.x_min + board.x_max)/2, (board.y_min + board.y_max)/2
     options = []
-    params = dict(prefer='high', skip=skip, skip_distance=.015)
 
     def consider(spot, preferred):
         if spot is None or not supported(board, item, spot) or descent_gap(board, item, spot) < board.GAP-1e-9:
             return
-        cost = (spot.layer == 1, not preferred, -spot.support, -math.hypot(spot.x, spot.y))
+        upper = spot.layer != 1 if deck_first else spot.layer == 1
+        cost = (upper, not preferred, -spot.support, -math.hypot(spot.x, spot.y))
         options.append((cost, spot))
 
-    for i, (dx, dy) in enumerate(STATIONS):
-        consider(near(board, item, cx+dx, cy+dy, **params), i in USUAL[code])
-    # A grid location between stations may be the only usable support.
-    consider(find(board, item, **params), False)
+    for prefer in (('low', 'high') if deck_first else ('high',)):
+        params = dict(prefer=prefer, skip=skip, skip_distance=.015)
+        for i, (dx, dy) in enumerate(STATIONS):
+            consider(near(board, item, cx+dx, cy+dy, **params), i in USUAL[code])
+        # A grid location between stations may be the only usable support.
+        consider(find(board, item, **params), False)
     if not options:
         consider(find(board, item, prefer='low', skip=skip, skip_distance=.015), False)
     return min(options, key=lambda row: row[0])[1] if options else None

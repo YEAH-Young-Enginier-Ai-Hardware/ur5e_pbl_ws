@@ -28,6 +28,7 @@ Output
                           operator (green REFILL OK / red WAIT), once it publishes.
                           See debug_view.py.
 Service
+  /pbl/perception/begin_capture  Start a fresh RGB-D window at the settled robot pose.
   /pbl/perception/detect_close  Wrist-only CAD, local support check and a stamped
                                 JSON report for the vertical task.
   /pbl/perception/detect  std_srvs/Trigger. Hold the camera still (e.g. at the
@@ -69,12 +70,23 @@ LABEL_COLORS = {'N': (.15, .45, .9), 'H': (.95, .55, .1), 'F': (.9, .2, .2), '':
 SHAPE_COLORS = {'box': (.3, .75, .95), 'cylinder': (.95, .8, .2), 'hex': (.4, .85, .4)}
 
 
+def after_cutoff(node, *messages):
+    """The synchronizer can deliver an old RGB exposure paired with newer depth."""
+    cutoff = getattr(node, 'capture_after_ns', None)
+    return cutoff is None or all(Time.from_msg(msg.header.stamp).nanoseconds > cutoff
+                                 for msg in messages if msg is not None)
+
+
 def rotation_matrix(q):
     x, y, z, w = q.x, q.y, q.z, q.w
     return np.array([
         [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
         [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+class StillBurstError(ValueError):
+    """Too few fresh, still wrist depth frames. Raised before any frame is used."""
 
 
 def colour_bgr(image):
@@ -132,6 +144,9 @@ class ObjectEstimator(Node):
         self.workspace = Workspace(*declare('workspace', list(vars(Workspace()).values())).value)
         colour_topic = declare('color_topic', '/camera/camera/color/image_raw').value
         self.debug_image = bool(declare('debug_image', True).value)
+        self.camera_overlay = bool(declare('camera_overlay', True).value)
+        # Drawn on the debug image only. The task decides what it may grasp.
+        self.supply_area = tuple(declare('supply_area', [.48, .83, -.25, .25]).value)
         self.last = None  # last detection, for the debug image
         self.front_view = self.debug_image and bool(declare('front_view', True).value)
         front = declare('front_namespace', '/front_camera/camera').value
@@ -168,6 +183,7 @@ class ObjectEstimator(Node):
             self.sync.registerCallback(self.on_frame)
         self.objects = self.create_publisher(DetectedObjectArray, '/pbl/objects', 10)
         self.markers = self.create_publisher(MarkerArray, '/pbl/objects/markers', 10)
+        self.create_service(Trigger, '/pbl/perception/begin_capture', self.begin_capture)
         self.create_service(Trigger, '/pbl/perception/detect', self.on_detect)
         if self.detector == 'cad_wrist':
             from functools import partial
@@ -188,6 +204,17 @@ class ObjectEstimator(Node):
                                 lambda req, res: self.on_detect(req, res, close=True, target=req.target))
         if self.debug_image:
             self.debug_pub = self.create_publisher(Image, '/pbl/perception/debug_image', 2)
+            # Sticker YOLO boxes published by the real task, per processed frame.
+            self.yolo = dict(front=None, wrist=None)
+            # The frame each sticker decision used, kept until the next decision.
+            self.yolo_frames = dict(wrist=None, front=None)
+            for name in self.yolo:
+                self.create_subscription(
+                    Detection2DArray, f'/pbl/sticker_yolo/{name}',
+                    lambda message, name=name: self.yolo.__setitem__(name, (time.monotonic(), message)), 10)
+                self.create_subscription(
+                    Image, f'/pbl/sticker_yolo/{name}/image',
+                    lambda message, name=name: self.yolo_frames.__setitem__(name, (time.monotonic(), message)), 1)
             self.refill = None   # pick demo's refill signal (None: not running)
             self.create_subscription(Bool, '/pbl/refill', lambda message: setattr(self, 'refill', message.data),
                                      QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -214,7 +241,20 @@ class ObjectEstimator(Node):
             f'Detector "{self.detector}". Waiting for {inputs}. Call /pbl/perception/detect '
             f'({self.frames_wanted}-frame fusion{", simulated D435 noise" if self.noise else ""}).')
 
+    def begin_capture(self, request, response):
+        # Leave verified earlier views in the multiview sequence intact.
+        self.capture_after_ns = self.get_clock().now().nanoseconds
+        self.frames.clear()
+        fixed = getattr(getattr(self, 'cad', None), 'frames', None)
+        if fixed is not None:
+            fixed.clear()
+        response.success = True
+        response.message = str(self.capture_after_ns)
+        return response
+
     def on_frame(self, image, info, boxes=None, colour=None):
+        if not after_cutoff(self, image, info, colour, boxes):
+            return
         try:
             depth = depth_metres(image)
             mask = None
@@ -296,7 +336,7 @@ class ObjectEstimator(Node):
         if self.detector.startswith('cad_'):
             if (len(set(stamps)) != self.frames_wanted or max(stamps) > now.nanoseconds*1e-9+.05 or
                     max(stamps)-min(stamps) > .12*self.frames_wanted):
-                raise ValueError('need a fresh stationary wrist depth burst')
+                raise StillBurstError('need a fresh stationary wrist depth burst')
             frame = dict(frame, stamps=stamps)
             if masks:
                 frame['cloth'] = fuse_cloth(masks)
@@ -340,13 +380,16 @@ class ObjectEstimator(Node):
         self.objects.publish(DetectedObjectArray(header=header, objects=[self.to_message(e) for e in estimates]))
         if self.detector.startswith('cad_'):
             from .cad_runtime import add_stl, cloud_message
+            from .lower_preview import display_cloud
             markers = self.to_markers(header, estimates if close else [])
             if not close:
                 add_stl(markers, header, estimates, self.params.table_z)
             extra = debug.pop('front_unshared', None)
             if extra is not None and hasattr(self.cad, 'front_preview'):
                 self.cad.front_preview.publish(cloud_message(header, extra, np.full(len(extra), 3)))
-            self.cad.cloud.publish(cloud_message(header, debug.pop('cloud'), debug.pop('view_ids')))
+            self.cad.cloud.publish(cloud_message(header, *display_cloud(debug)))
+            for key in ('cloud', 'view_ids', 'lower_cloud', 'lower_view_ids'):
+                debug.pop(key, None)
         else:
             markers = self.to_markers(header, estimates)
         self.markers.publish(markers)
@@ -358,7 +401,9 @@ class ObjectEstimator(Node):
             if stage == 'start_585':
                 stage = 'start'
         except ValueError as error:
-            if stage:
+            # A missing still burst fails before any view is used. Keep the
+            # multi-view sequence so the caller may retry the same stage at rest.
+            if stage and not isinstance(error, StillBurstError):
                 self.cad.sequence.clear()
             response.success, response.message = False, str(error)
             self.get_logger().warning(response.message)
@@ -395,6 +440,8 @@ class ObjectEstimator(Node):
                         lines.append('3D 좌 / 우 회전 보정 ' + ' / '.join(f'{v:.2f}°' for v in snapshot['angles']))
                     if 'front_status' in snapshot:
                         lines.append('3D '+snapshot['front_status'])
+                    if snapshot.get('lower_points'):
+                        lines.append(f"3D 하단 실측점 {snapshot['lower_points']:,}개 추가 · 화면 표시 전용")
                     lines.extend('3D '+line for line in snapshot.get('extra_stats', ()))
                     if 'noise_report' in snapshot:
                         lines.append('3D '+snapshot['noise_report'])
@@ -477,11 +524,18 @@ class ObjectEstimator(Node):
                     f'depth processing at last detect ({self.detector}, {last["used"]} frames fused'
                     f'{", sim D435 noise" if self.noise else ""})'), size=size)
             right = last['panel']
-        left = debug_view.camera_panel(colour, estimates, intrinsics, rotation, translation,
-                                       self.workspace, self.params.table_z, title)
+        left = colour
+        if self.camera_overlay:
+            left = debug_view.camera_panel(colour, estimates, intrinsics, rotation, translation,
+                                           self.workspace, self.params.table_z, title,
+                                           supply=getattr(self, 'supply_area', None))
+            debug_view.draw_yolo(left, self.yolo_boxes('wrist'), left.shape[1] / image.width)
         both = np.hstack((left, right))
         if self.front_view:
             both = np.vstack((both, self.front_row((left.shape[1], left.shape[0]))))
+        row = self.yolo_row((left.shape[1], left.shape[0]))
+        if row is not None and row.shape[1] == both.shape[1]:
+            both = np.vstack((both, row))
         if self.refill is not None:
             debug_view.refill_badge(both, self.refill)
         both = np.ascontiguousarray(both)
@@ -501,14 +555,50 @@ class ObjectEstimator(Node):
             return np.zeros((size[1], 2 * size[0], 3), np.uint8)
         stickers = []
         boxes = front['boxes']
-        if boxes is not None:
+        if self.camera_overlay and boxes is not None:
             for detection in boxes.detections:
                 if detection.results:
                     best = max(detection.results, key=lambda r: r.hypothesis.score).hypothesis
                     c, w, h = detection.bbox.center.position, detection.bbox.size_x, detection.bbox.size_y
                     stickers.append((best.class_id, best.score, (c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2)))
         return debug_view.front_panel(colour, stickers, self.zoom_pixel(front['colour'].header.frame_id),
-                                      size, front['status'])
+                                      size, front['status'], overlay=self.camera_overlay,
+                                      yolo=self.yolo_boxes('front'))
+
+    def yolo_row(self, size):
+        """Last sticker YOLO evidence frames (wrist close top | front90), or None before the first."""
+        frames = getattr(self, 'yolo_frames', {})
+        if not any(frames.values()):
+            return None
+        panels = []
+        for name, title in (('wrist', 'wrist close top'), ('front', 'front90')):
+            entry = frames.get(name)
+            if entry is None:
+                panels.append(debug_view.placeholder((size[1], size[0], 3), [f'sticker YOLO {title}:',
+                                                                             'no decision yet']))
+                continue
+            try:
+                panels.append(debug_view.letterbox(colour_bgr(entry[1]), size,
+                                                   f'last YOLO decision {time.monotonic() - entry[0]:.0f} s ago'))
+            except ValueError as error:
+                self.get_logger().error(str(error), throttle_duration_sec=5.)
+                panels.append(np.zeros((size[1], size[0], 3), np.uint8))
+        return np.hstack(panels)
+
+    def yolo_boxes(self, name, max_age=3.):
+        """Recent sticker YOLO boxes: [(class, score, xyxy, drop reason or '')]."""
+        entry = getattr(self, 'yolo', {}).get(name)
+        if entry is None or time.monotonic() - entry[0] > max_age:
+            return []
+        boxes = []
+        for detection in entry[1].detections:
+            if not detection.results:
+                continue
+            best = max(detection.results, key=lambda r: r.hypothesis.score).hypothesis
+            c, w, h = detection.bbox.center.position, detection.bbox.size_x, detection.bbox.size_y
+            boxes.append((best.class_id, best.score, (c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2),
+                          detection.id))
+        return boxes
 
     def zoom_pixel(self, frame):
         """Pixel of the inspection point in the fixed camera, or None."""

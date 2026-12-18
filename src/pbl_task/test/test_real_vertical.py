@@ -1,4 +1,5 @@
 """Offline real-cell tests. No ROS graph, hardware or action goals required."""
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 import json
 from pathlib import Path
@@ -22,11 +23,92 @@ from pbl_task.packing import Item, Pallet
 from pbl_task.real_vertical import HELD, RealVertical, attachment, supply_object, drop_region
 
 
+def test_capture_requires_a_full_second_after_last_motion_and_rejects_a_later_move(monkeypatch):
+    from sensor_msgs.msg import JointState
+    from pbl_task import real_vertical as rv
+
+    n = RealVertical.__new__(RealVertical)
+    n.stillness, n.joints = rv.ArmStillness(), {}
+    n.get_clock, n.check_feedback, n.begin_capture = Mock(), Mock(), Mock()
+    tick = 0
+    monkeypatch.setattr(rv, 'time', NS(monotonic=lambda: tick * .125))
+    n.get_clock.return_value.now.side_effect = lambda: Time(
+        nanoseconds=tick * 125000000, clock_type=ClockType.ROS_TIME)
+    events = []
+
+    def sample(_):
+        nonlocal tick
+        tick += 1
+        state = JointState(name=pd.ARM_JOINTS, position=[.01 if tick >= 10 else 0.]*6,
+                           velocity=[.04 if tick in (5, 20) else 0.]*6)
+        state.header.stamp = n.get_clock().now().to_msg()
+        n.on_joints(state)
+
+    def reset(*args):
+        events.append(('flush', tick))
+        return NS(success=True, message=str(tick * 125000000))
+
+    n.pause, n.wait = sample, reset
+    n.objects = NS(header=NS(frame_id=pd.WORLD, stamp=Time(nanoseconds=18 * 125000000 + 1).to_msg()))
+    with patch.object(pd.PickDemo, 'detect_here', side_effect=lambda: events.append(('detect', tick))):
+        n.detect_here()
+    # Velocity at tick 5 and drift at tick 10 both reset the timer.
+    assert events == [('flush', 18), ('detect', 18)]
+    with pytest.raises(pd.Failure, match='촬영 중 관절 이동'):
+        with n.stationary_capture():
+            sample(None)
+            sample(None)
+
+
+def test_feedback_gaps_and_repeated_stamps_cannot_count_as_still_time():
+    from pbl_task.real_vertical import ArmStillness
+    watch = ArmStillness()
+    for i in (0, 1, 1, 1, 7, 8, 9, 10):
+        watch.update([0.]*6, [], i * 125000000, i / 8)
+        assert not watch.ready(i * 125000000)
+    for i in range(11, 16):
+        watch.update([0.]*6, [], i * 125000000, i / 8)
+    assert watch.ready(15 * 125000000)
+    assert not watch.ready(21 * 125000000)
+
+
+def test_capture_timeout_never_requests_images(monkeypatch):
+    from pbl_task import real_vertical as rv
+    n = RealVertical.__new__(RealVertical)
+    n.stillness, n.get_clock, n.pause, n.begin_capture = rv.ArmStillness(), Mock(), Mock(), Mock()
+    monkeypatch.setattr(rv, 'time', NS(monotonic=Mock(side_effect=[0., 6.])))
+    with pytest.raises(pd.Failure, match='연속 정지 확인 실패'):
+        n.detect_here()
+    n.begin_capture.call_async.assert_not_called()
+
+
+def test_depth_capture_requires_a_fresh_acknowledgement():
+    n = RealVertical.__new__(RealVertical)
+    n.begin_capture = Mock()
+    n.wait = Mock(return_value=NS(success=True, message='999999999'))
+    with pytest.raises(pd.Failure, match='시작 시각'):
+        n.begin_depth_capture(Time(seconds=1))
+    n.begin_capture.wait_for_service.return_value = False
+    with pytest.raises(pd.Failure, match='begin_capture'):
+        n.begin_depth_capture(Time(seconds=1))
+
+
+def test_recent_detection_from_before_the_capture_window_is_rejected():
+    n = RealVertical.__new__(RealVertical)
+    n.stationary_capture = lambda: nullcontext(Time(seconds=10, clock_type=ClockType.ROS_TIME))
+    n.begin_depth_capture = Mock()
+    n.objects = NS(header=NS(frame_id=pd.WORLD, stamp=Time(seconds=9.99).to_msg()))
+    with patch.object(pd.PickDemo, 'detect_here', return_value=[]), pytest.raises(pd.Failure, match='판정 폐기'):
+        n.detect_here()
+
+
 @pytest.mark.parametrize('frame,stage,age,display', [
-    ('world', 'finish', 1.7, True), ('world', 'left', 1.7, False),
+    ('world', 'finish', 3.1, True), ('world', 'left', 2.7, False),
     ('camera', 'finish', 1.7, False), ('world', 'finish', -.2, False)])
 def test_invalid_detection_never_reaches_motion(frame, stage, age, display):
     n = RealVertical.__new__(RealVertical)
+    n.stationary_capture = lambda: nullcontext(Time(clock_type=ClockType.ROS_TIME))
+    n.begin_depth_capture = Mock()
     n.capture_history = (stage, [])
     n.report_delayed = Mock()
     n.objects = NS(header=NS(frame_id=frame, stamp=Time(seconds=10).to_msg()))
@@ -36,6 +118,27 @@ def test_invalid_detection_never_reaches_motion(frame, stage, age, display):
             pd.Failure, match='좌표계' if frame != 'world' else '시각 오류'):
         n.detect_here()
     assert n.report_delayed.called == display
+
+
+@pytest.mark.parametrize('stage,age,ok', [
+    ('finish', 1.666, True), ('finish', 2.99, True), ('finish', 3.01, False),
+    ('left', 1.752, True), ('left', 2.51, False), (None, 2.49, True), (None, 2.51, False)])
+def test_only_the_multiview_finish_may_take_three_seconds(stage, age, ok):
+    n = RealVertical.__new__(RealVertical)
+    n.stationary_capture = lambda: nullcontext(Time(clock_type=ClockType.ROS_TIME))
+    n.begin_depth_capture = Mock()
+    n.capture_history = (stage, []) if stage else None
+    n.report_delayed = Mock()
+    n.objects = NS(header=NS(frame_id='world', stamp=Time(seconds=10).to_msg()))
+    n.get_clock = Mock()
+    n.get_clock.return_value.now.return_value = Time(seconds=10, nanoseconds=int(age*1e9),
+                                                     clock_type=ClockType.ROS_TIME)
+    with patch.object(pd.PickDemo, 'detect_here', return_value=['part']):
+        if ok:
+            assert n.detect_here() == ['part']
+        else:
+            with pytest.raises(pd.Failure, match='2.500' if stage != 'finish' else '3.000'):
+                n.detect_here()
 
 
 def part(code='B4', label='N'):
@@ -537,6 +640,20 @@ def scene_reply(*ids, attached=False):
                        robot_state=NS(attached_collision_objects=['held'] if attached else [])))
 
 
+def test_connected_pallet_reset_clears_packing_grid_and_saved_records(reset_node):
+    n = reset_node
+    spot = packing.choose(n.pallet, part())
+    n.pallet.add('B4#1', '?', spot, .070, 'box')
+    assert np.any(n.pallet.owner != -1)
+    n.wait.return_value = scene_reply('pallet_deck')
+    n.clear_pallet_records([{'scene_id': 'pallet_B4_1'}])
+    assert n.pallet.placed == n.saved == json.loads(Path(n.state_path).read_text())['placed'] == []
+    assert np.all(n.pallet.height == n.pallet.top)
+    assert not np.any(n.pallet.layer) and not np.any(n.pallet.no_stack)
+    assert np.all(n.pallet.owner == -1)
+    assert packing.choose(n.pallet, part()) == spot
+
+
 @pytest.mark.parametrize('present', [(), ('pallet_C1_2',), ('pallet_C3_1', 'pallet_C1_2', 'pallet_C4_3')])
 def test_check_reset_only_removes_recorded_objects_still_present(reset_node, present):
     n = reset_node
@@ -594,10 +711,17 @@ def test_interruption_and_failed_retreat_preserve_state(tmp_path):
     assert n.pending.exists() and Path(n.state_path).exists()
     n.check_drivers = n.check_layout = n.pause = n.check_feedback = Mock()
     n.attached = Mock(return_value=set())
-    n.reset_pallet, n.scan = False, Mock()
-    with patch.object(pd.PickDemo, 'wait_for_servers'), pytest.raises(pd.Failure, match='interrupted'):
+    # The part is still in the closed AG95: the restart keeps the marker.
+    n.reset_pallet, n.scan, n.opening = False, Mock(), .060
+    with patch.object(pd.PickDemo, 'wait_for_servers'), pytest.raises(pd.Failure):
         n.run()
     n.scan.assert_not_called()
+    assert n.pending.exists()
+    # Emptied and opened by hand: cleared with a warning, pallet records kept.
+    n.opening, n.get_logger = .095, Mock()
+    n.clear_interrupted()
+    assert not n.pending.exists() and Path(n.state_path).exists()
+    n.get_logger.return_value.warning.assert_called_once()
 
 
 def test_preview_cannot_send_any_goals_or_change_the_scene():
@@ -768,3 +892,16 @@ def test_c1_new_grasp_raises_real_tcp_and_keeps_full_cylinder():
     n.wait.return_value = NS(valid=True)
     n.check_closed_grasp(g)
     assert n.validity.call_async.call_count == 6
+
+
+def test_grasp_prefers_the_j6_side_nearest_the_cable_centre():
+    """Real run 2026-12-19: from the close view (J6 -87 deg) both flips of a B2 grip were
+    about 90 deg away; the J6 -177 deg one was taken and the front90 entry was refused."""
+    import math
+    n = arm()
+    here = np.radians([-4., -70., 80., -95., -90., -87.])
+    n.arm = Mock(return_value=list(here))
+    far = np.radians([-4., -59., 68., -99., -90., -176.9])
+    near = np.radians([-4., -59., 68., -99., -90., 3.1])
+    assert n.grasp_cost(near) < n.grasp_cost(far)
+    assert pd.PickDemo.grasp_cost(n, far) < pd.PickDemo.grasp_cost(n, near) + math.radians(1)

@@ -23,6 +23,11 @@ The DH driver scale remains 0.93 even though the new command limit is 0.82.
 
 A trajectory goal is done when the fingers reach the target or stop moving (blocked
 by an object), like the simulated gripper; pick_demo then reads the settled opening.
+
+The DH driver moves at the gripper's own speed and only takes a target. Closing
+is therefore ramped here (parameter close_speed, m/s of opening, 0 = no ramp): the
+command steps towards the target, so the jaws meet a part slowly instead of
+knocking a tall, narrow part over or out of the V tips. Opening stays immediate.
 """
 import threading
 import time
@@ -46,6 +51,10 @@ REACHED = 0.001       # gap within this of the target: done (m)
 STILL = 0.0005        # gap change over STILL_TIME below this: stopped (m)
 STILL_TIME = 0.3
 TIMEOUT = 5.0
+# m/s of opening while closing; 0 = the gripper's own full speed (default).
+# 0.03 tipped a B3 standing on its 58 x 55 end (2026-12-19), so the ramp is opt-in.
+CLOSE_SPEED = 0.
+STEP = 0.05           # s between ramp commands
 
 
 def dh_angle_for_gap(gap):
@@ -61,6 +70,9 @@ class Ag95Bridge(Node):
         super().__init__('pbl_ag95_bridge')
         self.gap = None
         self.lock = threading.Lock()
+        self.close_speed = float(self.declare_parameter('close_speed', CLOSE_SPEED).value)
+        if not 0. <= self.close_speed <= .2:
+            raise ValueError('close_speed must be between 0 (no ramp) and 0.2 m/s')
         self.command = self.create_publisher(Float64MultiArray, '/gripper/forward_position_controller/commands', 10)
         self.joints = self.create_publisher(JointState, '/joint_states', 10)
         self.opening = self.create_publisher(Float64, gripper.OPENING_TOPIC, 10)
@@ -108,11 +120,18 @@ class Ag95Bridge(Node):
         self.active = token   # a newer goal replaces this one, as a trajectory controller does
         angle = float(handle.request.trajectory.points[-1].positions[0])
         target = gripper.gap_for_angle(angle)
-        self.command.publish(Float64MultiArray(data=[dh_angle_for_gap(target)]))
+        with self.lock:
+            commanded = self.gap
+        # Ramp only a closing move. The command never runs ahead of the target.
+        ramp = self.close_speed > 0. and target < commanded
+        if not ramp:
+            commanded = target
+        self.command.publish(Float64MultiArray(data=[dh_angle_for_gap(commanded)]))
         start = time.monotonic()
         history = []
+        timeout = TIMEOUT
         while rclpy.ok():
-            time.sleep(0.05)
+            time.sleep(STEP)
             if self.active is not token:
                 handle.abort()
                 result.error_code = FollowJointTrajectory.Result.INVALID_GOAL
@@ -121,6 +140,12 @@ class Ag95Bridge(Node):
             if handle.is_cancel_requested:
                 handle.canceled()
                 return result
+            if commanded > target:
+                commanded = max(target, commanded - self.close_speed*STEP)
+                self.command.publish(Float64MultiArray(data=[dh_angle_for_gap(commanded)]))
+                # Reached, stillness and the timeout count only from the full close command.
+                start, history = time.monotonic(), []
+                continue
             with self.lock:
                 gap = self.gap
             now = time.monotonic()
@@ -128,8 +153,8 @@ class Ag95Bridge(Node):
             reached = abs(gap - target) <= REACHED
             stopped = now - start > STILL_TIME + 0.2 and history[0][0] <= now - STILL_TIME + 0.06 and \
                 max(g for _, g in history) - min(g for _, g in history) < STILL
-            if reached or stopped or now - start > TIMEOUT:
-                if now - start > TIMEOUT and not (reached or stopped):
+            if reached or stopped or now - start > timeout:
+                if now - start > timeout and not (reached or stopped):
                     self.get_logger().warning(f'gripper still moving after {TIMEOUT:.0f} s '
                                               f'(gap {gap * 1000:.1f} mm, target {target * 1000:.1f} mm)')
                 handle.succeed()

@@ -139,6 +139,7 @@ def start(context):
                                 additional_env=env,
                                 parameters=[{**options, 'sim_depth_noise': False, 'detector': detector,
                                              'debug_image': camera_view,
+                                             'camera_overlay': arg('camera_overlay').lower() == 'true',
                                              'split_merged_tops': layout in COMPACT_LAYOUTS,
                                              # The depth edge filter can shrink the usable C1 top.
                                              'min_top_area': 0.0011,
@@ -146,7 +147,7 @@ def start(context):
                                              # The real deck carries no 15 mm staging board.
                                              'table_z': float(arg('table_z'))}]))
             if camera_view:
-                # One window: both cameras live with the detections drawn on them.
+                # One window for both RGB cameras and the depth processing view.
                 actions.append(Node(package='rqt_image_view', executable='rqt_image_view',
                                     arguments=['/pbl/perception/debug_image']))
         elif camera_view:
@@ -178,7 +179,9 @@ def start(context):
                 'force_multiplier': arg('gripper_force'),
                 'gui': 'false',
             }.items()))
-        actions.append(ExecuteProcess(cmd=['python3', str(root/'scripts/ag95_bridge.py')], output='screen'))
+        actions.append(ExecuteProcess(cmd=['python3', str(root/'scripts/ag95_bridge.py'), '--ros-args',
+                                           '-p', f"close_speed:={float(arg('gripper_close_speed'))}"],
+                                      output='screen'))
         controllers['controller_names'].append('gripper_controller')
         controllers['gripper_controller'] = {
             'action_ns': 'follow_joint_trajectory', 'default': True, 'type': 'FollowJointTrajectory',
@@ -219,6 +222,9 @@ def generate_launch_description():
                                           'hardware; none: no gripper, the AG95 is shown open'),
         DeclareLaunchArgument('gripper_port', default_value='/dev/robot/dh_ag95_gripper',
                               description='AG95 USB-RS485 device (udev name, see src/ur5e_ros2/docs)'),
+        DeclareLaunchArgument('gripper_close_speed', default_value='0',
+                              description='AG95 closing ramp in the bridge, m/s of opening (0 = full gripper speed, '
+                                          'default; a slow close tipped a standing B3)'),
         DeclareLaunchArgument('gripper_force', default_value='0.25',
                               description='AG95 force: register 20 + 80 * value (%); 0.25 = 40 %, the '
                                           'simulation holds 0.6 kg with about 40 N'),
@@ -228,6 +234,8 @@ def generate_launch_description():
         DeclareLaunchArgument('camera_view', default_value='true',
                               description='with cameras: one image window (all cameras, colour + depth; '
                                           'with perception:=true the perception window)'),
+        DeclareLaunchArgument('camera_overlay', default_value='false', choices=('true', 'false'),
+                              description='Draw debug overlays on the RGB camera images'),
         DeclareLaunchArgument('table_z', default_value='-0.015',
                               description='with perception: world Z of the surface the objects stand on (m). '
                                           'Real deck -0.015 (measured -0.0166 at the scan pose, 2026-12-11); '

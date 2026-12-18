@@ -200,11 +200,33 @@ def test_wrist_and_front_fuse_only_the_selected_rgbd_burst():
                 runtime.on_front(depth, info, rgb)
             else:
                 node.on_frame(depth, info, colour=rgb)
+    depth_image = depth
     frame, depth, _, _, _ = node.capture()
     assert frame['cloth'].item() and depth.item() == pytest.approx(.403)
     fixed, stamps = runtime.fixed_burst(frame['stamps'])
     assert fixed.cloth.item() and fixed.depth.item() == pytest.approx(.403)
     assert stamps == sorted(frame['stamps'])
+
+    # Reset both live buffers without losing already verified multiview stages.
+    from std_srvs.srv import Trigger
+    from copy import deepcopy
+    node.cad = runtime
+    runtime.sequence = ['start']
+    ack = node.begin_capture(None, Trigger.Response())
+    assert ack.success and int(ack.message) == 1400000000
+    assert not node.frames and not runtime.frames and runtime.sequence == ['start']
+    for name in ('camera_color_optical_frame', cal.FRONT):
+        for late in range(4):
+            messages = [deepcopy(m) for m in (depth_image, info, rgb)]
+            for index, msg in enumerate(messages):
+                msg.header.frame_id = name
+                msg.header.stamp = Time(nanoseconds=1400000000 if index == late else 1410000000).to_msg()
+            if name == cal.FRONT:
+                runtime.on_front(*messages)
+                assert len(runtime.frames) == int(late == 3)
+            else:
+                node.on_frame(*messages[:2], colour=messages[2])
+                assert len(node.frames) == int(late == 3)
 
 
 @pytest.mark.parametrize('hole_mm', [0, 17])
@@ -506,3 +528,196 @@ def test_optical_tf_mismatch_blocks_fusion():
     tr.rotation.y = .005
     with pytest.raises(ValueError, match='TF differs'):
         verified_pose(reference, tr)
+
+
+def close_top_view(code, x=.655, y=0., yaw=.3):
+    v = render([(code, x, y, yaw)], wrist_z=.33)
+    v.cloth = v.depth > .335   # only the floor is green
+    return v
+
+
+def scan_reference(code, x, y, yaw):
+    part = CATALOG[code]
+    return dict(code=code, center=[x, y, P.table_z+part.height], yaw=yaw,
+                length=part.length, width=part.width, height=part.height)
+
+
+@pytest.mark.parametrize('code, dx, dy, turn', [
+    ('B4', .005, -.004, 6.), ('B5', -.004, .003, -7.), ('C3', -.006, .004, 0.)])
+def test_close_top_moves_scan_pose_onto_close_outline(code, dx, dy, turn):
+    """The scan decides identity. The close outline corrects XY and yaw for the grasp."""
+    import math
+    x, y, yaw = .655, 0., .3
+    v = close_top_view(code, x, y, yaw)
+    reference = scan_reference(code, x-dx, y-dy, yaw-math.radians(turn))
+    obj, = cad.detect_cad(v, P, W, close=True, top_only=True, reference=reference)
+    info = obj.close
+    assert obj.ok, obj.reason
+    assert info['aligned'] and info['targeted'] and info['method'] == 'top_iou'
+    assert info['top_iou'][code] >= cad.MIN_TOP_IOU and info['top_iou'][code] > info['scan_iou']
+    assert np.hypot(*(obj.center[:2]-[x, y])) < .0012
+    assert obj.center[2] == reference['center'][2]   # the scan keeps the top Z
+    period = yaw_symmetry(code)
+    if period:
+        assert abs(wrap(obj.yaw-yaw, period)) < math.radians(1.)
+    assert info['shift_mm'] == pytest.approx(np.hypot(*(obj.center[:2]-reference['center'][:2]))*1000)
+
+
+def test_close_top_never_moves_beyond_the_bound():
+    """18 mm from the scan is another object or a bad scan. Search only 10 mm and reject."""
+    import math
+    from pbl_perception import close_top
+    x, yaw = .655, .3
+    v = close_top_view('B4', x, 0., yaw)
+    reference = scan_reference('B4', x-.018, 0., yaw)
+    obj, = cad.detect_cad(v, P, W, close=True, top_only=True, reference=reference)
+    assert obj.close['shift_mm'] <= close_top.MAX_SHIFT*1000+1e-6
+    assert abs(obj.close['turn_deg']) <= math.degrees(close_top.MAX_TURN)+1e-6
+    assert np.hypot(*(obj.center[:2]-reference['center'][:2])) <= close_top.MAX_SHIFT+1e-9
+    assert not obj.ok and f'{cad.MIN_TOP_IOU:.0%}' in obj.reason
+
+
+def test_close_top_reidentifies_a_scan_code_another_top_explains_better():
+    """A B6 (60 x 60 x 110) scanned as a C3 (72 x 110) is grasped as B6, never as C3."""
+    v = close_top_view('B6')
+    obj, = cad.detect_cad(v, P, W, close=True, top_only=True, reference=scan_reference('C3', .655, 0., .3))
+    assert obj.ok and obj.code == 'B6' and obj.shape == 'box'
+    assert obj.close['reclassified'] == {'scan': 'C3', 'close': 'B6'}
+    assert obj.close['top_iou']['B6'] - obj.close['top_iou']['C3'] >= cad.MIN_TOP_LEAD
+    assert (obj.length, obj.width, obj.grip) == pytest.approx((.060, .060, .060))
+    assert '판정 변경 C3 → B6' in cad.close_summary(obj)
+    right, = cad.detect_cad(close_top_view('C3'), P, W, close=True, top_only=True,
+                            reference=scan_reference('C3', .655, 0., .3))
+    assert right.ok and right.close['top_iou']['C3']-right.close['top_iou']['B6'] >= cad.MIN_TOP_LEAD
+    assert 'B6' in cad.close_summary(right) and '근접 정렬' in cad.close_summary(right)
+
+
+def test_close_top_verifies_a_posed_lying_box():
+    """B2 on its 45 x 42 mm end, 80 mm tall: the task grasps it as it stands."""
+    import math
+    from pbl_perception import side_box
+    pose, x, y, axis = side_box.LENGTH, .655, 0., .3
+    _, verts = cad.model('B2', pose)
+    scene = o3d.t.geometry.RaycastingScene(nthreads=1)
+    v = verts.copy()/1000
+    v[:, :2] = v[:, :2] @ cad.rotation(axis).T
+    v += [x, y, P.table_z]
+    scene.add_triangles(v.astype('f'), np.arange(len(v), dtype='uint32').reshape(-1, 3))
+    view = render([], wrist_z=.33)
+    t, r, k = view.translation, view.rotation, view.intrinsics
+    yy, xx = np.indices(view.depth.shape)
+    dirs = np.stack([(xx-k[2])/k[0], (yy-k[3])/k[1], np.ones_like(xx)], axis=-1) @ r.T
+    rays = np.concatenate([np.broadcast_to(t, dirs.shape), dirs], axis=2)
+    z = scene.cast_rays(rays.astype('f'), nthreads=1)['t_hit'].numpy()
+    view.depth = np.minimum(z, (P.table_z-t[2])/dirs[..., 2]).astype('f')
+    view.cloth = view.depth > .335
+    part = side_box.posed('B2', pose)
+    closing = side_box.closing_yaw('B2', pose, axis)
+    reference = dict(code='B2', pose=pose, center=[x+.004, y-.003, P.table_z+part.height], yaw=closing+math.radians(4),
+                     length=part.length, width=part.width, height=part.height)
+    obj, = cad.detect_cad(view, P, W, close=True, top_only=True, reference=reference)
+    assert obj.ok, obj.reason
+    assert obj.shape == pose and obj.grip == pytest.approx(.042)
+    assert 'C1' in obj.close['top_iou']                       # the 80 mm tall rival
+    assert np.hypot(*(obj.center[:2]-[x, y])) < .0015
+    assert abs(wrap(obj.yaw-closing, math.pi)) < math.radians(1.5)
+
+
+def test_close_top_turns_a_c1_scan_of_a_b2_on_its_end_into_that_box():
+    """Real run, 2026-12-18: B2 standing on its 45 x 42 end was scanned as C1 (50 x 80)."""
+    import math
+    import time
+    from pbl_perception import side_box
+    pose, x, y, axis = side_box.LENGTH, .655, 0., .6
+    _, verts = cad.model('B2', pose)
+    scene = o3d.t.geometry.RaycastingScene(nthreads=1)
+    v = verts.copy()/1000
+    v[:, :2] = v[:, :2] @ cad.rotation(axis).T
+    v += [x, y, P.table_z]
+    scene.add_triangles(v.astype('f'), np.arange(len(v), dtype='uint32').reshape(-1, 3))
+    view = render([], wrist_z=.33)
+    t, r, k = view.translation, view.rotation, view.intrinsics
+    yy, xx = np.indices(view.depth.shape)
+    dirs = np.stack([(xx-k[2])/k[0], (yy-k[3])/k[1], np.ones_like(xx)], axis=-1) @ r.T
+    rays = np.concatenate([np.broadcast_to(t, dirs.shape), dirs], axis=2)
+    z = scene.cast_rays(rays.astype('f'), nthreads=1)['t_hit'].numpy()
+    view.depth = np.minimum(z, (P.table_z-t[2])/dirs[..., 2]).astype('f')
+    view.cloth = view.depth > .335
+    c1 = dict(code='C1', center=[x+.003, y, P.table_z+.082], yaw=0., length=.05, width=.05, height=.082)
+    start = time.monotonic()
+    obj, = cad.detect_cad(view, P, W, close=True, top_only=True, reference=c1)
+    assert time.monotonic()-start < 5.
+    assert obj.ok, obj.reason
+    assert (obj.code, obj.shape) == ('B2', pose)
+    assert obj.close['reclassified'] == {'scan': 'C1', 'close': 'B2 누움'}
+    assert obj.close['identity'] == 'B2 누움' and obj.grip == pytest.approx(.042)
+    assert np.hypot(*(obj.center[:2]-[x, y])) < .002
+    assert abs(wrap(obj.yaw-side_box.closing_yaw('B2', pose, axis), math.pi)) < math.radians(2.)
+    # The upright scan identity loses clearly to the square top.
+    assert obj.close['top_iou']['B2 누움'] - obj.close['top_iou']['C1'] >= cad.MIN_TOP_LEAD
+
+
+def test_close_top_verifies_a_lying_hexagon_and_its_axis():
+    """H1 on a flat face: the top view is a 70 x 60 rectangle, jaws along the axis."""
+    import math
+    from pbl_perception import side_box, side_hex
+    x, y, axis = .655, 0., .4
+    _, verts = cad.model('H1')
+    v = side_hex.from_stl('H1', verts.copy())/1000
+    v[:, :2] = v[:, :2] @ cad.rotation(axis).T
+    v += [x, y, P.table_z]
+    scene = o3d.t.geometry.RaycastingScene(nthreads=1)
+    scene.add_triangles(v.astype('f'), np.arange(len(v), dtype='uint32').reshape(-1, 3))
+    view = render([], wrist_z=.33)
+    t, r, k = view.translation, view.rotation, view.intrinsics
+    yy, xx = np.indices(view.depth.shape)
+    dirs = np.stack([(xx-k[2])/k[0], (yy-k[3])/k[1], np.ones_like(xx)], axis=-1) @ r.T
+    rays = np.concatenate([np.broadcast_to(t, dirs.shape), dirs], axis=2)
+    z = scene.cast_rays(rays.astype('f'), nthreads=1)['t_hit'].numpy()
+    view.depth = np.minimum(z, (P.table_z-t[2])/dirs[..., 2]).astype('f')
+    view.cloth = view.depth > .335
+    part = side_box.posed('H1', side_box.HEX_SIDE)
+    reference = dict(code='H1', pose=side_box.HEX_SIDE, center=[x+.004, y, P.table_z+part.height],
+                     yaw=axis+math.radians(3), length=part.length, width=part.width, height=part.height)
+    obj, = cad.detect_cad(view, P, W, close=True, top_only=True, reference=reference)
+    assert obj.ok, obj.reason
+    assert obj.shape == 'hex_side' and obj.close['identity'] == 'H1 누움' and obj.grip == pytest.approx(.070)
+    assert abs(wrap(obj.yaw-axis, math.pi)) < math.radians(1.5)
+    assert np.hypot(*(obj.center[:2]-[x, y])) < .002
+    # The outline alone matches a B3 top (72 x 58); the sloped top decides.
+    assert obj.close['top_shape'] == 'sloped' and obj.close['top_flat'] < .75
+
+
+def test_flat_box_top_is_never_taken_for_a_lying_hexagon():
+    v = close_top_view('B3')
+    obj, = cad.detect_cad(v, P, W, close=True, top_only=True, reference=scan_reference('B3', .655, 0., .3))
+    assert obj.ok and obj.code == 'B3' and obj.close['top_shape'] == 'flat'
+    assert 'H1 누움' not in obj.close['top_iou'] or obj.close['top_iou']['B3'] >= cad.MIN_TOP_IOU
+
+
+def test_close_top_turns_a_lying_hexagon_scan_of_a_flat_b2_into_b2():
+    """Real run, 2026-12-19: B2 on its 80 x 45 face (42 tall) scanned as H1 lying."""
+    import math
+    from pbl_perception import side_box
+    x, y, axis = .655, 0., .5
+    _, verts = cad.model('B2', side_box.WIDTH)
+    v = verts.copy()/1000
+    v[:, :2] = v[:, :2] @ cad.rotation(axis).T
+    v += [x, y, P.table_z]
+    scene = o3d.t.geometry.RaycastingScene(nthreads=1)
+    scene.add_triangles(v.astype('f'), np.arange(len(v), dtype='uint32').reshape(-1, 3))
+    view = render([], wrist_z=.33)
+    t, r, k = view.translation, view.rotation, view.intrinsics
+    yy, xx = np.indices(view.depth.shape)
+    dirs = np.stack([(xx-k[2])/k[0], (yy-k[3])/k[1], np.ones_like(xx)], axis=-1) @ r.T
+    rays = np.concatenate([np.broadcast_to(t, dirs.shape), dirs], axis=2)
+    z = scene.cast_rays(rays.astype('f'), nthreads=1)['t_hit'].numpy()
+    view.depth = np.minimum(z, (P.table_z-t[2])/dirs[..., 2]).astype('f')
+    view.cloth = view.depth > .335
+    h1 = side_box.posed('H1', side_box.HEX_SIDE)
+    reference = dict(code='H1', pose=side_box.HEX_SIDE, center=[x+.004, y, P.table_z+.047], yaw=axis+.2,
+                     length=h1.length, width=h1.width, height=.047)
+    obj, = cad.detect_cad(view, P, W, close=True, top_only=True, reference=reference)
+    assert obj.ok, obj.reason
+    assert obj.code == 'B2' and obj.close['top_shape'] == 'flat'
+    assert obj.close['reclassified']['scan'] == 'H1 누움'

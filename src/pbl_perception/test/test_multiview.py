@@ -127,13 +127,14 @@ def test_four_view_snapshot_replay_and_missing_front(tmp_path):
         payload = request(node, view, i)
     node.cad.fixed_burst.assert_called_once()
     assert '고정 융합' in payload['report']
+    assert '하단 실측점' in payload['report'] and '화면 표시 전용' in payload['report']
     assert '정합 한도 20 mm' in payload['report'] and 'per-view 10 mm' in payload['report']
     assert 'STL 표면 거리 기준 10 mm' in payload['report']
     assert 'STL 10 mm 이내' in payload['report'] and 'within 10 mm' in payload['report']
     assert '수직 기준 20 mm 이내 25% 이상' in payload['report']
     assert 'ICP 직후 공통 영역' in payload['report'] and '5 mm 이내' in payload['report']
     objects = node.objects.publish.call_args.args[0]
-    _, _, ids, err = task_scene(objects, node.cad.cloud.publish.call_args.args[0])
+    _, shown, ids, err = task_scene(objects, node.cad.cloud.publish.call_args.args[0])
     assert not err and set(ids) == {0, 1, 2, 3}
     assert {o.code for o in objects.objects if o.accepted} == {'C1', 'H2', 'B6'}
     node.cad.directory = tmp_path
@@ -144,14 +145,68 @@ def test_four_view_snapshot_replay_and_missing_front(tmp_path):
         assert data['min_view_overlap'] == .25
         assert data['overlap_stats'].shape == (2, 2)
         debug = {}
-        mv.replay_views(data, P, W, debug)
+        estimates = mv.replay_views(data, P, W, debug)
         assert 3 in debug['view_ids']
+        assert {e.code for e in estimates if e.ok} == {'C1', 'H2', 'B6'}
+        # The estimator keeps its original cutoff. Only the two display endpoints
+        # append the same lower measurements, including the registered fixed view.
+        assert (debug['cloud'][:, 2]-P.table_z).min() > .014
+        lower = debug['lower_cloud'][:, 2]-P.table_z
+        assert .004 < lower.min() < .010 and lower.max() < .018
+        assert set(debug['lower_view_ids']) == {1, 2, 3}
+        assert data['lower_points'] == len(lower)
+        xyz, replay_ids = mv.lower_preview.display_cloud(debug)
+        np.testing.assert_allclose(xyz*1000, shown, atol=.001)
+        np.testing.assert_array_equal(replay_ids, ids)
         assert len(data['front_stamps']) == 5
     node.cad.fixed_burst.side_effect = ValueError('missing depth')
     for i, view in enumerate(frames):
         payload = request(node, view, i)
     assert '고정 제외' in payload['report']
     assert 'front_depth' not in node.cad.last_multiview
+
+
+def test_lower_display_requires_floor_registration_and_same_view_wall():
+    from pbl_perception.geometry import Estimate
+
+    view = render(1, wide=True, objects=[('B2/length', .619, -.150, 0.)])
+    debug = {}
+    raw = cad._cloud(view, P, W, debug, min_z=mv.MIN_SIDE_Z)
+    sample = mv.Sample(view, raw, (), 0, stage='left', floor_plane=debug['floor_plane'],
+                       alignment=(np.eye(3), np.zeros(3)))
+    part = Estimate(side_box.LENGTH, (0.,)*4, code='B2', center=np.array([.619, -.15, P.table_z+.08]),
+                    length=.045, width=.042, height=.080, yaw=0., ok=False, reason=side_box.UNCERTAIN)
+    part.cad = [True]
+    cloud = raw/1000+[0., 0., P.table_z]
+    debug.update(cloud=cloud.copy(), view_ids=np.ones(len(raw), dtype=int))
+
+    def display():
+        mv.lower_preview.collect([part], [sample], None, debug, P.table_z, mv.MIN_SIDE_Z)
+        assert not part.ok and part.reason == side_box.UNCERTAIN
+        np.testing.assert_array_equal(debug['cloud'], cloud)
+        return mv.lower_preview.display_cloud(debug)[0]
+
+    assert len(display()) > len(raw)
+    debug['view_ids'][:] = 2
+    assert len(display()) == len(raw)
+    debug['view_ids'][:] = 1
+    view.cloth = view.points()[..., 2] <= P.table_z+.017
+    assert len(display()) == len(raw)
+    view.cloth[:] = False
+    debug['registration_error'] = 'failed'
+    assert len(display()) == len(raw)
+    del debug['registration_error']
+    sample.floor_plane = None
+    assert len(display()) == len(raw)
+
+
+def test_disconnected_low_returns_do_not_grow_the_preview():
+    xy = np.indices((20, 4)).reshape(2, -1).T
+    anchors = np.c_[xy[:, 0], np.zeros(len(xy)), xy[:, 1]+17.]
+    floating = np.c_[xy[:, 0], np.zeros(len(xy)), xy[:, 1]+6.]
+    assert not len(mv.lower_preview._connected(floating, anchors))
+    wall = np.vstack([floating, floating+[0., 0., 4.], floating+[0., 0., 8.]])
+    assert len(mv.lower_preview._connected(wall, anchors))
 
 
 def test_wide_real_route_and_saved_replay(tmp_path):

@@ -35,8 +35,12 @@ def replay(path, table_z=None, workspace=None, *, close=None, scan_floor=None, d
             close = bool(s.get('close', False))
         top_only = close and bool(s.get('top_only', False))
         reference = json.loads(str(s['top_reference'])) if top_only and 'top_reference' in s else None
+    # Same height cutoff as the live single scan (cad_runtime).
+    from .multiview import VERTICAL_VIEW_MIN_Z
+    vertical = not close and -wrist.rotation[2, 2] >= 0.996194698
     return detect_cad(wrist, Params(table_z=table_z, min_top_area=.0011), workspace, front,
-                      close=close, top_only=top_only, reference=reference)
+                      close=close, top_only=top_only, reference=reference,
+                      **({'min_z': VERTICAL_VIEW_MIN_Z} if vertical else {}))
 
 
 def main():

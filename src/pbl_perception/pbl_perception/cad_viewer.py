@@ -204,8 +204,15 @@ def close_detail(scan, obj):
     """Use actual measurements. Do not infer direction from an unsigned STL residual."""
     info = getattr(obj, 'close', {})
     if info.get('method') == 'top_iou':
-        mode = '선택한 스캔 대상 · 파지 자세 유지' if info['targeted'] else '정지 미리보기 · 파지 없음'
-        return (f"{obj.code}   윗면 겹침률 {info['top_iou'][obj.code]:.1%}    |    "
+        mode = '선택한 스캔 대상 · 근접 정렬 자세로 파지' if info['targeted'] else '정지 미리보기 · 파지 없음'
+        moved = ''
+        if info.get('aligned'):
+            moved = (f"    |    스캔 위치 {info['scan_iou']:.1%} → 정렬 이동 {info['shift_mm']:.1f} mm"
+                     f" · 회전 {info['turn_deg']:+.1f}°")
+        key = info.get('identity', obj.code)
+        if info.get('reclassified'):
+            moved += f"    |    판정 변경 {info['reclassified']['scan']} → {info['reclassified']['close']}"
+        return (f"{key}   윗면 겹침률 {info['top_iou'][key]:.1%}{moved}    |    "
                 f"기준 ≥ {MIN_TOP_IOU:.0%}    |    {mode}")
     lines = []
     if scan is not None:
@@ -454,19 +461,23 @@ class Viewer:
                     with np.load(self.args.snapshot, allow_pickle=False) as s:
                         if str(s.get('stage', '')) == 'finish':
                             from .multiview import replay_views
+                            from .lower_preview import display_cloud
                             debug = {}
                             objects = replay_views(s, Params(table_z=float(s['table_z']), min_top_area=.0011),
                                                    Workspace(*s['workspace']), debug, diagnostic=True)
                             modes, _ = analyse(w, None, None)
                             problem = debug.get('registration_error', '')
                             warning = '정합 보류 · '+problem if problem else ''
-                            scene = objects, debug['cloud']*1000, debug['view_ids'], warning
+                            points, ids = display_cloud(debug)
+                            scene = objects, points*1000, ids, warning
                             modes.append(with_front_preview(scene, debug.get('front_unshared', np.empty((0, 3)))*1000))
                             note = ('보정 전 원본 점군 · 수직 / 좌 / 우' if problem
                                     else '저장된 다각도 복원 · 수직 / 좌 / 우')
                             for key in s.get('stages', ()):
                                 if key in EXTRA:
                                     note += ' / ' + EXTRA[key].label
+                            if 'lower_cloud' in debug:
+                                note += f" · 하단 {len(debug['lower_cloud']):,}점 표시 전용"
                             if 'front_status' in debug:
                                 note += ' · '+debug['front_status']
                             self.queue.put((modes, note, stamp, wrist_tilt(w.rotation)))
@@ -723,8 +734,10 @@ class Viewer:
                 line(118, 20, f"바닥 {info['offset_mm']:+.2f} mm", DIM, 9)
             line(272, 20, '보류' if side else '통과' if e.ok else '제외', color, 11, 'bold')
             if getattr(e, 'close', {}).get('method') == 'top_iou':
-                line(12, 46, f"윗면 겹침률   {e.close['top_iou'][e.code]:.1%}", DIM)
-                line(12, 70, f'통과 기준   {MIN_TOP_IOU:.0%} 이상')
+                line(12, 46, f"윗면 겹침률   {e.close['top_iou'][e.close.get('identity', e.code)]:.1%}", DIM)
+                moved = (f"   ·   정렬 {e.close['shift_mm']:.1f} mm {e.close['turn_deg']:+.1f}°"
+                         if e.close.get('aligned') else '')
+                line(12, 70, f'통과 기준   {MIN_TOP_IOU:.0%} 이상{moved}')
                 line(12, 96, reason(e), color, 9)
                 continue
             line(12, 46, f'치수   {e.length*1000:.1f} × {e.width*1000:.1f} × {e.height*1000:.1f} mm', DIM)
@@ -851,7 +864,8 @@ class Viewer:
         tags = []
         for i, e in enumerate([] if self.fixed_only else objects):
             if e.code in CATALOG:
-                bottom, top = map(project, end_faces(e))
+                # Display: hang the CAD body from the measured top, not from the table.
+                bottom, top = map(project, end_faces(e, from_top=True))
                 col = (255,180,88) if e.shape in (*side_box.SHAPES, side_hex.SHAPE) else (98,229,178) if e.ok else (255,146,127)
                 cv2.polylines(image, [bottom, top], True, col, 1, cv2.LINE_AA)
                 for k in range(0, len(top), 6 if len(top)>6 else 1):
@@ -892,7 +906,7 @@ class Viewer:
             legend = [(12, '● 수직', CYAN), (77, '● 좌', AMBER), (132, '● 우', '#B19CFF'),
                       (187, '● 겹침', INK)]
         if self.fixed_only:
-            legend = [(12, f'● 융합 {np.sum(ids == 3):,}점', '#45E698'),
+            legend = [(12, f'● 표시 {np.sum(ids == 3):,}점', '#45E698'),
                       (155, f'● 미융합 {np.sum(ids == FIXED_ONLY_ID):,}점 · 표시 전용', AMBER)]
         elif np.any(ids == 3):
             legend.append((252, '● 고정', '#45E698'))
@@ -903,7 +917,8 @@ class Viewer:
         for x, txt, col in legend if np.any(ids) else legend[:1]:
             c.create_text(x, 21, anchor='w', text=txt, fill=col, font=('Noto Sans CJK KR', 10))
         c.create_text(w-16, 21, anchor='e', text=f'{len(ids):,} 점    /    격자 50 mm', fill=DIM)
-        c.create_text(16, h-18, anchor='w', text='공급 영역   X 480 – 830    Y −250 – 250 mm', fill=DIM)
+        c.create_text(16, h-18, anchor='w', text='공급 영역   X 480 – 830    Y −250 – 250 mm   ·   경계는 표시만, 넘어도 파지   ·   CAD 상자는 측정 윗면 기준',
+                      fill=DIM)
         if self.parts_mask is not None:
             c.create_text(w-12, h-18, anchor='e', text='보기 전용 · 실물 충돌 검사 유지', fill=AMBER)
 

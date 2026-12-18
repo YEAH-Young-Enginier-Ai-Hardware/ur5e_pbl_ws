@@ -11,12 +11,13 @@ import open3d as o3d
 from scipy.spatial import cKDTree
 
 from . import side_box, side_hex
-from .catalog import CATALOG, HEIGHT_TOLERANCE, SIDE_TOLERANCE, yaw_symmetry
+from .catalog import CATALOG, HEIGHT_TOLERANCE, SIDE_TOLERANCE, yaw_symmetry, RESIDUAL_BOX
 from .geometry import Estimate, _top_surface, finish, fit_top_face, fuse, width_profile, wrap
 from .segmentation import world_points
 from .silhouette import outline, project
 
 VOXEL = 2.0
+FLOOR_CLEARANCE = .014  # metres from the fitted support plane
 # Recognition tolerance across camera views. Not a mask width, collision
 # clearance, ICP residual weight, or permission to discard an obstacle.
 VIEW_TOLERANCE_MM = 20.
@@ -27,7 +28,7 @@ MIN_VIEW_OVERLAP = .25
 STL_TOLERANCE_MM = 10.
 MAX_SKEW = .045
 MIN_FIT_GAP = .55
-MIN_TOP_IOU = .82
+MIN_TOP_IOU = .75
 MIN_TOP_LEAD = .05
 _PLANE_LOCK = Lock()
 
@@ -112,6 +113,7 @@ def _foreground(view, params, workspace, debug, floor=None, *, min_z=.028, exclu
     # A cloth fold is not a new table datum. Fit only near the known supply plane.
     band = xyz[inside & (np.abs(h) < .014)][::32]
     above = inside & (h > min_z) & (h < params.max_height)
+    floor_plane = None
     if len(band) >= 200:
         points = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(band))
         # Open3D uses a process-wide RNG. Wrist and mast clouds can run
@@ -120,7 +122,8 @@ def _foreground(view, params, workspace, debug, floor=None, *, min_z=.028, exclu
             o3d.utility.random.seed(0)
             plane, ids = points.segment_plane(distance_threshold=.004, ransac_n=3, num_iterations=60)
         if len(ids) >= len(band)*.45 and abs(plane[2]) > .998:
-            above[above] = np.abs(xyz[above] @ plane[:3] + plane[3]) > .014
+            floor_plane = plane
+            above[above] = np.abs(xyz[above] @ plane[:3] + plane[3]) > FLOOR_CLEARANCE
     if view.cloth.size:
         removed = above & view.cloth
         if excluded is not None:
@@ -130,7 +133,8 @@ def _foreground(view, params, workspace, debug, floor=None, *, min_z=.028, exclu
             debug['cloth_pixels'] = int(removed.sum())
         above &= ~view.cloth
     if debug is not None:
-        debug.update(height=np.where(valid, h, 0.), above=above, steep=np.zeros_like(above), threshold=0.)
+        debug.update(height=np.where(valid, h, 0.), above=above, steep=np.zeros_like(above), threshold=0.,
+                     floor_plane=floor_plane)
     return (xyz[above] - [0., 0., params.table_z])*1000
 
 
@@ -236,6 +240,49 @@ def inside_part(part, points, table_z):
     edges = np.roll(hull, -1, axis=0)-hull
     normals = np.c_[edges[:, 1], -edges[:, 0]]
     return valid & np.all(xy @ normals.T <= (hull*normals).sum(axis=1), axis=1)
+
+
+
+# Diagnostic thresholds in mm, independent of STL recognition/ICP tolerances.
+FRAGMENT_SURFACE_MM = 2 * VOXEL
+FRAGMENT_SUPPORT_MM = VOXEL
+
+
+def fragment_surface_distance(part, points, table_z):
+    """Unsigned distance to the fitted CAD mesh, not to its XY bounding box."""
+    local = points.copy()
+    local[:, :2] = (local[:, :2]-1000*part.center[:2]) @ rotation(part.yaw)
+    local[:, 2] -= 1000*(part.center[2]-part.height-table_z)
+    pose = side_box.fitted_pose(part)
+    scene, _ = model(part.code, pose) if pose else model(part.code)
+    return scene.compute_distance(local.astype(np.float32), nthreads=1).numpy()
+
+
+def _cloth_duplicate_masks(points, parts, support, table_z):
+    """Classify outside-surface duplicate candidates for offline comparison.
+
+    Match only original foreground samples assigned to the accepted part;
+    do not grow the support cloud by adding newly classified fragments.
+    No ambiguous owner, unsupported return, or above/below-part point may
+    be classified as a near-surface duplicate.
+    """
+    contained = np.zeros(len(points), dtype=bool)
+    candidates = np.zeros(len(points), dtype=bool)
+    owners = np.zeros(len(points), dtype=int)
+    for part in parts:
+        contained |= inside_part(part, points, table_z)
+        distance = fragment_surface_distance(part, points, table_z)
+        top = 1000*(part.center[2]-table_z)
+        bottom = top-1000*part.height
+        nearby = np.isfinite(distance) & (distance <= FRAGMENT_SURFACE_MM)
+        owners += nearby
+        band = nearby & (points[:, 2] >= bottom) & (points[:, 2] <= top)
+        tree = support.get(id(part))
+        if tree is not None and band.any():
+            ids = np.flatnonzero(band)
+            gap = tree.query(points[ids], distance_upper_bound=FRAGMENT_SUPPORT_MM)[0]
+            candidates[ids] |= np.isfinite(gap)
+    return contained, candidates & ~contained & (owners == 1)
 
 
 def _box_nearest_xy(points, bounds):
@@ -394,6 +441,35 @@ def obstacle(pts, params, reason):
     e.center = np.r_[(lo+hi)/2000, params.table_z+e.height]
     if reason in ('unconfirmed side surface', 'raised green surface'):
         e.fragment_points = pts
+    return e
+    
+def residual_obstacle(points, params, reason):
+    """Preserve the measured world-aligned obstacle bounds."""
+
+    e = obstacle(points, params, reason)
+
+    lo = points[:, :2].min(axis=0) - VOXEL
+    hi = points[:, :2].max(axis=0) + VOXEL
+
+    e.shape = RESIDUAL_BOX
+
+    # 정렬하지 않고 실제 월드 X, Y 방향 크기를 유지
+    e.length = float((hi[0] - lo[0]) / 1000)
+    e.width = float((hi[1] - lo[1]) / 1000)
+
+    e.height = float(
+        (points[:, 2].max() + VOXEL) / 1000
+    )
+
+    e.center = np.r_[
+        (lo + hi) / 2000,
+        params.table_z + e.height
+    ]
+
+    e.yaw = 0.0
+    e.num_points = len(points)
+    e.fragment_points = points
+
     return e
 
 
@@ -700,7 +776,12 @@ def cloth_obstacles(excluded, params):
 
 
 def detect_cad(wrist, params, workspace, front=None, debug=None, *, close=False, min_z=.028,
-               floor_samples=None, top_only=False, reference=None):
+               floor_samples=None, top_only=False, reference=None,
+               merge_near_surface_for_replay=False):
+    # This opt-in is for saved single-wrist frames only, not real robot motion.
+    if merge_near_surface_for_replay and (close or top_only or front is not None
+            or -wrist.rotation[2, 2] < math.cos(math.radians(5))):
+        raise ValueError('near-surface comparison requires a single vertical replay view')
     if close and front is not None:
         raise ValueError('local correction requires a wrist-only close view')
     if top_only:
@@ -723,6 +804,7 @@ def detect_cad(wrist, params, workspace, front=None, debug=None, *, close=False,
         debug['view_ids'] = views
         debug['cloud'] = points/1000 + [0, 0, params.table_z]
     estimates = []
+    support = {}
     for mask in _clusters(points):
         e = _estimate(points[mask], views[mask], wrist, params, front is not None,
                       floor['points'] if scan else None)
@@ -736,15 +818,45 @@ def detect_cad(wrist, params, workspace, front=None, debug=None, *, close=False,
                     if debug is not None:
                         debug['cloud'][mask, 2] -= e.close['offset_mm']/1000
             estimates.append(e)
+            # Preserve the original foreground cluster of each accepted part.
+            # Build support only for ordinary vertical wrist scans.
+            if (not close and front is None and e.ok and e.code in CATALOG
+                    and -wrist.rotation[2, 2] >= math.cos(math.radians(5))):
+                observed = points[mask & (views == 0)]
+                if len(observed):
+                    on_model = fragment_surface_distance(e, observed, params.table_z)
+                    observed = observed[np.isfinite(on_model) & (on_model <= FRAGMENT_SURFACE_MM)]
+                    if len(observed):
+                        support[id(e)] = cKDTree(observed)
     # Remove duplicate geometry before the single/wide scan becomes a
     # collision scene. A fragment centre alone cannot establish containment.
     parts = [e for e in estimates if e.ok and e.code in CATALOG]
+    reports = []
     for frag in cloth_obstacles(excluded, params):
-        points = frag.fragment_points
-        for part in parts:
-            points = points[~inside_part(part, points, params.table_z)]
-        if len(points):
-            estimates.append(obstacle(points, params, frag.reason))
+        fragment = frag.fragment_points
+        if support:
+            contained, near = _cloth_duplicate_masks(fragment, parts, support, params.table_z)
+        else:
+            contained = np.zeros(len(fragment), dtype=bool)
+            for part in parts:
+                contained |= inside_part(part, fragment, params.table_z)
+            near = np.zeros(len(fragment), dtype=bool)
+
+        # Live calls preserve all external returns. The explicit replay option
+        # compares the effect of removing supported near-model duplicates.
+        merged = contained | (near if merge_near_surface_for_replay else False)
+        remaining = fragment[~merged]
+        reports.append(dict(reason=frag.reason, total_points=len(fragment),
+                            inside_points=int(contained.sum()),
+                            near_surface_candidates=int(near.sum()),
+                            excluded_points=int(merged.sum()),
+                            remaining_points=len(remaining)))
+        # Never discard an unsupported remainder by reapplying cluster size.
+        if len(remaining):
+            estimates.append(residual_obstacle(remaining, params, frag.reason))
+    if debug is not None:
+        debug['cloth_fragment_report'] = reports
+        debug['cloth_fragment_replay_merge'] = bool(merge_near_surface_for_replay)
     return estimates
 
 
@@ -801,7 +913,19 @@ def close_summary(e):
     info = e.close
     if info.get('method') == 'top_iou':
         use = '선택 대상' if info['targeted'] else '정지 미리보기'
-        return (f"근접 윗면 겹침률 {e.code} {info['top_iou'][e.code]:.1%} · "
+        aligned = ''
+        if info.get('aligned'):
+            aligned = (f" (스캔 위치 {info['scan_iou']:.1%}) · 근접 정렬 이동 {info['shift_mm']:.1f} mm"
+                       f" · 회전 {info['turn_deg']:+.1f}°")
+        key = info.get('identity', e.code)
+        rivals = sorted(((k, v) for k, v in info['top_iou'].items() if k != key), key=lambda kv: -kv[1])
+        rival = f' · 2순위 {rivals[0][0]} {rivals[0][1]:.1%}' if rivals else ''
+        changed = info.get('reclassified')
+        if changed:
+            rival += f" · 판정 변경 {changed['scan']} → {changed['close']}"
+        if info.get('top_flat') is not None:
+            rival += f" · 윗면 {'비스듬' if info['top_shape'] == 'sloped' else '평평'} {info['top_flat']:.0%}"
+        return (f"근접 윗면 겹침률 {key} {info['top_iou'][key]:.1%}{aligned}{rival} · "
                 f"기준 {MIN_TOP_IOU:.0%} · {use} · 대상 내부 중복 {info.get('contained_points', 0)}점 제외")
     if info.get('method') == 'top':
         scores = sorted(info['top_iou'].items(), key=lambda pair: -pair[1])[:2]
@@ -818,3 +942,4 @@ def close_summary(e):
         detail += ', top IoU ' + ' / '.join(f'{k} {v:.1%}' for k, v in info['top_iou'].items())
     return (f"{e.code or '-'} range {info['range_mm']:.1f} mm, local Z offset {info['offset_mm']:+.2f} mm, "
             f"height {info['raw_height_mm']:.2f} -> {e.height*1000:.2f} mm{before}{detail}")
+

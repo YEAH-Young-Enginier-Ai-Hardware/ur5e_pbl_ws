@@ -83,15 +83,26 @@ def refill_badge(image, refill):
     cv2.putText(image, line, (x0 + 12, height + 12), FONT, .8, (255, 255, 255), 2, cv2.LINE_AA)
 
 
+SUPPLY_BGR = (0, 200, 255)
+
+
 def camera_panel(colour_bgr, estimates, intrinsics, rotation, translation, workspace=None,
-                 table_z=0., title=''):
-    """Colour image with the estimates drawn through the current camera pose."""
+                 table_z=0., title='', supply=None):
+    """Colour image with the estimates drawn through the current camera pose.
+
+    supply: (x0, x1, y0, y1) supply area, drawn only. Parts may overhang it.
+    """
     image = colour_bgr.copy()
     if workspace is not None:
         corners = [(workspace.x_min, workspace.y_min), (workspace.x_max, workspace.y_min),
                    (workspace.x_max, workspace.y_max), (workspace.x_min, workspace.y_max)]
         pixels = project([(x, y, table_z) for x, y in corners], intrinsics, rotation, translation)
         cv2.polylines(image, [np.round(pixels).astype(np.int32)], True, (170, 170, 170), 1, cv2.LINE_AA)
+    if supply is not None:
+        x0, x1, y0, y1 = supply
+        pixels = project([(x0, y0, table_z), (x1, y0, table_z), (x1, y1, table_z), (x0, y1, table_z)],
+                         intrinsics, rotation, translation)
+        cv2.polylines(image, [np.round(pixels).astype(np.int32)], True, SUPPLY_BGR, 1, cv2.LINE_AA)
     for e in estimates:
         polygon = outline(e)
         top = np.column_stack((polygon, np.full(len(polygon), e.center[2])))
@@ -108,7 +119,8 @@ def camera_panel(colour_bgr, estimates, intrinsics, rotation, translation, works
             text(image, f'{name} {e.grip * 1000:.0f}mm', (int(centre[0]) - 30, int(pixels[:, 1].min()) - 5))
         else:
             text(image, f'X {e.code or e.shape}', (int(centre[0]) - 20, int(centre[1])), colour=(120, 120, 255))
-    banner(image, [title or 'camera', 'outline: last detection  yellow: gripper closing  grey: search area'])
+    banner(image, [title or 'camera', 'outline: last detection  yellow: gripper closing  grey: search area'
+                   + ('  orange: supply area (shown only)' if supply is not None else '')])
     return image
 
 
@@ -184,7 +196,28 @@ def draw_stickers(image, stickers, scale=1., offset=(0, 0)):
              .45, colour)
 
 
-def front_panel(colour_bgr, stickers, zoom_centre, size, status=''):
+# Sticker YOLO run by the real task (pbl_task.front_yolo): H, F and N classes.
+YOLO_BGR = {'H': (60, 60, 235), 'F': (0, 165, 255), 'N': (255, 200, 0)}
+YOLO_DROPS = {'image': 'edge', 'depth': 'no depth', 'size': 'size', 'outside': 'off part', 'occluded': 'occluded'}
+
+
+def draw_yolo(image, boxes, scale=1., offset=(0, 0)):
+    """boxes: [(class, score, (x0, y0, x1, y1), drop)] in full-resolution pixels.
+
+    A box on the part (drop '') is drawn thick in its class colour. A dropped
+    box is thin grey with the reason, so the reading can be diagnosed.
+    """
+    for code, score, (x0, y0, x1, y1), drop in boxes:
+        kept = not drop
+        colour = YOLO_BGR.get(code, (255, 255, 255)) if kept else PARTIAL_BGR
+        a = (int(round(x0 * scale - offset[0])), int(round(y0 * scale - offset[1])))
+        b = (int(round(x1 * scale - offset[0])), int(round(y1 * scale - offset[1])))
+        cv2.rectangle(image, a, b, colour, 3 if kept else 1, cv2.LINE_AA)
+        label = f'YOLO {code} {score:.2f}' + ('' if kept else f' x {YOLO_DROPS.get(drop, drop)}')
+        text(image, label, (a[0], max(a[1] - 4, 12)), .45, colour)
+
+
+def front_panel(colour_bgr, stickers, zoom_centre, size, status='', *, overlay=True, yolo=()):
     """Fixed camera: whole frame (left) and the inspection area at full resolution (right).
 
     stickers as in draw_stickers; zoom_centre: pixel the zoom is centred on, or None.
@@ -196,7 +229,6 @@ def front_panel(colour_bgr, stickers, zoom_centre, size, status=''):
     whole = cv2.resize(colour_bgr, (int(cols * scale), int(rows * scale)), interpolation=cv2.INTER_AREA)
     left = np.zeros((height, width, 3), np.uint8)
     left[:whole.shape[0], :whole.shape[1]] = whole
-    draw_stickers(left, stickers, scale)
     if zoom_centre is None:
         zoom_centre = (cols / 2, rows / 2)
     x0 = int(np.clip(zoom_centre[0] - width / 2, 0, max(cols - width, 0)))
@@ -204,11 +236,16 @@ def front_panel(colour_bgr, stickers, zoom_centre, size, status=''):
     right = np.zeros((height, width, 3), np.uint8)
     crop = colour_bgr[y0:y0 + height, x0:x0 + width]
     right[:crop.shape[0], :crop.shape[1]] = crop
+    if not overlay:
+        return np.hstack((left, right))
+    draw_stickers(left, stickers, scale)
     draw_stickers(right, stickers, 1., (x0, y0))
+    draw_yolo(left, yolo, scale)
+    draw_yolo(right, yolo, 1., (x0, y0))
     cv2.rectangle(left, (int(x0 * scale), int(y0 * scale)),
                   (int((x0 + width) * scale), int((y0 + height) * scale)), (255, 255, 255), 1, cv2.LINE_AA)
     banner(left, ['fixed camera (mast D435i, live)',
-                  'red: H  orange: F  grey: sticker only partly seen (?)  white: zoom'])
+                  'red: H  orange: F  cyan: N  grey: partly seen or dropped  white: zoom'])
     banner(right, ['inspection area (full resolution)', status or 'label reading: idle'])
     return np.hstack((left, right))
 
@@ -228,6 +265,20 @@ def live_height_panel(depth, intrinsics, rotation, translation, table_z, title='
                    f'colour: height above table 0-{HEIGHT_RANGE * 1000:.0f} mm  grey: no depth  '
                    f'valid {valid.mean() * 100:.0f}%'])
     return image
+
+
+def letterbox(image, size, footer=''):
+    """Fit an image into (width, height) without distortion, with an optional bottom line."""
+    width, height = size
+    rows, cols = image.shape[:2]
+    scale = min(width / cols, height / rows)
+    fitted = cv2.resize(image, (max(1, int(cols * scale)), max(1, int(rows * scale))), interpolation=cv2.INTER_AREA)
+    panel = np.zeros((height, width, 3), np.uint8)
+    y, x = (height - fitted.shape[0]) // 2, (width - fitted.shape[1]) // 2
+    panel[y:y + fitted.shape[0], x:x + fitted.shape[1]] = fitted
+    if footer:
+        text(panel, footer, (8, height - 8), .45)
+    return panel
 
 
 def placeholder(shape, lines):

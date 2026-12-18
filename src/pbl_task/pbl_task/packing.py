@@ -146,6 +146,13 @@ class Pallet:
         self.owner = np.full(shape, -1)
         self.placed = []
 
+    def clear(self):
+        self.height.fill(self.top)
+        self.layer.fill(0)
+        self.no_stack.fill(False)
+        self.owner.fill(-1)
+        self.placed.clear()
+
     # ---- grid ----------------------------------------------------------
     def window(self, x, y, half_x, half_y):
         """Padded-grid slices of a world rectangle (clipped to the grid)."""

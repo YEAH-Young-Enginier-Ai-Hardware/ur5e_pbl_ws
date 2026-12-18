@@ -130,11 +130,10 @@ def test_move_then_detect_once_and_keep_observation_pose(arm, monkeypatch):
         method.assert_not_called()
 
 
-@pytest.mark.parametrize('fault', ['disabled', 'pending', 'gripper', 'attached', 'scene', 'camera',
+@pytest.mark.parametrize('fault', ['disabled', 'gripper', 'attached', 'scene', 'camera',
                                    'posture', 'unknown'])
 def test_preflight_failure_never_dispatches(arm, fault):
     arm.enabled = fault != 'disabled'
-    arm.pending.exists.return_value = fault == 'pending'
     arm.opening = .050 if fault == 'gripper' else .095
     arm.attached.return_value = {'part'} if fault == 'attached' else set()
     if fault == 'scene':

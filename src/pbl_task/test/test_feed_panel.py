@@ -3,6 +3,8 @@ import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
+
 from pbl_task import feed_panel as panel
 from pbl_task.real_feed import RealFeed
 
@@ -52,30 +54,23 @@ def test_panel_preview_with_execution_available_never_moves():
     n.go_to_scan.assert_not_called()
 
 
-def test_panel_requires_fresh_confirmation():
+def test_panel_load_click_queues_one_cycle():
     p = panel.Panel.__new__(panel.Panel)
     p.viewer = SimpleNamespace(busy=False)
     p.commands = Queue()
-    p.safe = Mock()
-    p.safe.get.return_value = False
     p.ready = True
     p.can_load = True
     p.state = p.update_buttons = Mock()
     p.submit('load')
-    assert p.commands.empty()
-    p.safe.get.return_value = True
-    p.submit('load')
     p.submit('load')
     assert p.commands.qsize() == 1
-    p.safe.set.assert_called_once_with(False)
 
 
-def test_comparison_capture_blocks_scan_and_load_even_if_confirmed():
+def test_comparison_capture_blocks_scan_and_load():
     p = panel.Panel.__new__(panel.Panel)
     p.viewer = SimpleNamespace(busy=True)
-    p.commands, p.safe = Queue(), Mock()
+    p.commands = Queue()
     p.ready = p.can_load = True
-    p.safe.get.return_value = True
     for action in ('check', 'load', 'scan_30', 'scan_45'):
         p.submit(action)
     assert p.commands.empty()
@@ -96,21 +91,16 @@ def test_viewer_default_integration_and_offline_isolation():
         assert readonly.call_count == 2 and integrated.call_count == 1
 
 
-def test_scan_requires_new_confirmation_and_does_not_queue_load():
+def test_scan_click_does_not_queue_another_move():
     p = panel.Panel.__new__(panel.Panel)
     p.viewer = SimpleNamespace(busy=False)
-    p.commands, p.safe, p.state, p.update_buttons = Queue(), Mock(), Mock(), Mock()
+    p.commands, p.state, p.update_buttons = Queue(), Mock(), Mock()
     p.ready, p.can_load = True, False
-    p.safe.get.return_value = False
-    p.submit('scan_30')
-    assert p.commands.empty()
-    p.safe.get.return_value = True
     p.submit('load')
     assert p.commands.empty()
     p.submit('scan_45')
     p.submit('vertical_compact')
     assert p.commands.qsize() == 1 and p.commands.get_nowait()[0] == 'scan_45'
-    p.safe.set.assert_called_once_with(False)
 
 
 def test_oblique_scan_then_stationary_check_and_manual_return():
@@ -143,14 +133,21 @@ def test_terminal_panel_launch_selects_speed_without_terminal_gate():
         with patch('sys.argv', ['real_feed', '--panel', '--speed', speed]), \
                 patch.object(panel, 'main') as show, patch.object(real_feed.real_vertical, 'main') as run:
             real_feed.main()
-            show.assert_called_once_with(speed=speed, connect=True)
+            show.assert_called_once_with(speed=speed, inspection='yolo', connect=True)
             run.assert_not_called()
+    with (
+        patch('sys.argv', ['real_feed', '--panel', '--inspection', 'photo']),
+        patch.object(panel, 'main') as show,
+    ):
+        real_feed.main()
+        show.assert_called_once_with(speed='standard', inspection='photo', connect=True)
 
 
 def test_panel_auto_connect_only_starts_connection():
     with patch('tkinter.Tk') as tk, patch.object(panel, 'Panel') as factory:
         panel.main(speed='standard', connect=True)
         factory.return_value.speed.set.assert_called_once_with('standard')
+        factory.return_value.inspection.set.assert_called_once_with('yolo')
         tk.return_value.after_idle.assert_called_once_with(factory.return_value.start)
         factory.return_value.submit.assert_not_called()
 
@@ -246,29 +243,68 @@ def test_registration_hold_returns_to_idle_with_no_automatic_retry():
     assert not any('복원 완료' in text for _, text in events)
 
 
-def test_both_multi_buttons_require_explicit_confirmation():
+def test_multiview_clicks_require_an_upright_idle_panel():
     p = panel.Panel.__new__(panel.Panel)
     p.viewer = SimpleNamespace(busy=False)
-    p.commands, p.safe, p.state, p.update_buttons = Queue(), Mock(), Mock(), Mock()
-    p.ready = p.can_load = p.upright = True
-    p.safe.get.return_value = False
+    p.commands, p.state, p.update_buttons = Queue(), Mock(), Mock()
+    p.ready = True
+    p.can_load = p.upright = False
     for action in ('multi', 'multi_load'):
         p.submit(action)
     assert p.commands.empty()
-    p.safe.get.return_value = True
+    p.can_load = p.upright = True
     p.submit('multi')
     p.submit('multi_load')
     assert p.commands.qsize() == 1 and p.commands.get_nowait()[0] == 'multi'
 
 
-def test_panel_summarises_fragments_but_keeps_other_obstacles_and_raw_data():
+def test_pallet_reset_confirmation_is_opt_in_and_can_be_cancelled():
+    p = panel.Panel.__new__(panel.Panel)
+    p.viewer = SimpleNamespace(busy=False)
+    p.ready = True
+    p.root, p.state, p.update_buttons = Mock(), Mock(), Mock()
+    p.commands = Queue()
+    with patch('tkinter.messagebox.askyesno', side_effect=[False, True]) as confirm:
+        p.confirm_pallet_reset()
+        assert p.commands.empty()
+        p.confirm_pallet_reset()
+        p.confirm_pallet_reset()
+    assert confirm.call_count == 2
+    assert confirm.call_args.kwargs['default'] == 'no'
+    assert p.commands.get_nowait()[0] == 'pallet_reset'
+    assert p.commands.empty()
+
+
+def test_pallet_reset_is_available_when_full_and_requests_no_motion():
+    q, events = Queue(), []
+    n = Mock(saved=[{'scene_id': 'pallet_C1_1'}])
+    n.pallet.check.return_value = False
+    n.deck_available.side_effect = [False, True]
+    n.clear_pallet_records.side_effect = lambda _: n.saved.clear()
+    actions = iter(('pallet_reset', 'quit'))
+
+    def event(kind, text):
+        events.append((kind, text))
+        if kind in ('full', 'ready'):
+            q.put((next(actions), time.monotonic()))
+
+    with patch.object(panel.rclpy, 'ok', return_value=True), patch.object(panel.rclpy, 'spin_once'):
+        assert panel.operate(n, q, event)
+    n.clear_pallet_records.assert_called_once()
+    n.feed_step.assert_not_called()
+    n.scan_step.assert_not_called()
+    assert ('ready', '팔레트 0개 · 다음 1번째') in events
+
+
+@pytest.mark.parametrize('closed, status', [(True, '충돌 검사 제외'), (False, '충돌 검사에 유지')])
+def test_panel_summarises_fragments_but_keeps_other_obstacles_and_raw_data(closed, status):
     def part(reason):
         return SimpleNamespace(accepted=False, reason=reason, shape='', code='',
                                length=.037, width=.012, height=.04)
     objects = [part('raised green surface'), part('unconfirmed side surface'),
                part('unstable vertical fragment')]
     messages = []
-    panel.report_detections(SimpleNamespace(), objects, lambda _, text: messages.append(text))
+    panel.report_detections(SimpleNamespace(closed_world=closed), objects, lambda _, text: messages.append(text))
     assert len(messages) == 2
-    assert '불안정' in messages[0] and '조각 2개' in messages[1]
+    assert '불안정' in messages[0] and '조각 2개' in messages[1] and status in messages[1]
     assert len(objects) == 3 and not any(o.accepted for o in objects)

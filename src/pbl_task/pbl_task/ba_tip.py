@@ -28,7 +28,9 @@ def approach_span(obj):
     """Required free space between the lips before descending, in metres."""
     from pbl_perception.catalog import CATALOG
 
-    part = CATALOG[obj.code]
+    from pbl_perception.side_box import part_of
+
+    part = part_of(obj) if hasattr(obj, 'shape') else CATALOG[obj.code]
     if part.shape == 'hex':
         # The widest dimension of a corner-first hexagon lies along the jaws.
         return max(obj.length, part.length)
@@ -40,11 +42,14 @@ def hex_grasp_summary(grasp):
             f'· 예상 AG95 표시 {1000*contact_gap(grasp.obj.code):.1f} mm')
 
 
-def contact_gap(code):
-    """Nominal DH stroke at first contact of the centred catalog cross-section."""
+def contact_gap(code, part=None):
+    """Nominal DH stroke at first contact of the centred catalog cross-section.
+
+    part: the posed catalog item of a box on a side face, else the catalog entry.
+    """
     from pbl_perception.catalog import CATALOG
 
-    part = CATALOG[code]
+    part = part or CATALOG[code]
     if part.shape == 'hex':
         # Both opposing corners seat in the V roots. The four adjacent faces
         # have the same slope as the walls out to the 22 mm lips for H1..H3.
@@ -65,10 +70,10 @@ def min_tcp_z(support_z):
     return support_z + FLOOR_CLEARANCE + TIP_SWEEP
 
 
-def grasp_z(code, top, support_z):
+def grasp_z(code, top, support_z, part=None):
     # The extra length is already in ag95_grasp_link. Only linkage travel
     # relative to that frame remains. Protect against the entire closing sweep.
-    angle = gripper.angle_for_gap(contact_gap(code))
+    angle = gripper.angle_for_gap(contact_gap(code, part))
     return max(min_tcp_z(support_z), top - ENGAGEMENT + gripper.tip_for_angle(angle))
 
 

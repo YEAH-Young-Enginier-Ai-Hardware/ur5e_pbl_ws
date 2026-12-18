@@ -46,6 +46,7 @@ It reuses PickDemo's motions (scan, plan_grasp, pick, place 'back', recover), so
 real robot runs exactly the steps tested in the simulation. Needs real.launch.py with
 perception:=true (and gripper:=dh for mode pick) running.
 """
+from copy import deepcopy
 from dataclasses import asdict
 import json
 import math
@@ -77,6 +78,15 @@ WRIST_CAMERA = 'camera_color_optical_frame'
 
 # Keep hardware defaults independent of simulation joint ranges.
 CABLE_RANGE = '150,115,140,200,105,150'
+
+
+def placed_scene_id(name):
+    """MoveIt ID of a part the task placed: on the pallet, or left in buffer N or F.
+
+    Not the fixed cell surfaces pallet_deck, buffer_n and buffer_f.
+    """
+    return ((name.startswith('pallet_') and name != 'pallet_deck')
+            or name.startswith(('buffer_N_', 'buffer_F_')))
 
 
 class RealPick(PickDemo):
@@ -135,14 +145,14 @@ class RealPick(PickDemo):
 
     @staticmethod
     def expected_gap(obj):
-        return ba_tip.contact_gap(obj.code)
+        return ba_tip.contact_gap(obj.code, side_box.part_of(obj) if hasattr(obj, 'shape') else None)
 
-    def grasp_tcp_z(self, code, top, width):
-        return ba_tip.grasp_z(code, top, pd.TABLE_Z)
+    def grasp_tcp_z(self, code, top, width, part=None):
+        return ba_tip.grasp_z(code, top, pd.TABLE_Z, part)
 
     def grasp_geometry(self, obj):
         width, yaw, period = super().grasp_geometry(obj)
-        if CATALOG[obj.code].shape == 'hex':
+        if side_box.part_of(obj).shape == 'hex':
             # Leave the detection in its original frame for outline and close-view checks.
             return ba_tip.approach_span(obj), yaw + ba_tip.HEX_YAW_OFFSET, math.pi / 3
         if obj.code in side_box.ANY_FACE:
@@ -162,12 +172,15 @@ class RealPick(PickDemo):
     def plan_grasp(self, obj, objects, *, minimum_tcp_z=-math.inf):
         if obj.code not in CATALOG:
             return None, 'unknown B_A contact geometry'
-        if CATALOG[obj.code].shape == 'hex':
+        if side_box.part_of(obj).shape == 'hex':
             q = obj.pose.orientation
             if not (obj.shape == 'hex' and obj.length > 0 and abs(math.hypot(q.z, q.w)-1.) < 1.e-5):
                 return None, 'invalid hexagonal prism dimensions or yaw'
+        # A part accepted despite a scan rejection (its reason is kept) uses its
+        # catalog size: the measured width includes depth spill.
+        width = side_box.part_of(obj).width if obj.accepted and getattr(obj, 'reason', '') else obj.width
         if not all(0 < width <= ba_tip.MAX_OPENING - 2*pd.MIN_MARGIN
-                   for width in (obj.width, obj.grasp_width, ba_tip.approach_span(obj))):
+                   for width in (width, obj.grasp_width, ba_tip.approach_span(obj))):
             return None, 'insufficient clearance at the 89 mm B_A tip opening'
         return super().plan_grasp(obj, objects, minimum_tcp_z=minimum_tcp_z)
 
@@ -217,14 +230,41 @@ class RealPick(PickDemo):
         seen = self.observe_close(grasp)
         if any((entry.get('close') or {}).get('method') == 'top_iou'
                for entry in (getattr(self, 'close_entries', None) or ())):
-            # The 2D comparison verifies identity only. The original scan
-            # supplies all grasp coordinates, dimensions and the closing yaw.
+            # The scan supplies identity, dimensions and the top height. The
+            # close top outline, aligned within a bounded move of the scan
+            # pose (verified in close_match), supplies the grasp XY and yaw.
+            index = next(i for i, entry in enumerate(self.close_entries) if entry.get('close'))
+            close, info = seen[index], self.close_entries[index]['close']
+            target = obj
+            if info.get('aligned'):
+                target = deepcopy(obj)
+                target.pose.position.x = close.pose.position.x
+                target.pose.position.y = close.pose.position.y
+                target.pose.orientation = deepcopy(close.pose.orientation)
+            changed = info.get('reclassified')
+            if changed:
+                # The close outline identified another catalog top of the same
+                # height. Take its identity, posed shape and catalog size.
+                from .real_vertical import RECLASSIFIED_REASON
+                for field in ('code', 'shape', 'length', 'width', 'grasp_width', 'yaw_symmetry'):
+                    setattr(target, field, getattr(close, field))
+                target.accepted, target.reason = True, RECLASSIFIED_REASON
+                self.get_logger().warning(f"close top outline: {changed['scan']} -> {changed['close']}")
+                self.status(f"근접 윗면 형상으로 판정 변경 · {changed['scan']} → {changed['close']}")
             obstacles = [o for o, entry in zip(seen, self.close_entries, strict=True)
                          if not entry.get('close')]
-            refined, reason = self.plan_grasp(obj, [*objects, *obstacles])
+            # The scan copy of the target must not remain as its own neighbour.
+            others = [target if o is obj else o for o in objects]
+            refined, reason = self.plan_grasp(target, [*others, *obstacles])
             if refined is None:
-                raise Failure(f'{obj.code} 윗면 일치 · 파지 경로 보류 · {reason}')
-            self.get_logger().info(f'{obj.code} 윗면 일치 · 스캔 파지 위치와 방향 유지')
+                raise Failure(f'{target.code} 윗면 일치 · 파지 경로 보류 · {reason}')
+            if info.get('aligned'):
+                self.get_logger().info(
+                    f"{obj.code} 근접 윗면 정렬 · 이동 {info['shift_mm']:.1f} mm · 회전 {info['turn_deg']:+.1f}° · "
+                    f"겹침률 {info['scan_iou']:.1%} → {info['top_iou'][info.get('identity', obj.code)]:.1%} · "
+                    f"정렬 자세로 파지")
+            else:
+                self.get_logger().info(f'{obj.code} 윗면 일치 · 스캔 파지 위치와 방향 유지')
             return refined
 
         def distance(o):
@@ -394,7 +434,7 @@ class RealPick(PickDemo):
         ids = {obj.id for obj in scene.world.collision_objects}
         if 'pallet_deck' not in ids:
             raise Failure('pallet reset blocked: pallet_deck is missing from MoveIt')
-        return {name for name in ids if name.startswith('pallet_') and name != 'pallet_deck'}
+        return {name for name in ids if placed_scene_id(name)}
 
     def _reset_pallet_scene(self, entries):
         # A restarted MoveIt may have only the deck. REMOVE for an absent
@@ -402,7 +442,7 @@ class RealPick(PickDemo):
         saved = set()
         for entry in entries:
             name = entry.get('scene_id')
-            if not isinstance(name, str) or not name.startswith('pallet_') or name == 'pallet_deck':
+            if not isinstance(name, str) or not placed_scene_id(name):
                 raise Failure(f'pallet reset blocked: invalid stored object ID {name!r}')
             saved.add(name)
         present = self._pallet_scene_ids()
@@ -418,6 +458,15 @@ class RealPick(PickDemo):
         self.get_logger().info(f'팔레트 초기화 확인 · MoveIt에서 제거 {len(present)}개, '
                                f'이미 없는 물체 {len(saved - present)}개')
 
+    def clear_pallet_records(self, entries):
+        self._reset_pallet_scene(entries)
+        self.save_pallet([])
+        self.pallet.clear()
+        if hasattr(self, 'buffers'):
+            self.buffers.clear()
+        self.saved = []
+        self.get_logger().info('pallet reset: empty')
+
     def load_pallet(self):
         entries = []
         if os.path.exists(self.state_path):
@@ -429,21 +478,21 @@ class RealPick(PickDemo):
             if entries and not self.reset_pallet and not same_deck:
                 raise Failure('saved pallet belongs to a different layout; check pallet_state')
         if self.reset_pallet:
-            self._reset_pallet_scene(entries)
-            self.save_pallet([])
-            self.saved = []
-            self.get_logger().info('pallet reset: empty')
+            self.clear_pallet_records(entries)
             return
         objects = []
         for e in entries:
             placement = Placement(**{k: (tuple(v) if k == 'box' else v) for k, v in e['placement'].items()})
-            self.pallet.add(e['name'], e['label'], placement, e['height'], e['shape'])
+            # Parts left in a buffer by the batch feed are recorded with their area.
+            board = self.buffers if e.get('area') in ('N', 'F') else self.pallet
+            board.add(e['name'], e['label'], placement, e['height'], e['shape'])
             objects.append(self.scene_object(e['scene_id'], e['shape'], placement, e['height']))
         self.apply_objects(objects)
         self.saved = entries
         if entries:
-            self.get_logger().info(f'pallet from {self.state_path}: ' +
-                                   ', '.join(f'{e["name"]}:{e["label"]} (layer {e["placement"]["layer"]})' for e in entries))
+            self.get_logger().info(f'pallet from {self.state_path}: ' + ', '.join(
+                f'{e["name"]}:{e["label"]} ' + (f'(buffer {e["area"]})' if e.get('area') else
+                                                f'(layer {e["placement"]["layer"]})') for e in entries))
 
     def save_pallet(self, entries):
         directory = os.path.dirname(os.path.abspath(self.state_path))

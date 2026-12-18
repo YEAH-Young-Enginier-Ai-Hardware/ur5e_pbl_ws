@@ -1,8 +1,11 @@
 """Test operator gating and first-layer placement with no ROS graph or hardware."""
+from contextlib import nullcontext
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
+import numpy as np
 import pytest
+from rclpy.time import Time
 
 from pbl_perception.catalog import CATALOG
 from pbl_task import real_feed as feed, pick_demo as pd
@@ -93,7 +96,7 @@ def test_idle_and_preview_never_dispatch():
     gate.assert_not_called()
     n.pick.assert_not_called()
     n.go_to_scan.assert_not_called()
-    n.check_front90.assert_called_once_with('B1')
+    n.check_front90.assert_called_once_with('B1', '')
 
 
 def test_no_accepted_objects_wait_for_new_command():
@@ -125,21 +128,45 @@ def test_interrupted_pick_relocks_and_never_repeats():
     n.go_to_scan.assert_not_called()
 
 
-@pytest.mark.parametrize('fault', ['gripper', 'scan', 'attached', 'pending'])
+@pytest.mark.parametrize('fault', ['gripper', 'scan', 'attached'])
 def test_refuse_changed_cell_before_motion(fault):
     n = node()
     if fault == 'gripper':
         n.opening = .065
     elif fault == 'scan':
         n.arm.return_value[3] += .1
-    elif fault == 'pending':
-        n.pending.exists.return_value = True
     else:
         n.attached.return_value = {'part'}
     with pytest.raises(pd.Failure):
         n.feed_step()
     n.pick.assert_not_called()
     n.detect_here.assert_not_called()
+
+
+def test_interrupted_cycle_is_cleared_once_the_gripper_is_empty(tmp_path):
+    n = node()
+    n.pending = tmp_path/'pending'
+    n.pending.write_text('B2\n')
+    n.require_empty()
+    assert not n.pending.exists()
+    n.get_logger.return_value.warning.assert_called_once()
+    assert 'B2' in n.get_logger.return_value.warning.call_args[0][0]
+
+
+@pytest.mark.parametrize('fault', ['gripper', 'attached'])
+def test_interrupted_cycle_stays_while_a_part_may_be_held(tmp_path, fault):
+    n = node()
+    n.pending = tmp_path/'pending'
+    n.pending.write_text('B2\n')
+    if fault == 'gripper':
+        n.opening = .042
+    else:
+        n.attached.return_value = {'part'}
+    with pytest.raises(pd.Failure):
+        n.require_empty()
+    with pytest.raises(pd.Failure, match='B2'):
+        n.clear_interrupted()
+    assert n.pending.read_text() == 'B2\n'
 
 
 def test_filled_deck_stops_without_prompt():
@@ -212,10 +239,10 @@ def test_terminal_drops_queued_go_and_requires_fresh_command(submitted, accepted
 @pytest.mark.parametrize(('speed', 'joint', 'cartesian'), [
     ('standard', '0.1', '0.08'), ('fast', '0.15', '0.1'),
 ])
-def test_feed_task_args_fixed_to_front90_and_one_layer(speed, joint, cartesian):
+def test_feed_task_args_fixed_to_front90_and_two_layers(speed, joint, cartesian):
     args = feed.task_args(NS(execute=False, speed=speed, detector=False))
     for value in ('label:=\'?\'', 'show_before_load:=true', 'inspection_pose:=front90',
-                  'detector:=false', 'execute:=false', 'count:=1', 'max_layers:=1',
+                  'detector:=false', 'execute:=false', 'count:=1', 'max_layers:=2',
                   f'velocity_scaling:={joint}', f'cartesian_scaling:={cartesian}', 'inspection_scaling:=0.08'):
         assert value in args
 
@@ -275,3 +302,854 @@ def test_multiview_load_never_uses_a_preview_or_old_detection():
     with pytest.raises(pd.Failure, match='정지 인식'):
         n.feed_step(multiview=True, preview=True)
     n.multiview.assert_called_once()
+
+
+@pytest.mark.parametrize('held', ['H', 'F', 'N', '?'])
+def test_front_yolo_label_is_used_for_placement_and_photo_stays_unknown(held):
+    n = node()
+    n.front_yolo = object()
+    n.status = Mock()
+    n.turned_grasp = Mock()
+    n.inspect_held.return_value = held
+    n.deliver = Mock()
+    o = obj('B2')
+    g = n.plan_grasp(o, [o])[0]
+    n.cycle([o], g)
+    n.deliver.assert_called_once_with(g, held)
+    n.turned_grasp.assert_not_called()
+    n.inspect_held.assert_called_once_with(g)
+    n.front_yolo = None
+    n.deliver.reset_mock()
+    n.cycle([o], g)
+    n.deliver.assert_called_once_with(g, '?')
+
+
+def test_front_yolo_rejects_stickers_outside_the_held_volume():
+    import numpy as np
+    from pbl_task.front_yolo import held_detections
+    from pbl_task.labels import Box
+
+    depth = np.ones((120, 180), dtype=np.float32)
+    depth[40:70, 45:75] = .5
+    box = Box((0., 0., .5), np.eye(3), (.035, .035, .035))
+    sticker = dict(code='N', xyxy=[45, 40, 75, 70])
+    background = dict(code='F', xyxy=[102, 40, 132, 70])
+    intrinsics = (450., 0., 60., 0., 450., 55., 0., 0., 1.)
+    assert held_detections([sticker, background], depth, intrinsics, np.eye(3), np.zeros(3), box) == [sticker]
+    depth[40:45, 45:75] = .70
+    assert not held_detections([sticker], depth, intrinsics, np.eye(3), np.zeros(3), box)
+
+
+def test_sticker_vote_needs_five_single_candidate_frames():
+    from pbl_task.front_yolo import vote
+
+    one = lambda code: [dict(code=code)]
+    assert vote([one('F')]*5) == ('F', '')
+    # Missing or ambiguous frames abstain instead of restarting the count.
+    assert vote([one('F'), [], one('F'), one('F'), [one('F')[0]]*2, one('F'), one('F')])[0] == 'F'
+    assert vote([one('F')]*4+[[]]*6) == ('?', '유효 프레임 부족 4/5')
+    assert vote([[]]*10) == ('?', '물체 위 스티커 없음')
+    assert vote([one('F') + one('N')]*10) == ('?', '복수 후보만 검출')
+    assert vote([one('F')]*3+[one('H')]*2)[0] == '?'        # 60% < 80%
+    assert vote([one('N')]*5) == ('N', '')
+
+
+@pytest.mark.parametrize('top,front,label', [
+    ('F', 'F', 'F'), ('F', '?', 'F'), ('N', 'H', 'N'), (None, 'H', 'H'), ('?', 'N', 'N'), (None, '?', '?')])
+def test_top_label_decides_otherwise_front90(top, front, label):
+    n = node()
+    n.front_yolo, n.top_label = object(), top
+    assert n.feed_label(None, front) == label
+    assert n.label_view == ('top' if top in ('H', 'F', 'N') else 'front')
+
+
+@pytest.mark.parametrize('top', ['H', 'F', 'N'])
+def test_top_label_skips_the_whole_front90_trip(top):
+    n = node()
+    n.front_yolo, n.top_label, n.status = object(), top, Mock()
+    n.front_ready = Mock(return_value=False)     # not even required
+    n.deliver = Mock()
+    o = obj('B2')
+    g = n.plan_grasp(o, [o])[0]
+    n.cycle([o], g)
+    n.inspect_held.assert_not_called()
+    n.inspection_plan.assert_not_called()
+    n.front_ready.assert_not_called()
+    n.deliver.assert_called_once_with(g, top)
+    assert '정면 90° 검사 생략' in n.status.call_args.args[0]
+
+
+@pytest.mark.parametrize('top', [None, '?'])
+def test_unread_top_still_uses_front90(top):
+    n = node()
+    n.front_yolo, n.top_label = object(), top
+    n.inspect_held.return_value = 'H'
+    n.deliver = Mock()
+    o = obj('B2')
+    g = n.plan_grasp(o, [o])[0]
+    n.cycle([o], g)
+    n.inspect_held.assert_called_once()
+    n.inspection_plan.assert_called_once()
+    n.deliver.assert_called_once_with(g, 'H')
+
+
+def test_yolo_report_names_the_stage_that_dropped_the_sticker(monkeypatch):
+    import numpy as np
+    from collections import deque
+    from pbl_task import front_yolo as fy
+
+    stamp = Time(seconds=10)
+    from std_msgs.msg import Header
+    frames = deque([(stamp, NS(header=Header(frame_id='cam')), None, NS(k=[1.]*9)) for _ in range(6)])
+    node_ = NS(pause=Mock(), get_logger=Mock(),
+               tf=NS(lookup_transform=lambda *a: NS(transform=NS(
+                   rotation=NS(x=0., y=0., z=0., w=1.), translation=NS(x=0., y=0., z=0.)))))
+    yolo = fy.FrontYolo.__new__(fy.FrontYolo)
+    yolo.node, yolo.report = node_, ''
+    yolo.cameras = {'wrist': NS(frames=frames, stop=Mock())}
+    yolo.detector = NS(detect=lambda image: [dict(code='F', score=.9, xyxy=[0, 0, 10, 10])])
+    yolo.publish, yolo.images = Mock(), {'wrist': Mock()}
+    monkeypatch.setattr(fy, 'colour_bgr', lambda c: np.zeros((1080, 1920, 3), np.uint8))
+    monkeypatch.setattr(fy, 'depth_metres', lambda d: None)
+    monkeypatch.setattr(fy, 'standing_box', lambda obj, item: None)
+
+    def too_big(boxes, *args, **kwargs):
+        args[-1]['size'] += len(boxes)
+        return []
+
+    monkeypatch.setattr(fy, 'held_detections', too_big)
+    target = NS(code='C3')
+    assert yolo.decide_top(target) == '?'
+    assert yolo.associated_frames == 0
+    assert '프레임 6장' in yolo.report and '원본 검출 6개' in yolo.report and '탈락 크기 6' in yolo.report
+    assert '물체 위 스티커 없음' in yolo.report and yolo.publish.call_count == 6
+    monkeypatch.setattr(fy, 'held_detections', lambda boxes, *args, **kwargs: boxes * 2)
+    yolo.cameras['wrist'].frames = deque(list(frames))
+    assert yolo.decide_top(target) == '?' and yolo.associated_frames == 6
+    assert '복수 후보만 검출' in yolo.report
+    monkeypatch.setattr(fy, 'held_detections', lambda boxes, *args, **kwargs: boxes)
+    yolo.cameras['wrist'].frames = deque(list(frames))
+    assert yolo.decide_top(target) == 'F' and '표 F 6' in yolo.report
+    # One annotated evidence frame per decision, reduced for the debug image.
+    image = yolo.images['wrist'].publish.call_args.args[0]
+    assert (image.width, image.height, image.encoding) == (960, 540, 'bgr8')
+    assert yolo.banner[0] == 'C3  result F' and 'votes F6' in yolo.banner[1]
+    pixels = np.frombuffer(bytes(image.data), np.uint8).reshape(540, 960, 3)
+    assert tuple(pixels[0, 3]) != (0, 0, 0) or tuple(pixels[2, 0]) != (0, 0, 0)   # box or banner drawn
+    yolo.cameras['wrist'].frames = deque(list(frames)[:3])
+    assert yolo.decide_top(target) == '?' and '프레임 부족 3/5' in yolo.report
+    assert yolo.associated_frames == 0
+
+
+def test_front_sticker_size_allows_the_measured_c3_label():
+    """172 px at 0.28 m with fx 910 is a 53 mm box: kept, only if on the part."""
+    import numpy as np
+    from pbl_task.front_yolo import held_detections
+    from pbl_task.labels import Box
+    from collections import Counter
+
+    depth = np.ones((720, 1280), dtype=np.float32)
+    depth[300:480, 600:800] = .28
+    intrinsics = (910., 0., 640., 0., 910., 360., 0., 0., 1.)
+    sticker = dict(code='F', score=.91, xyxy=[614, 325, 786, 459])
+    on_part = Box((.28*(700-640)/910, .28*(392-360)/910, .28), np.eye(3), (.04, .04, .01))
+    reasons = Counter()
+    assert held_detections([sticker], depth, intrinsics, np.eye(3), np.zeros(3), on_part, reasons) == [sticker]
+    off = Box((.5, .5, .28), np.eye(3), (.04, .04, .01))
+    assert not held_detections([sticker], depth, intrinsics, np.eye(3), np.zeros(3), off, reasons)
+    assert reasons == Counter(outside=1) and sticker['drop'] == 'outside'
+
+
+def test_front_sticker_without_depth_is_matched_by_its_ray_into_the_held_part():
+    """Closer than the D435 minimum range the face has no depth: cast the box ray instead."""
+    import numpy as np
+    from collections import Counter
+    from pbl_task.front_yolo import held_detections, ray_depth
+    from pbl_task.labels import Box, MARGIN
+
+    depth = np.zeros((720, 1280), dtype=np.float32)
+    intrinsics = (910., 0., 640., 0., 910., 360., 0., 0., 1.)
+    sticker = dict(code='H', score=.9, xyxy=[560, 280, 720, 440])          # 160 px at 0.23 m: 40 mm
+    on_part = Box((0., 0., .25), np.eye(3), (.04, .04, .02))
+    assert ray_depth(640, 360, (910., 910., 640., 360.), np.eye(3), np.zeros(3), on_part) == \
+        pytest.approx(.23 - MARGIN, abs=.002)       # first 2 mm step inside the association volume
+    reasons = Counter()
+    assert held_detections([sticker], depth, intrinsics, np.eye(3), np.zeros(3), on_part, reasons) == [sticker]
+    off = Box((.3, .3, .25), np.eye(3), (.04, .04, .02))
+    assert not held_detections([sticker], depth, intrinsics, np.eye(3), np.zeros(3), off, reasons)
+    assert reasons == Counter(depth=1)
+
+
+def closer_node(raw=3, label='N'):
+    import numpy as np
+    n = node()
+    n.stationary_capture = lambda: nullcontext(n.get_clock().now())
+    n.attached.return_value = {feed.real_vertical.HELD}
+    start = [-.27, -.97, 1.88, -4.06, -1.30, .005]
+    n.arm = Mock(side_effect=lambda: list(start))
+    rotation = pd.Pose().orientation
+    rotation.y, rotation.w = np.sin(np.pi/4), np.cos(np.pi/4)
+    t = lambda x, y, z: NS(transform=NS(translation=NS(x=x, y=y, z=z), rotation=rotation))
+    n.tf = Mock()
+    n.tf.lookup_transform.side_effect = lambda parent, child, stamp: \
+        t(1.084, 0., .501) if 'front_camera' in child else t(.80, 0., .30)
+    n.inspection_centre = np.array([.84, 0., .3])
+    n.carry_speed = n.slow = n.inspection_scaling = .08
+    n.view_hold = .8
+    end = NS(joint_names=pd.ARM_JOINTS, points=[NS(positions=start)])
+    n.plan_straight = Mock(return_value=NS(joint_trajectory=end))
+    n.check_arm_path, n.execute_straight = Mock(), Mock()
+    n.check_gap, n.expected_gap, n.status, n.get_clock = Mock(), Mock(return_value=.042), Mock(), Mock()
+    n.front_yolo = NS(raw=raw, cameras={'front': Mock()}, decide=Mock(return_value=label),
+                      report='정면 YOLO · B2 · ' + label)
+    return n
+
+
+def wrist_retry_node(height=.300):
+    n = closer_node()
+    n.attached.return_value = set()
+    n.close_entries = [{}, {'close': {'aligned': True}}]
+    target = obj('C4')
+    target.pose.position.z = .030
+    wrist = pd.Pose()
+    wrist.orientation.x, wrist.orientation.w = 1., 0.
+    wrist.position.z = target.pose.position.z + height
+    lookup = n.tf.lookup_transform.side_effect
+    n.tf.lookup_transform.side_effect = lambda parent, child, stamp: (
+        NS(transform=NS(translation=wrist.position, rotation=wrist.orientation))
+        if child == feed.real_vertical.WRIST_CAMERA else lookup(parent, child, stamp))
+    n.front_yolo.cameras['wrist'] = Mock()
+    n.front_yolo.associated_frames = 10
+    n.front_yolo.decide_top = Mock(return_value='?')
+    n.front_yolo.report = '근접 윗면 YOLO · C4'
+    return n, target
+
+
+@pytest.mark.parametrize('retry', ['F', '?', ValueError('image')])
+def test_ambiguous_wrist_top_retries_before_pick_and_never_uses_fixed_camera(retry):
+    n, target = wrist_retry_node()
+    events = []
+    wrist = n.front_yolo.cameras['wrist']
+    wrist.stop.side_effect = lambda: events.append('stop')
+    wrist.start.side_effect = lambda stamp: events.append('start')
+    n.execute_straight.side_effect = lambda path, name: events.append(name)
+
+    def read(o):
+        assert o is target
+        events.append('YOLO')
+        if events.count('YOLO') == 1:
+            return '?'
+        n.front_yolo.associated_frames = 0  # second exposure cannot clear the first sighting
+        if isinstance(retry, Exception):
+            raise retry
+        return retry
+
+    n.front_yolo.decide_top.side_effect = read
+    seen = [obj('B2'), target]
+    g = n.plan_grasp(target, seen)[0]
+    with patch.object(feed.RealVertical, 'observe_close', return_value=seen):
+        assert n.observe_close(g) is seen
+    assert events == ['start', 'YOLO', 'stop', '손목 윗면 근접 이동', 'start', 'YOLO', 'stop', '손목 윗면 근접 복귀']
+    forward, back = n.plan_straight.call_args_list
+    assert forward.args[1] and back.args[1] and n.check_arm_path.call_count == 2
+    assert forward.args[0].position.z == pytest.approx(.260)
+    assert back.args[0].position.z == pytest.approx(.300)
+    assert forward.args[0].orientation == back.args[0].orientation
+    n.front_yolo.cameras['front'].start.assert_not_called()
+    n.front_yolo.decide.assert_not_called()
+    n.deliver = Mock()
+    n.cycle([target], g)
+    n.inspect_held.assert_not_called()
+    n.inspection_plan.assert_not_called()
+    n.front_ready.assert_not_called()
+    n.deliver.assert_called_once_with(g, 'F' if retry == 'F' else '?')
+    assert n.label_view == 'top'
+
+
+@pytest.mark.parametrize('first, associated, front', [('?', 0, True), ('N', 10, False)])
+def test_wrist_retry_selection_resets_for_each_part(first, associated, front):
+    n, target = wrist_retry_node()
+    n.top_retry, n.top_label = True, 'F'
+    n.front_yolo.associated_frames = associated
+    n.front_yolo.decide_top.return_value = first
+    with patch.object(feed.RealVertical, 'observe_close', return_value=[obj('B2'), target]):
+        n.observe_close(NS(obj=target))
+    assert n.front_needed() is front
+    assert n.feed_label(target, 'H') == ('H' if front else 'N')
+    n.plan_straight.assert_not_called()
+    n.front_yolo.decide_top.assert_called_once_with(target)
+
+
+@pytest.mark.parametrize('case', ['height', 'tf', 'return blocked', 'tilt'])
+def test_skipped_wrist_retry_does_not_fall_through_to_front(case):
+    n, target = wrist_retry_node(.250 if case == 'height' else .300)
+    if case == 'tf':
+        n.tf.lookup_transform.side_effect = feed.TransformException('missing')
+    elif case == 'return blocked':
+        n.plan_straight.side_effect = [n.plan_straight.return_value, pd.Failure('blocked')]
+    elif case == 'tilt':
+        camera = n.tf.lookup_transform(pd.WORLD, feed.real_vertical.WRIST_CAMERA, Time()).transform
+        camera.rotation.x, camera.rotation.w = 0., 1.
+    with patch.object(feed.RealVertical, 'observe_close', return_value=[obj('B2'), target]):
+        n.observe_close(NS(obj=target))
+    n.execute_straight.assert_not_called()
+    assert '생략' in n.status.call_args.args[0]
+    assert not n.front_needed() and n.feed_label(target, None) == '?' and n.label_view == 'top'
+
+
+@pytest.mark.parametrize('height, descent', [(.280, .020), (.300, .040), (.330, .040)])
+def test_top_retry_respects_distance_and_floor(height, descent):
+    n, target = wrist_retry_node(height)
+    offset, _ = n.wrist_retry_offset(target, np.array([.7, .1, .15]))
+    assert offset == pytest.approx([0., 0., -descent])
+    with pytest.raises(pd.Failure, match='바닥'):
+        n.wrist_retry_offset(target, np.array([.7, .1, pd.TABLE_Z + .025]))
+
+
+@pytest.mark.parametrize('raw, second', [(0, 'F'), (0, '?'), (20, 'H'), (20, '?')])
+def test_unknown_front_retries_once_on_same_face_even_without_boxes(raw, second):
+    n = closer_node(raw=raw)
+    n.presentation_ok = True
+    n.turn_wrist, n.turned_grasp = Mock(), Mock()
+    g = NS(obj=obj('B2'))
+    events = []
+    front = n.front_yolo.cameras['front']
+    front.start.side_effect = lambda stamp: events.append('start')
+    front.stop.side_effect = lambda: events.append('stop')
+    n.execute_straight.side_effect = lambda path, name: events.append(name)
+    answers = iter(['?', second])
+
+    def decide(grasp):
+        events.append('YOLO')
+        return next(answers)
+
+    n.front_yolo.decide.side_effect = decide
+    with patch.object(feed.RealVertical, 'look_at_held', return_value='?'):
+        result = n.look_at_held(g)
+    assert result == second
+    assert events == ['start', 'YOLO', 'stop', '정면 근접 이동',
+                      'start', 'YOLO', 'stop', '정면 근접 복귀']
+    assert n.resolve_unknown(g, result, [g.obj]) == (g, second)
+    n.turn_wrist.assert_not_called()
+    n.turned_grasp.assert_not_called()
+    n.pick.assert_not_called()
+    assert '복귀 완료' in n.get_logger().info.call_args.args[0]
+
+
+@pytest.mark.parametrize('first', ['H', 'F', 'N', ValueError('image')])
+def test_known_label_or_detector_failure_does_not_start_a_retry(first):
+    n = closer_node()
+    n.presentation_ok = True
+    n.front_yolo.decide.side_effect = [first]
+    with patch.object(feed.RealVertical, 'look_at_held', return_value='?'):
+        assert n.look_at_held(NS(obj=obj('B2'))) == (first if isinstance(first, str) else '?')
+    n.plan_straight.assert_not_called()
+
+
+@pytest.mark.parametrize('failure', ['tf', 'blocked approach', 'blocked return', 'wrong endpoint'])
+def test_closer_requires_camera_and_complete_return_plan(failure):
+    n = closer_node()
+    if failure == 'tf':
+        n.tf.lookup_transform.side_effect = feed.TransformException('missing camera')
+    elif failure == 'blocked approach':
+        n.plan_straight.side_effect = pd.Failure('blocked')
+    elif failure == 'blocked return':
+        n.plan_straight.side_effect = [n.plan_straight.return_value, pd.Failure('blocked')]
+    else:
+        wrong = NS(joint_names=pd.ARM_JOINTS, points=[NS(positions=[0.]*6)])
+        n.plan_straight.side_effect = [n.plan_straight.return_value, NS(joint_trajectory=wrong)]
+    assert n.closer_read(NS(obj=obj('B2'))) == '?'
+    n.execute_straight.assert_not_called()
+    assert '근접 생략' in n.get_logger().warning.call_args.args[0]
+
+
+def test_no_wrist_turn_or_blind_return_after_attachment_loss():
+    n = closer_node()
+    n.turn_wrist = Mock()
+    n.attached.side_effect = [{feed.real_vertical.HELD}, {feed.real_vertical.HELD}, set()]
+    with pytest.raises(pd.Failure, match='파지 물체'):
+        n.closer_read(NS(obj=obj('B2')))
+    assert n.execute_straight.call_count == 1
+    n.turn_wrist.assert_not_called()
+
+
+def test_ambiguous_front_reading_is_read_again_closer_to_the_fixed_camera():
+    import numpy as np
+    n = closer_node()
+    g = NS(obj=obj('B2'))
+    assert n.closer_read(g) == 'N'
+    (forward, *_), kwargs = n.plan_straight.call_args_list[0]
+    moved = np.array([forward.position.x, forward.position.y, forward.position.z]) - [.80, 0., .30]
+    towards = np.array([1.084-.84, 0., .501-.3])
+    assert moved == pytest.approx(.05 * towards/np.linalg.norm(towards))
+    (back, *_), kwargs = n.plan_straight.call_args_list[1]
+    assert forward.orientation == back.orientation
+    assert (forward.orientation.y, forward.orientation.w) == pytest.approx([2**-.5, 2**-.5])
+    assert (back.position.x, back.position.z) == pytest.approx((.80, .30)) and kwargs['expect'] == n.arm()
+    assert [c.args[1] for c in n.execute_straight.call_args_list] == ['정면 근접 이동', '정면 근접 복귀']
+    assert '정면 근접 YOLO' in n.status.call_args.args[0]
+    # Still unread: back at the same joints with '?'.
+    n = closer_node(label='?')
+    assert n.closer_read(g) == '?' and n.execute_straight.call_count == 2
+
+
+def detect_node(messages):
+    n = pd.PickDemo.__new__(pd.PickDemo)
+    n.detect, n.object_count = Mock(), 0
+    n.objects = NS(objects=['part'], header=None)
+    n.pause, n.get_logger, n.status = Mock(), Mock(), Mock()
+    responses = iter(messages)
+
+    def wait(*args):
+        success, message = next(responses)
+        if success:
+            n.object_count += 1
+        return NS(success=success, message=message)
+
+    n.wait = wait
+    return n
+
+
+def test_missing_still_burst_is_retried_once_at_rest():
+    n = detect_node([(False, pd.STILL_BURST), (True, '1/1 objects accepted')])
+    assert n.detect_here(settle=0.) == ['part']
+    n.pause.assert_any_call(1.)
+    assert '재촬영' in n.status.call_args.args[0]
+    n = detect_node([(False, pd.STILL_BURST), (False, pd.STILL_BURST)])
+    with pytest.raises(pd.Failure, match='stationary'):
+        n.detect_here(settle=0.)
+    n = detect_node([(False, 'other failure')])
+    with pytest.raises(pd.Failure, match='other failure'):
+        n.detect_here(settle=0.)
+    n.status.assert_not_called()
+
+
+def test_yolo_cameras_subscribe_only_while_collecting():
+    from pbl_task.front_yolo import CameraFrames
+    node_ = Mock()
+    camera = CameraFrames(node_, '/camera/camera')
+    node_.create_subscription.assert_not_called()       # nothing between readings
+    camera.start(Time(seconds=1))
+    assert node_.create_subscription.call_count == 3 and camera.active
+    topics = [c.kwargs['topic'] for c in node_.create_subscription.call_args_list]
+    assert topics == ['/camera/camera/color/image_raw', '/camera/camera/aligned_depth_to_color/image_raw',
+                      '/camera/camera/aligned_depth_to_color/camera_info']
+    camera.stop()
+    assert node_.destroy_subscription.call_count == 3 and not camera.active and camera.since is None
+    camera.stop()                                        # idempotent
+    assert node_.destroy_subscription.call_count == 3
+
+
+def detected(code, reason, shape=None, length=None):
+    from pbl_interfaces.msg import DetectedObject
+    part = CATALOG[code]
+    o = DetectedObject(code=code, shape=shape or part.shape, accepted=False, reason=reason,
+                       length=length or part.length, width=part.width, height=part.height, grasp_width=0.)
+    o.pose.position.x, o.pose.position.z = .61, pd.TABLE_Z+part.height
+    o.pose.orientation.w = 1.
+    return o
+
+
+def test_soft_rejected_upright_parts_become_candidates_and_only_log_the_reason():
+    from pbl_task import real_vertical as rv
+    n = node()
+    n.status = Mock()
+    b3 = detected('B3', 'measured dimensions outside catalog tolerance', length=.0812)
+    fit = detected('C3', 'ambiguous 3D fit')
+    lying = detected('B2', 'possible side-lying box, check oblique views', shape='box_side_length')
+    cut = detected('C4', 'outside wrist image or truncated')
+    wide = detected('B4', 'wide scan obstacle')
+    n.relax([b3, fit, lying, cut, wide])
+    assert b3.accepted and fit.accepted and rv.relaxed(b3)
+    assert b3.grasp_width == CATALOG['B3'].grip and b3.reason            # reason kept for the log
+    assert lying.accepted                       # posed: see test_lying_b2_*
+    assert not cut.accepted and not wide.accepted
+    lines = [c.args[0] for c in n.status.call_args_list]
+    assert len(lines) == 3 and 'B3 · 제외 사유' in lines[0] and '파지 후보로 진행' in lines[0]
+    assert 'B2 누움' in lines[2] and '윗면 45 × 42 mm, 높이 80 mm' in lines[2]
+
+
+def test_relaxed_part_measured_too_long_is_still_grasped():
+    n = node()
+    n.status, n.deliver = Mock(), Mock()
+    b3 = detected('B3', 'measured dimensions outside catalog tolerance', length=.0812)
+    n.relax([b3])
+    g = n.plan_grasp(b3, [b3])[0]
+    n.cycle([b3], g)                       # no 'Check the part and depth image' failure
+    n.pick.assert_called_once()
+    strict = detected('B3', '', length=.0812)
+    strict.accepted = True
+    with pytest.raises(pd.Failure, match='Check the part'):
+        n.cycle([strict], n.plan_grasp(strict, [strict])[0])
+
+
+def test_panel_shows_a_relaxed_part_with_its_original_reason():
+    from pbl_task import feed_panel
+    b3 = detected('B3', 'measured dimensions outside catalog tolerance', length=.0812)
+    b3.accepted = True
+    lines = []
+    feed_panel.report_detections(NS(closed_world=True), [b3], lambda _, text: lines.append(text))
+    assert any('파지 후보 · 제외 사유 치수 허용 범위 초과 (판정 유지)' in line for line in lines)
+
+
+def lying_b2(yaw_deg=10., reason='possible side-lying box, check oblique views'):
+    """B2 standing on its 45 x 42 mm end, as the perception side estimate reports it."""
+    import math
+    o = detected('B2', reason, shape='box_side_length')
+    o.length, o.width, o.height = .0608, .0529, .0828       # along / across the former axis, measured
+    o.pose.position.x, o.pose.position.y, o.pose.position.z = .606, -.157, pd.TABLE_Z+.0828
+    o.pose.orientation.z, o.pose.orientation.w = math.sin(math.radians(yaw_deg)/2), math.cos(math.radians(yaw_deg)/2)
+    return o
+
+
+def test_lying_b2_becomes_a_part_of_its_posed_size():
+    import math
+    from pbl_perception import side_box
+    from pbl_task import real_vertical as rv
+    n = node()
+    n.status = Mock()
+    b2 = lying_b2()
+    n.relax([b2])
+    part = side_box.part_of(b2)
+    assert b2.accepted and rv.relaxed(b2) and b2.shape == 'box_side_length'
+    assert (part.length, part.width, part.height, part.grip) == pytest.approx((.045, .042, .080, .042))
+    assert b2.grasp_width == pytest.approx(.042) and b2.yaw_symmetry == pytest.approx(math.pi)
+    # 45 mm runs along the former axis, so the jaws close across it (+90 deg).
+    assert math.degrees(rv.yaw_of(b2)) == pytest.approx(100.)
+    assert (b2.width, b2.length) == pytest.approx((.0529, .0608))
+    ambiguous = lying_b2(reason='ambiguous box orientation, grasp disabled')
+    n.relax([ambiguous])
+    assert not ambiguous.accepted
+
+
+def test_lying_b2_is_planned_moved_and_packed_at_its_posed_size():
+    from pbl_perception import side_box
+    from pbl_task import real_vertical as rv
+    n = node()
+    n.status, n.deliver = Mock(), Mock()
+    b2 = lying_b2()
+    n.relax([b2])
+    body = rv.supply_object(0, b2)
+    assert body.primitives[0].type == 1 and list(body.primitives[0].dimensions) == pytest.approx(
+        [.042, .045, .0828])                                  # posed box, measured height
+    held = rv.attachment(NS(obj=b2, tcp_z=pd.TABLE_Z+.070))
+    assert list(held.object.primitives[0].dimensions) == pytest.approx([.080, .042, .045])
+    g = n.plan_grasp(b2, [b2])[0]
+    item = n.item(g, '?')
+    assert (item.height, item.along_closing, item.along_other) == pytest.approx((.080, .042, .045))
+    n.cycle([b2], g)
+    n.pick.assert_called_once()
+    n.deliver.assert_called_once_with(g, '?')
+
+
+def test_cycle_continues_with_the_identity_the_close_view_found():
+    from pbl_task import real_vertical as rv
+    n = node()
+    n.deliver = Mock()
+    c1 = obj('C1')
+    b2 = lying_b2()
+    b2.accepted, b2.reason, b2.grasp_width = True, rv.RECLASSIFIED_REASON, .042
+    grasp = NS(obj=b2, tcp_z=pd.TABLE_Z+.058, open_angle=0.)
+    n.refine_grasp = lambda g, objects: grasp
+    n.cycle([c1], NS(obj=c1, tcp_z=0., open_angle=0.))
+    n.pick.assert_called_once_with(grasp)
+    n.deliver.assert_called_once_with(grasp, '?')
+    other = lying_b2()
+    other.accepted = True
+    n.refine_grasp = lambda g, objects: NS(obj=other, tcp_z=0., open_angle=0.)
+    with pytest.raises(pd.Failure, match='close view changed C1 to B2'):
+        n.cycle([c1], NS(obj=c1, tcp_z=0., open_angle=0.))
+
+
+def test_top_view_keeps_a_sticker_whose_box_reaches_past_a_small_top():
+    """B2 on its 45 x 42 end: the box edge lands on the floor 83 mm further, not an occluder."""
+    import numpy as np
+    from collections import Counter
+    from pbl_task.front_yolo import held_detections
+    from pbl_task.labels import Box
+
+    depth = np.full((720, 1280), .383, dtype=np.float32)   # cloth, 83 mm below the top
+    depth[300:420, 580:700] = .300                          # the B2 top face
+    intrinsics = (1365., 0., 640., 0., 1365., 360., 0., 0., 1.)
+    sticker = dict(code='F', score=.92, xyxy=[575, 300, 700, 420])   # left edge on the cloth
+    top = Box((0., 0., .300), np.eye(3), (.0225, .021, .040))
+    reasons = Counter()
+    assert not held_detections([dict(sticker)], depth, intrinsics, np.eye(3), np.zeros(3), top, reasons)
+    assert reasons == Counter(occluded=1)                    # the front90 rule
+    assert held_detections([dict(sticker)], depth, intrinsics, np.eye(3), np.zeros(3), top,
+                           occlusion=False)                  # the close top view
+
+
+def batch_node():
+    n = node()
+    layout = pd.CELL_LAYOUTS['vertical_x340']
+    n.areas = dict(layout['buffers'])
+    corners = [*layout['buffers']['N'], *layout['buffers']['F']]
+    n.buffers = Pallet(min(corners[0:2]+corners[4:6]), max(corners[0:2]+corners[4:6]),
+                       min(corners[2:4]+corners[6:8]), max(corners[2:4]+corners[6:8]),
+                       top=pd.TABLE_Z, max_layers=1, keep_grip=True, fill='rows')
+    n.cell_layout, n.status = 'vertical_x340', Mock()
+    return n
+
+
+def test_batch_destination_f_buffer_pallet_then_n_buffer():
+    n = batch_node()
+    g = n.plan_grasp(obj('B2'), [])[0]
+    assert n.destination_for(g, 'F') == 'pallet'            # single-part buttons: pallet only
+    n.use_buffers = True
+    assert n.destination_for(g, 'F') == 'F'
+    assert n.destination_for(g, 'H') == 'pallet' and n.destination_for(g, '?') == 'pallet'
+    n.placement = Mock(return_value=None)                    # pallet full
+    assert n.destination_for(g, 'N') == 'N'
+    assert n.destination_for(g, 'F') == 'F'
+    n.spot = Mock(return_value=None)                         # buffers full too
+    assert n.destination_for(g, 'N') is None and not n.has_destination(g, '?')
+
+
+def test_rescan_keeps_multiview_identities_within_20_mm():
+    from copy import deepcopy
+    from pbl_interfaces.msg import DetectedObject
+    n = batch_node()
+    b2 = lying_b2()                                          # multi-view: B2 on its end
+    scanned = DetectedObject(code='C1', shape='cylinder', accepted=False, reason='poor 3D surface agreement')
+    scanned.pose.position.x, scanned.pose.position.y = b2.pose.position.x+.006, b2.pose.position.y
+    stranger = deepcopy(scanned)
+    stranger.pose.position.x += .2
+    cell = DetectedObject(shape='residual_box')
+    cell.pose.position.x = b2.pose.position.x
+    out, origin = n.with_identities([scanned, stranger, cell], [b2])
+    assert origin == {id(out[0]): 0}
+    assert n.with_identities([scanned], [None])[0] == [scanned]    # a picked identity is retired
+    assert out[0].code == 'B2' and out[0].shape == 'box_side_length'
+    assert out[0].pose.position.x == pytest.approx(b2.pose.position.x+.006) and out[0] is not b2
+    assert out[1] is stranger and out[2] is cell
+
+
+def test_buffer_delivery_is_recorded_with_its_area(tmp_path):
+    from pbl_task import real_vertical as rv
+    n = batch_node()
+    n.state_path = str(tmp_path/'pallet_state.json')
+    n.pallet_area = n.pallet.x_min, n.pallet.x_max, n.pallet.y_min, n.pallet.y_max
+    n.pending = tmp_path/'pending'
+    n.pending.write_text('B2\n')
+    n.inspection_file, n.label_view, n.saved = None, 'top', []
+    for name in ('check_gap', 'execute_straight', 'straight', 'set_gripper', 'apply_objects'):
+        setattr(n, name, Mock())
+    n.transfer_plan = Mock(return_value=(None, None, None))
+    n.attached = Mock(side_effect=[{rv.HELD}, set()])
+    n.use_buffers, n.destination = True, 'F'
+    g = NS(obj=obj('B2'), tcp_z=pd.TABLE_Z+.055, open_angle=0.)
+    n.expected_gap = Mock(return_value=.042)
+    rv.RealVertical.deliver(n, g, 'F')
+    entry, = n.saved
+    assert entry['area'] == 'F' and entry['label'] == 'F' and entry['scene_id'] == 'buffer_F_B2_1'
+    assert len(n.buffers.placed) == 1 and not n.pallet.placed
+    x0, x1, y0, y1 = n.areas['F']
+    assert x0 <= entry['placement']['x'] <= x1 and y0 <= entry['placement']['y'] <= y1
+    # A restart restores the buffer part to the buffer board, not the pallet.
+    m = batch_node()
+    m.state_path, m.pallet_area, m.reset_pallet = n.state_path, n.pallet_area, False
+    m.apply_objects = Mock()
+    rv.RealVertical.load_pallet(m)
+    assert len(m.buffers.placed) == 1 and not m.pallet.placed
+
+
+def test_batch_runs_one_multiview_then_rescans_until_count_or_no_part():
+    n = batch_node()
+    n.multiview = Mock(return_value=[obj('C3'), obj('B4')])
+    n.registration_error = ''
+    for name in ('check_drivers', 'check_layout', 'require_scan', 'wait_for_front', 'sync_supply', 'relax'):
+        setattr(n, name, Mock())
+    picks = []
+
+    def cycle(objects, grasp):
+        picks.append(grasp.obj.code)
+        n.saved.append(dict(name=f'{grasp.obj.code}#{len(n.saved)+1}', label='?', area=None,
+                            placement=dict(layer=1)))
+
+    def cycle_and_source(objects, grasp):
+        n.source_index = next(i for i, o in enumerate(objects) if o is grasp.obj)
+        cycle(objects, grasp)
+
+    n.cycle = cycle_and_source
+    # Both parts lie within 20 mm in this test: the picked C3 must not name the B4.
+    n.detect_here = Mock(side_effect=[[obj('B4')], []])
+    n.select_part = Mock(side_effect=lambda objects: NS(obj=objects[0]) if objects else None)
+    progress = []
+    assert n.feed_batch(4, progress.append) == 2
+    assert picks == ['C3', 'B4']
+    n.multiview.assert_called_once()
+    assert n.detect_here.call_count == 2                     # a vertical rescan before each later part
+    assert '연속 적재 1/4' in progress[0] and '남은 파지 후보 없음' in progress[-1]
+    assert not n.use_buffers and n.destination == 'pallet'
+
+
+
+def test_turned_part_swaps_the_gripped_sides_of_a_box_only():
+    import math
+    from pbl_perception import side_box
+    from pbl_task import real_vertical as rv
+    n = node()
+    n.source_index = 0
+    b3 = detected('B3', '')
+    b3.accepted, b3.grasp_width = True, CATALOG['B3'].grip
+    turned, reason = n.turned_grasp(NS(obj=b3), [b3])
+    t = turned.obj
+    assert t.label == side_box.TURNED and t is not b3
+    assert side_box.part_of(t).grip == pytest.approx(.072) and t.grasp_width == pytest.approx(.072)
+    assert (t.length, t.width) == (b3.width, b3.length)
+    assert math.degrees(rv.yaw_of(t)) == pytest.approx(90.) and t.yaw_symmetry == pytest.approx(math.pi)
+    assert n.turned_grasp(NS(obj=t), [t]) == (None, '이미 돌려 잡음')
+    c3 = detected('C3', '')
+    assert side_box.part_of(n.turned_grasp(NS(obj=c3), [c3])[0].obj).grip == pytest.approx(.072)
+    h3 = detected('H3', '')
+    assert n.turned_grasp(NS(obj=h3), [h3])[0] is None
+
+
+def test_buffer_parts_count_as_placed_scene_objects():
+    from pbl_task.real_pick import placed_scene_id
+    assert placed_scene_id('pallet_C3_1') and placed_scene_id('buffer_F_C3_3') and placed_scene_id('buffer_N_B5_4')
+    for fixed in ('pallet_deck', 'buffer_n', 'buffer_f', 'staging', 'real_vertical_supply_0'):
+        assert not placed_scene_id(fixed)
+    n = batch_node()
+    n.saved = [dict(scene_id='pallet_H3_2'), dict(scene_id='buffer_F_C3_3', area='F')]
+    world = [NS(id=i) for i in ('pallet_deck', 'buffer_f', 'pallet_H3_2', 'buffer_F_C3_3', 'staging')]
+    n.wait = Mock(return_value=NS(scene=NS(world=NS(collision_objects=world))))
+    n.scene = Mock()
+    assert RealFeed.supply_scene(n).world.collision_objects is world     # no mismatch
+    n.saved.append(dict(scene_id='buffer_N_B5_4', area='N'))
+    with pytest.raises(pd.Failure, match="missing \\['buffer_N_B5_4'\\]"):
+        RealFeed.supply_scene(n)
+
+
+def lying_h1(axis_deg=20., reason='possible side-lying hexagon, check oblique views'):
+    import math
+    o = detected('H1', reason, shape='hex_side')
+    o.length, o.width, o.height = .072, .061, .053               # along / across the axis, measured
+    o.pose.position.x, o.pose.position.y, o.pose.position.z = .65, .05, pd.TABLE_Z+.053
+    o.pose.orientation.z, o.pose.orientation.w = math.sin(math.radians(axis_deg)/2), math.cos(math.radians(axis_deg)/2)
+    return o
+
+
+def test_lying_hexagon_is_gripped_along_its_axis_on_the_flat_ends():
+    import math
+    from pbl_perception import side_box
+    from pbl_task import ba_tip, real_vertical as rv
+    n = node()
+    n.status = Mock()
+    h1 = lying_h1()
+    n.relax([h1])
+    part = side_box.part_of(h1)
+    assert h1.accepted and rv.relaxed(h1)
+    # Jaws along the 70 mm axis; top view 70 x 60 (axis x corners); 52 mm tall (across flats).
+    assert part.shape == 'box'
+    assert (part.width, part.length, part.height, part.grip) == pytest.approx((.070, .060, .052, .070), abs=1e-4)
+    assert math.degrees(rv.yaw_of(h1)) == pytest.approx(20.)                # closing = the axis
+    assert (h1.width, h1.length) == pytest.approx((.072, .061)) and h1.grasp_width == pytest.approx(.070)
+    assert ba_tip.contact_gap('H1', part) == pytest.approx(.070 + 2*ba_tip.LIP_INSET)
+    body = rv.supply_object(0, h1)
+    assert list(body.primitives[0].dimensions)[:2] == pytest.approx([.070, .060], abs=1e-4)
+    assert n.turned_grasp(NS(obj=h1), [h1])[0] is None                     # never turned onto the slopes
+    h3 = lying_h1()
+    h3.code = 'H3'                                                           # 90 mm axis: too long for 89 mm tips
+    n.relax([h3])
+    assert side_box.part_of(h3).grip == pytest.approx(.090)
+
+
+def test_real_planner_grips_a_lying_h1(monkeypatch):
+    from pbl_task import real_vertical as rv
+    monkeypatch.setattr(pd, 'TABLE_Z', -.015)
+    n = rv.RealVertical.__new__(rv.RealVertical)
+    n.cell_layout, n.full_open, n.close_entries = 'vertical_x340', True, None
+    n.solve_ik = Mock(return_value=[0.]*6)
+    n.arm = Mock(return_value=[0.]*6)
+    h1 = lying_h1()
+    assert n.plan_grasp(h1, [h1]) == (None, 'side-lying hexagon is an obstacle only')
+    rv.pose_lying_box(h1)
+    grasp, reason = n.plan_grasp(h1, [h1])
+    assert grasp is not None, reason
+    assert abs(math_remainder(grasp.yaw - rv.yaw_of(h1))) < 1e-6
+
+
+def math_remainder(angle):
+    import math
+    return math.remainder(angle, math.pi)
+
+
+def test_accepted_part_uses_its_catalog_width_not_the_depth_spill(monkeypatch):
+    """Real run, 2026-12-19: 'H1 lying' measured 64 x 96 mm, rejected at the 89 mm tip opening."""
+    from pbl_task import real_vertical as rv
+    monkeypatch.setattr(pd, 'TABLE_Z', -.015)
+    n = rv.RealVertical.__new__(rv.RealVertical)
+    n.cell_layout, n.full_open, n.close_entries = 'vertical_x340', True, None
+    n.solve_ik = Mock(return_value=[0.]*6)
+    n.arm = Mock(return_value=[0.]*6)
+    h1 = lying_h1()
+    h1.length, h1.width = .096, .064
+    rv.pose_lying_box(h1)
+    assert h1.width == pytest.approx(.096)                      # the measured axis, spill included
+    grasp, reason = n.plan_grasp(h1, [h1])
+    assert grasp is not None, reason
+    strict = detected('B3', '')                                 # a normally accepted part keeps the measurement
+    strict.accepted, strict.grasp_width, strict.width = True, .058, .095
+    assert 'insufficient clearance' in n.plan_grasp(strict, [strict])[1]
+
+
+def test_180_degree_regrip_keeps_its_closing_direction():
+    import math
+    from pbl_perception import side_box
+    n = node()
+    n.source_index = 0
+    b3 = detected('B3', '')
+    b3.accepted, b3.grasp_width = True, CATALOG['B3'].grip
+    first = NS(obj=b3, yaw=math.radians(30.))
+    turned, _ = n.turned_grasp(first, [b3], math.pi)
+    t = turned.obj
+    assert t.label == side_box.TURNED180 and (t.length, t.width) == (b3.length, b3.width)
+    assert side_box.part_of(t).grip == pytest.approx(CATALOG['B3'].grip)
+    from pbl_task import real_vertical as rv
+    assert math.degrees(math.remainder(rv.yaw_of(t), 2*math.pi)) == pytest.approx(-150.)   # 30 + 180
+    assert n.turned_grasp(NS(obj=t, yaw=0.), [t], math.pi) == (None, '이미 돌려 잡음')
+
+
+def test_planner_never_flips_a_180_degree_regrip():
+    import math
+    from pbl_perception import side_box
+    arm = RealFeed.__new__(RealFeed)
+    arm.full_open = True
+    arm.fingers_free = Mock(return_value=True)
+    b3 = detected('B3', '')
+    b3.accepted, b3.grasp_width, b3.yaw_symmetry = True, CATALOG['B3'].grip, math.pi
+    yaw = math.radians(-150.)
+    b3.pose.orientation.z, b3.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+    both = arm.finger_directions(b3, [b3])[0]
+    assert len(both) == 2                                             # yaw and yaw + 180 deg
+    b3.label = side_box.TURNED180
+    only = arm.finger_directions(b3, [b3])[0]
+    assert only == pytest.approx([yaw])
+
+
+def real_cables(n):
+    import math
+    n.cable_centre = np.radians([-14.1, -67.3, 20.6, -43.4, -90., -14.1])
+    n.cable_bounds = np.radians([150., 115., 140., 200., 105., 150.])
+    n.cable_centre_name = 'vertical'
+    n.cable_j6_low = math.radians(RealFeed.DEFAULT_J6_MIN) - n.cable_centre[5]
+    return n
+
+
+def test_real_j6_cable_limit_is_minus_181_to_136_degrees():
+    import math
+    n = real_cables(RealFeed.__new__(RealFeed))
+    q = np.radians([-15., -55., 108., -232., -75., 0.])
+    for j6, inside in [(-181., True), (-181.2, False), (135.8, True), (136.2, False), (-164.5, True)]:
+        q[5] = math.radians(j6)
+        assert n.within_cables(q) == inside, j6
+        assert bool(n.posture_issues(q)) != inside, j6
+    assert n.cable_limit_text(5) == '-181..136° (vertical)'
+    assert n.cable_limit_text(3) == '-243..157° (vertical)'        # other joints stay symmetric
+    path = np.radians([[-15., -55., 108., -232., -75., a] for a in (0., -90., -180.)])
+    assert n.cable_excess(path - n.cable_centre).max() == 0.
+    n.cable_j6_low = None                                           # the simulation default
+    q[5] = math.radians(-170.)
+    assert not n.within_cables(q)
