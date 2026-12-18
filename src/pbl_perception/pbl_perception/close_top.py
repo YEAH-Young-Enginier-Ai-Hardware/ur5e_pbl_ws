@@ -53,9 +53,8 @@ def _symmetry(reference):
     return yaw_symmetry(reference['code'])
 
 
-# The scan fixes identity, height and the top Z. The close top outline only
-# refines XY and yaw, within these bounds of the scan pose. A larger move
-# means another object or a contaminated silhouette, so it is never searched.
+# The scan fixes height and top Z. Limit XY and the original part's yaw
+# correction to avoid matching another object or a contaminated silhouette.
 MAX_SHIFT = .010
 MAX_TURN = math.radians(10.)
 # Coarse search over the whole bound, then a fine search around the best.
@@ -190,10 +189,6 @@ def top_flatness(wrist, face):
     return float(np.mean(np.abs(heights-top) <= FLAT_BAND))
 
 
-def _code(key):
-    return key.split(' ')[0]
-
-
 def identity(reference):
     """Key of a top hypothesis: the code, plus ' 누움' for a box on a side face."""
     pose = reference.get('pose')
@@ -302,13 +297,12 @@ def _verify_rgb(wrist, reference):
     # Depth separates them: compare only the tops the flatness allows.
     flat = top_flatness(wrist, face)
     sloped = flat is not None and flat < SLOPED_BELOW
-    eligible = {k for k in scores if flat is None or lying_hex[k] == sloped} or set(scores)
+    # Keep insertion order so exact ties favour the scan, then catalog order.
+    # A small lead is enough, but the winning outline must still meet the IoU floor.
+    eligible = [k for k in scores if flat is None or lying_hex[k] == sloped] or list(scores)
     best = max(eligible, key=scores.get)
-    # Rivals are other parts. Two poses of one part (B2 upright 80 x 42 x 45,
-    # B2 on its 80 x 45 face 42 tall) look alike and need no lead.
-    rival = max((scores[k] for k in eligible if _code(k) != _code(best)), default=0.)
     reclassified = None
-    if best != scan_key and scores[best] >= cad.MIN_TOP_IOU and scores[best]-rival >= cad.MIN_TOP_LEAD:
+    if best != scan_key and scores[best] >= cad.MIN_TOP_IOU:
         reclassified = dict(scan=scan_key, close=best)
         reference, dx, dy, turn = poses[best]
         score = scores[best]
@@ -317,14 +311,10 @@ def _verify_rgb(wrist, reference):
         # The scan measured another shape. Report the catalog size of this one.
         reference = dict(reference, length=part.length, width=part.width)
     key = identity(reference)
-    rival = max((scores[k] for k in eligible if _code(k) != _code(key)), default=0.)
-    if key not in eligible:
-        # The scan's top contradicts the measured flatness: never accept it.
-        rival = max(rival, scores[best], 1.)
     code = reference['code']
     part = _part(reference)
     x, y, w, h = cv2.boundingRect((model | face).astype(np.uint8))
-    ok = score >= cad.MIN_TOP_IOU and score-rival >= cad.MIN_TOP_LEAD
+    ok = key == best and score >= cad.MIN_TOP_IOU
     obj = Estimate(reference.get('pose') or part.shape, (x, y, x+w, y+h), ok=ok, code=code,
                    center=np.asarray(reference['center'], float), yaw=float(reference['yaw']), grip=part.grip,
                    height=reference['height'], length=reference['length'], width=reference['width'],
@@ -344,10 +334,6 @@ def _verify_rgb(wrist, reference):
     elif key not in eligible:
         obj.reason = (f'{key} 윗면 겹침률 {score:.1%} · 근접 윗면이 '
                       f"{'비스듬함(누운 육각기둥)' if sloped else '평평함'} · 평탄 비율 {flat:.0%}")
-    elif not ok:
-        other = max((k for k in eligible if _code(k) != _code(key)), key=scores.get)
-        obj.reason = (f'{key} 윗면 겹침률 {score:.1%} · {other} {rival:.1%}와 차이 '
-                      f'{100*(score-rival):.1f}%p · 기준 {100*cad.MIN_TOP_LEAD:.0f}%p 미만')
     return obj, face, model
 
 

@@ -592,6 +592,40 @@ def test_close_top_reidentifies_a_scan_code_another_top_explains_better():
     assert 'B6' in cad.close_summary(right) and '근접 정렬' in cad.close_summary(right)
 
 
+@pytest.mark.parametrize('b2, c1, winner', [
+    (.821, .815, 'B2'),  # Competition run, 0.6 percentage points apart.
+    (.815, .821, 'C1'),
+    (.821, .821, 'B2'),
+    (.750, .749, 'B2'),
+    (.749, .748, None),
+])
+def test_close_top_selects_highest_overlap_even_for_small_leads(monkeypatch, b2, c1, winner):
+    from pbl_perception import close_top, side_box
+
+    view = close_top_view('C1')
+    part = side_box.posed('B2', side_box.LENGTH)
+    scan = dict(code='B2', pose=side_box.LENGTH, center=[.646, 0., P.table_z+part.height],
+                yaw=0., length=part.length, width=part.width, height=part.height)
+
+    def align(ref, face, camera, *, full_turn=False):
+        return {'B2': b2, 'C1': c1}.get(ref['code'], .3), .009, 0., 0.
+
+    monkeypatch.setattr(close_top, '_align', align)
+    obj, _, _ = close_top._verify_rgb(view, scan)
+    assert obj.close['top_iou']['B2 누움'] == b2
+    assert obj.close['top_iou']['C1'] == c1
+    if winner is None:
+        assert not obj.ok and '75%' in obj.reason
+        return
+    assert obj.ok and obj.code == winner
+    if winner == 'C1':
+        assert obj.close['reclassified'] == {'scan': 'B2 누움', 'close': 'C1'}
+        assert obj.shape == 'cylinder' and obj.grip == pytest.approx(.050)
+    else:
+        assert 'reclassified' not in obj.close
+        assert obj.shape == side_box.LENGTH and obj.grip == pytest.approx(.042)
+
+
 def test_close_top_verifies_a_posed_lying_box():
     """B2 on its 45 x 42 mm end, 80 mm tall: the task grasps it as it stands."""
     import math
