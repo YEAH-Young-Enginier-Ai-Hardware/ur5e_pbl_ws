@@ -97,6 +97,31 @@ def test_revalidate_an_interior_grid_destination_after_buffer_planning():
     assert sp.choose(board, item, preferred=centre).box != centre.box
 
 
+@pytest.mark.parametrize('missing', ['H', 'N'])
+def test_fragile_requires_both_pallet_counts_even_for_final_or_preferred_moves(missing):
+    board = deck()
+    labels = 'H'*(5 - (missing == 'H')) + 'N'*(12 - (missing == 'N'))
+    for i, label in enumerate(labels):
+        item = square(.050, label=label)
+        board.add(f'base#{i}', label, sp.choose(board, item), item.height)
+    fragile = replace(square(.050, label='F'), name='fragile')
+    last = replace(square(.050, label=missing), name='last')
+    spot = sp.choose(board, last)
+    assert not sp.fragile_ready(board)
+    assert sp.choose(board, fragile, preferred=spot) is None
+    assert sp.route(board, fragile, lambda area: spot, 5) == ('F', spot)
+    assert sp.route(board, fragile, lambda area: spot if area == 'N' else None, 5) == ('N', spot)
+    assert sp.route(board, fragile, lambda area: None, 5) == (None, None)
+    for final in (False, True):
+        assert sp.next_buffer(board, [fragile], 5, final=final) is None
+        assert sp.next_buffer(board, [fragile, last], 5, final=final)[0] == last
+    assert not sp.fragile_ready(board)
+    board.add(last.name, missing, spot, last.height)
+    assert sp.fragile_ready(board)
+    assert sp.route(board, fragile, lambda area: spot, 5)[0] == 'pallet'
+    assert sp.next_buffer(board, [fragile], 5)[0] == fragile
+
+
 def test_early_normal_uses_temporary_space_or_waits_even_during_final_drain():
     board = deck()
     normal = square(.060)
@@ -137,6 +162,68 @@ def test_normal_cannot_fall_back_to_floor_when_descent_to_only_support_is_blocke
     assert spot.layer == 2
     skip = [(spot.x, spot.y, closing) for closing in ('x', 'y')]
     assert sp.choose(board, part, skip, preferred=spot) is None
+
+
+def heavy_deck(count=5):
+    board = deck()
+    heavy = square(.065, label='H')
+    for i in range(count):
+        board.add(f'base#{i}', 'H', sp.choose(board, heavy), heavy.height)
+    return board
+
+
+def test_one_broad_normal_base_after_fifth_heavy_even_when_upper_available():
+    board = heavy_deck(4)
+    normal = square(.060)
+    assert sp.choose(board, normal).layer == 2
+    board.add('fifth', 'H', sp.choose(board, square(.065, label='H')), .040)
+    upper = sp.choose(board, normal, upper=True)
+    assert upper.layer == 2
+    area, spot = sp.route(board, normal, lambda area: pytest.fail('unexpected buffer'), 5)
+    assert area == 'pallet' and spot.layer == 1
+    assert sp.normal_base_pending(board)
+    assert sp.choose(board, normal, preferred=upper).layer == 1
+    alternate = sp.choose(board, normal, [(spot.x, spot.y, spot.closing)], preferred=spot)
+    assert alternate != spot and alternate.layer == 1
+    board.add('first', 'N', spot, normal.height)
+    restored = deck()
+    for p in board.placed:
+        restored.add(p.name, p.label, p.placement, p.height, p.shape)
+    assert not sp.normal_base_pending(restored)
+    assert sp.choose(restored, normal).layer > 1
+    assert sp.next_buffer(restored, [normal], 5, final=True)[1].layer > 1
+
+
+@pytest.mark.parametrize('final', [False, True])
+def test_buffer_prefers_usable_base_over_large_tall_normal(final):
+    board = heavy_deck()
+    broad = replace(square(.060, .060), name='broad')
+    tall = replace(square(.065, .090), name='tall')
+    assert sp.choose(board, tall).layer == 2
+    item, target = sp.next_buffer(board, [tall, broad], 5, final=final)
+    assert item == broad and target.layer == 1
+    assert sp.choose(board, item, preferred=target) == target
+    assert sp.normal_base_pending(board)
+
+
+def test_normal_base_size_and_lying_hex_exclusion():
+    assert sp._base_candidate(square(.055, .055))
+    assert not sp._base_candidate(square(.054, .04))
+    assert not sp._base_candidate(square(.060, .061))
+    assert not sp._base_candidate(square(.080, .065))
+    assert not sp._base_candidate(replace(square(.060), name='H1#3'))
+    assert not sp._base_candidate(square(.060, label='?'))
+    board = heavy_deck()
+    board.add('narrow', 'N', sp.choose(board, square(.045, label='H')), .040)
+    assert sp.normal_base_pending(board)
+    assert sp.choose(board, square(.060)).layer == 1
+
+
+def test_full_deck_uses_upper_and_keeps_base_preference_pending():
+    board = heavy_deck(8)
+    assert sp.choose(board, square(.060, label='H')) is None
+    assert sp.choose(board, square(.060)).layer == 2
+    assert sp.normal_base_pending(board)
 
 
 def test_save_large_top_for_a_later_item_if_temporary_space_is_available():

@@ -26,6 +26,7 @@ MIN_VERTICAL_MM = 28.
 # the green mask still apply. MIN_VERTICAL_MM keeps its other roles.
 VERTICAL_VIEW_MIN_Z = 0.
 FINE_MM = 5.  # Fine alignment diagnostics, scene stability and obstacle evidence.
+MIN_VERTICAL_AGREEMENT = .75  # Start vs finish, checked separately in both directions.
 MATCH_MM = cad.VIEW_TOLERANCE_MM
 MIN_OVERLAP = cad.MIN_VIEW_OVERLAP
 MAX_SHIFT = cad.VIEW_TOLERANCE_MM
@@ -165,8 +166,8 @@ def _unchanged(first, last, params, first_view, last_view):
     for source, target, view in ((first, last, last_view), (last, first, first_view)):
         near = cKDTree(target).query(source)[0] <= FINE_MM
         overall = min(overall, near.mean())
-        if overall < .80:
-            raise RegistrationError(f'공급 영역 변화 · 수직 전체 일치율 {overall:.1%} < 80%')
+        if overall < MIN_VERTICAL_AGREEMENT:
+            raise RegistrationError(f'공급 영역 변화 · 수직 전체 일치율 {overall:.1%} < {MIN_VERTICAL_AGREEMENT:.0%}')
         for group in cad._clusters(source):
             ratio = near[group].mean()
             if ratio < .72:
@@ -185,7 +186,7 @@ def _unchanged(first, last, params, first_view, last_view):
                 raise RegistrationError(f'공급 영역 변화 · X{x:.0f} Y{y:.0f} mm 부근 '
                                         f'수직 일치율 {ratio:.1%} < 72%')
             fragments.append(part)
-    return fragments, (f'수직 일치율 전체 {overall:.1%} · 국소 최저 {local:.1%} '
+    return fragments, (f'수직 일치율 전체 {overall:.1%} (기준 {MIN_VERTICAL_AGREEMENT:.0%}) · 국소 최저 {local:.1%} '
                        f'· 경계 재확인 {restored}점 · 분리한 조각 {len(fragments)}개')
 
 
@@ -468,11 +469,16 @@ def _append_cloud(debug, points, view_id, table_z):
     debug['view_ids'] = np.r_[debug['view_ids'], np.full(len(points), view_id, dtype=int)]
 
 
-def _front_alignment(reference, raw, aligned, shift, angle, *, calibrated, detail=True):
-    """Compare rigid poses on the same samples, before filtering shared points."""
+def _front_region(raw, detail):
     region = raw[:, 2] > MIN_VERTICAL_MM
     if detail:
         region &= _in_detail(raw[:, :2]/1000)
+    return region
+
+
+def _front_alignment(reference, raw, aligned, shift, angle, *, calibrated, detail=True):
+    """Compare rigid poses on the same samples, before filtering shared points."""
+    region = _front_region(raw, detail)
     original = cKDTree(raw[region])
     before = original.query(reference, workers=4)[0]
     after = cKDTree(aligned[region]).query(reference, workers=4)[0]
@@ -502,9 +508,59 @@ def _front_alignment(reference, raw, aligned, shift, angle, *, calibrated, detai
     return raw, np.zeros(3), 0., before, before, '초기 위치 유지'
 
 
+def _refine_front(reference, wrist, raw, aligned, shift, distances, detail):
+    """Refine a single translation using both overhead and wrist-supported side surfaces."""
+    # The fixed camera sees walls missing in the overhead view. Match these
+    # against the registered wrists, keeping the reverse match anchored overhead.
+    front = cKDTree(aligned[_front_region(raw, detail)])
+    overhead, fixed = reference[::3], front.data[::3]
+    delta = np.zeros(3)
+    trim = 6.
+    for _ in range(8):
+        r, j = front.query(overhead - delta, distance_upper_bound=trim)
+        f, k = wrist.query(fixed + delta, distance_upper_bound=trim)
+        a, b = r < trim, f < trim
+        if a.sum() < max(75, .15*len(a)) or b.sum() < max(75, .15*len(b)):
+            return None
+        # Give the two directions equal weight despite different point densities.
+        reverse = overhead[a] - front.data[j[a]] - delta
+        forward = wrist.data[k[b]] - fixed[b] - delta
+        step = (reverse.mean(axis=0) + forward.mean(axis=0)) / 2
+        delta += step
+        if np.linalg.norm(step) < .04:
+            break
+    if np.linalg.norm(delta) < .04:
+        return None
+
+    # Score the full, unchanged point sets before any overlap filtering.
+    # Clipping avoids pulling the fit towards the wrist or unseen back walls.
+    def wall_error(offset):
+        d = wrist.query(front.data + offset, distance_upper_bound=np.nextafter(MATCH_MM, np.inf),
+                        workers=4)[0]
+        return np.minimum(d, trim).mean(), (d <= MATCH_MM).sum()
+
+    baseline, support = wall_error(0.)
+    if support < 100:
+        return None
+    for fraction in (1., .5, .25):
+        offset = fraction * delta
+        if (np.linalg.norm(offset) > trim or np.linalg.norm(shift + offset) > MAX_SHIFT
+                or np.max(np.linalg.norm(aligned - raw + offset, axis=1)) > MAX_SHIFT):
+            continue
+        trial = front.query(reference - offset, workers=4)[0]
+        if (np.median(trial) < np.median(distances)
+                and all((trial <= limit).sum() >= (distances <= limit).sum() for limit in (FINE_MM, MATCH_MM))
+                and np.minimum(trial, trim).mean() <= np.minimum(distances, trim).mean()):
+            error, support = wall_error(offset)
+            if error <= baseline and support >= 100:
+                return offset, trial
+    return None
+
+
 def fuse_front(front, params, workspace, debug, estimates, *, calibrated=False, raw=None, floor_plane=None):
     """Add a fourth view without moving the wrist anchor or promoting rejected candidates."""
     if 'registration_error' in debug:
+        debug['front_status'] = '고정 촬영 완료 · 손목 정합 보류로 고정 정합 생략'
         return
     origin = [0., 0., params.table_z]
     points = (debug['cloud']-origin)*1000
@@ -532,10 +588,20 @@ def fuse_front(front, params, workspace, debug, estimates, *, calibrated=False, 
         debug['front_status'] = (f'고정 제외 · 수직 기준 {MATCH_MM:g} mm 이내 공통 표면 '
                                  f'{overlap:.1%} < {MIN_OVERLAP:.0%} · 손목 정합 유지')
         return
+    if not angle:  # Preview may have backed off to a smaller translation or the original TF.
+        sample.alignment = (np.eye(3), shift)
+    wrist = cKDTree(points[debug['view_ids'] < 3])
+    refinement = _refine_front(reference, wrist, raw, aligned, shift, after, detail)
+    if refinement is not None:
+        offset, after = refinement
+        aligned, shift = aligned + offset, shift + offset
+        rotation, translation = sample.alignment
+        sample.alignment = (rotation, translation + offset)
+        overlap = np.mean(after <= MATCH_MM)
+        method = '양방향 ICP'
     # A fixed camera can also see the moving wrist. Only fuse surfaces
     # independently supported by the three aligned wrist views.
-    near = cKDTree(points[debug['view_ids'] < 3]).query(
-        aligned, distance_upper_bound=np.nextafter(MATCH_MM, np.inf), workers=4)[0]
+    near = wrist.query(aligned, distance_upper_bound=np.nextafter(MATCH_MM, np.inf), workers=4)[0]
     shared_mask = near <= MATCH_MM
     shared = aligned[shared_mask]
     if len(shared) < 100:
@@ -544,8 +610,6 @@ def fuse_front(front, params, workspace, debug, estimates, *, calibrated=False, 
     _append_cloud(debug, shared, 3, params.table_z)
     debug['front_unshared'] = aligned[~shared_mask]/1000 + origin
     debug['front_shift'] = shift
-    if not angle:  # Preview may have backed off to a smaller translation or the original TF.
-        sample.alignment = (np.eye(3), shift)
     metrics = []
     for number, e in enumerate(estimates, 1):
         if not getattr(e, 'cad', None):
@@ -667,7 +731,7 @@ def replay_views(data, params, workspace, debug, *, diagnostic=False):
         result, batch = sequence.capture(stage, view, data[prefix+'stamps'], int(stamp),
                                          params, workspace, debug, diagnostic=diagnostic, replay=True)
     fixed = None
-    if 'front_depth' in data and 'registration_error' not in debug:
+    if 'front_depth' in data:
         front = cad.View.from_snapshot(data, 'front_')
         fixed = fuse_front(front, params, workspace, debug, result,
                            calibrated=bool(data.get('front_validated', False)))

@@ -47,14 +47,15 @@ def reference(node, entry):
     return grasp, item
 
 
-def verify(node, entry, initial):
+def verify(node, entry, initial, *, neighbours=()):
     """Require a fresh, aligned depth silhouette, with its own height and obstacle measurements."""
     with node.close_detector(buffer=True) as client:
         if not .26 <= node.refine_height <= .34:
             raise pd.Failure('버퍼 손목 촬영 거리 확인 필요')
         node.move_for_close(initial)
         seen = node.capture_at_rest(client=client, target=initial.obj)
-    index, problem = rv.close_match(initial.obj, seen, node.close_entries, node.refine_match)
+    # Only the perception service's copy of the request carries the buffer flag.
+    index, problem = rv.close_match(initial.obj, seen, node.close_entries, node.refine_match, buffer=True)
     if problem or index is None:
         raise pd.Failure(f"{entry['name']} 버퍼 재확인 실패 · {problem}")
     obj = seen[index]
@@ -67,12 +68,25 @@ def verify(node, entry, initial):
     x0, x1, y0, y1 = node.areas[entry['area']]
     if not all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in pd.outline(obj)):
         raise pd.Failure('버퍼 실측 외곽이 지정 영역 밖입니다.')
-    if rv.lift_blocked(obj, seen):
+    # Match against the complete observation first. Use the same closed-world
+    # policy as supply only for the subsequent lift and finger checks.
+    obstacles = seen
+    if node.closed_world:
+        obstacles = [other for _, other in rv.collision_supply(seen, closed_world=True)]
+        # A close view can report a neighbouring buffered part as residual
+        # columns. Retain its recorded body independently of the depth filter.
+        obstacles.extend(neighbours)
+        residuals, duplicates = rv.closed_world_excluded(seen)
+        message = (f"{entry['area']} 버퍼 · 닫힌 세계 · 잔여 칸·조각 {residuals}개 · "
+                   f"중복 {duplicates}개 충돌 검사 제외 · 다른 버퍼 물체 {len(neighbours)}개 유지")
+        node.get_logger().info(message)
+        node.status(message)
+    if rv.lift_blocked(obj, obstacles):
         raise pd.Failure(rv.LIFT_COLLISION_REASON)
     # The staging-area check in RealVertical.plan_grasp applies only to supply picks.
     # Here the source is bounded by the verified buffer, with the same B_A and IK checks.
     minimum = ba_tip.min_tcp_z(pd.TABLE_Z + max(0., info['buffer_dz']))
-    grasp, reason = RealPick.plan_grasp(node, obj, seen, minimum_tcp_z=minimum)
+    grasp, reason = RealPick.plan_grasp(node, obj, obstacles, minimum_tcp_z=minimum)
     if grasp is None:
         raise pd.Failure(f"{entry['name']} 버퍼 파지 불가 · {reason}")
     return grasp
@@ -95,11 +109,22 @@ def drain(node, heavy, progress, *, final):
         node.pause(.1)
         node.require_scan()
         if not move:
+            held_f = sum(e['label'] == 'F' for e in waiting.values())
+            locked = held_f and not series_packing.fragile_ready(node.pallet, heavy)
+            if locked:
+                progress(f"취급주의 F {held_f}개 버퍼 유지 · 팔레트 1층 H "
+                         f"{series_packing.heavy_on_deck(node.pallet)}/{heavy} · "
+                         f"N {series_packing.normal_on_pallet(node.pallet)}/{series_packing.NORMAL_COUNT} · "
+                         "H·N 적재 완료 후 이송")
+                if held_f == len(waiting):
+                    return moved
             progress(f'버퍼 {len(waiting)}개 대기 · 현재 옮길 수 있는 팔레트 자리 없음' if final else
                      f'버퍼 {len(waiting)}개 임시 보관 · 다음 묶음에서 다시 배치 계산')
             if final:
                 placed_h = series_packing.heavy_on_deck(node.pallet)
                 for name, entry in waiting.items():
+                    if locked and entry['label'] == 'F':
+                        continue
                     if entry['label'] == 'N' and placed_h < heavy:
                         reason = f'1층 H {placed_h}/{heavy} · N은 1층 대기 중 · 조건을 만족하는 상층 없음'
                     elif entry['label'] in ('H', '?'):
@@ -116,7 +141,8 @@ def drain(node, heavy, progress, *, final):
         node.buffer_source = entry
         node.buffer_target = target
         try:
-            grasp = verify(node, entry, refs[item.name][0])
+            neighbours = [other.obj for name, (other, _) in refs.items() if name != item.name]
+            grasp = verify(node, entry, refs[item.name][0], neighbours=neighbours)
             if node.placement(node.item(grasp, item.label)) is None:
                 raise pd.Failure('버퍼 재검증 후 배치 후보 없음 · 파지 보류')
             node.check_closed_grasp(grasp)

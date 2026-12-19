@@ -525,6 +525,105 @@ def wrist_retry_node(height=.300):
     return n, target
 
 
+def simulate_stationary_feedback(n, monkeypatch):
+    from rclpy.clock import ClockType
+    rv = feed.real_vertical
+    del n.stationary_capture
+    n.stillness = rv.ArmStillness()
+    tick = 0
+    monkeypatch.setattr(rv, 'time', NS(monotonic=lambda: tick/8))
+    n.get_clock.return_value.now.side_effect = lambda: Time(nanoseconds=tick*125000000, clock_type=ClockType.ROS_TIME)
+
+    def sample(_, velocity=0.):
+        nonlocal tick
+        tick += 1
+        n.stillness.update(n.arm(), [velocity]*6, tick*125000000, tick/8)
+
+    n.pause = sample
+    return sample
+
+
+@pytest.mark.parametrize('stage', ['single', 'close', 'multiview'])
+def test_discarded_depth_is_recaptured_only_for_independent_views(monkeypatch, stage):
+    n, _ = wrist_retry_node()
+    del n.detect_here
+    sample = simulate_stationary_feedback(n, monkeypatch)
+    n.begin_depth_capture = Mock()
+
+    def detect(**kwargs):
+        first = n.begin_depth_capture.call_count == 1
+        sample(None, .03 if first else 0.)
+        n.objects = NS(header=NS(frame_id=pd.WORLD, stamp=n.get_clock().now().to_msg()))
+        return ['discarded' if first else 'fresh']
+
+    with patch.object(pd.PickDemo, 'detect_here', side_effect=detect):
+        if stage == 'multiview':
+            with pytest.raises(feed.real_vertical.CaptureInterrupted):
+                n.detect_here(close_client=Mock())
+            assert n.begin_depth_capture.call_count == 1
+        else:
+            kwargs = dict(close_client=Mock(), close_request=Mock()) if stage == 'close' else {}
+            assert n.detect_here(**kwargs) == ['fresh']
+            first, again = n.begin_depth_capture.call_args_list
+            assert again.args[0].nanoseconds > first.args[0].nanoseconds + 1000000000
+
+
+@pytest.mark.parametrize('stage', ['front', 'near', 'wrist'])
+def test_interrupted_vote_is_discarded_and_retried_at_same_pose(monkeypatch, stage):
+    n, target = wrist_retry_node() if stage == 'wrist' else (closer_node(), obj('H1'))
+    sample = simulate_stationary_feedback(n, monkeypatch)
+    g = NS(obj=target)
+    camera = n.front_yolo.cameras['wrist' if stage == 'wrist' else 'front']
+    reads = []
+
+    def decide(_):
+        reads.append(n.get_clock().now().nanoseconds)
+        if len(reads) == 1:
+            sample(None, .02)
+            n.front_yolo.report = 'discarded H'
+            return 'H'
+        n.front_yolo.report = 'accepted F'
+        return 'F'
+
+    if stage == 'wrist':
+        n.front_yolo.decide_top.side_effect = decide
+        with patch.object(feed.RealVertical, 'observe_close', return_value=[obj('B2'), target]):
+            n.observe_close(g)
+        assert n.top_label == 'F'
+    else:
+        n.front_yolo.decide.side_effect = decide
+        with patch.object(feed.RealVertical, 'look_at_held', return_value='?'):
+            assert (n.look_at_held(g) if stage == 'front' else n.closer_read(g)) == 'F'
+    cutoffs = [c.args[0].nanoseconds for c in camera.start.call_args_list]
+    assert len(cutoffs) == camera.stop.call_count == 2
+    assert cutoffs[1] >= reads[0] + 125000000 + 1000000000
+    assert not any('discarded' in c.args[0] for c in n.status.call_args_list)
+    assert n.execute_straight.call_count == (2 if stage == 'near' else 0)
+    n.pick.assert_not_called()
+
+
+@pytest.mark.parametrize('fault, count', [('twice', 2), ('pose', 1), ('attachment', 1), ('gap', 1)])
+def test_stillness_retry_stops_on_repeat_or_lost_hold(monkeypatch, fault, count):
+    n = closer_node()
+    sample = simulate_stationary_feedback(n, monkeypatch)
+
+    def decide(_):
+        sample(None, .03)
+        if fault == 'pose':
+            n.arm.side_effect = lambda: [0.]*6
+        elif fault == 'attachment':
+            n.attached.return_value = set()
+        elif fault == 'gap':
+            n.check_gap.side_effect = pd.Failure('invalid stroke')
+        return '?'
+
+    n.front_yolo.decide.side_effect = decide
+    with patch.object(feed.RealVertical, 'look_at_held', return_value='?'), pytest.raises(pd.Failure):
+        n.look_at_held(NS(obj=obj('B2')))
+    assert n.front_yolo.decide.call_count == count
+    n.execute_straight.assert_not_called()
+
+
 @pytest.mark.parametrize('retry', ['F', '?', ValueError('image')])
 def test_ambiguous_wrist_top_retries_before_pick_and_never_uses_fixed_camera(retry):
     n, target = wrist_retry_node()
@@ -1060,6 +1159,49 @@ def test_lying_hexagon_is_gripped_along_its_axis_on_the_flat_ends():
     assert n.turned_grasp(NS(obj=h1), [h1])[0] is None                     # never turned onto the slopes
 
 
+@pytest.mark.parametrize('code', ['H1', 'H2'])
+def test_lying_hexagon_keeps_scan_height_and_axial_grip_after_close_alignment(code):
+    from copy import deepcopy
+    from pbl_perception import side_box, side_hex
+    from pbl_task import real_vertical as rv
+    from pbl_task.real_pick import RealPick
+    n = node()
+    del n.plan_grasp
+    n.cell_layout, n.full_open = 'vertical_x340', True
+    n.solve_ik = Mock(return_value=[0.]*6)
+    n.status = Mock()
+    scan = detected(code, side_hex.CONFIRMED, shape=side_box.HEX_SIDE)
+    part = CATALOG[code]
+    scan.length, scan.width, scan.height = part.height, part.length, part.width-.005
+    scan.pose.position.z = pd.TABLE_Z + scan.height
+    n.relax([scan])
+    fresh = deepcopy(scan)
+    fresh.pose.position.x += .0065
+    z = scan.pose.position.z
+    n.observe_close = Mock(return_value=[fresh])
+    n.detected_frame = NS(objects=[fresh])
+    identity = code + ' 누움'
+    info = dict(method='top_iou', aligned=True, targeted=True, identity=identity,
+                top_iou={identity: .916}, shift_mm=6.5, turn_deg=0., scan_iou=.811,
+                use_scan_height=True)
+    n.close_entries = [dict(close=info)]
+    fresh.pose.position.z += .006
+    assert '스캔 윗면 높이' in rv.close_match(scan, [fresh], n.close_entries, .02)[1]
+    assert rv.close_match(scan, [scan], n.close_entries, .02, buffer=True) == (0, '')
+    assert rv.close_match(scan, [fresh], n.close_entries, .02, buffer=True)[1]
+    fresh.pose.position.z = z
+    assert rv.close_match(scan, [fresh], n.close_entries, .02) == (0, '')
+    initial, reason = n.plan_grasp(scan, [scan])
+    assert initial, reason
+    refined = RealPick.refine_grasp(n, NS(obj=scan), [scan])
+    assert refined.tcp_z == pytest.approx(initial.tcp_z)
+    assert refined.obj.pose.position.x == pytest.approx(scan.pose.position.x+.0065)
+    assert refined.obj.pose.position.z == pytest.approx(z)
+    assert refined.obj.height == pytest.approx(fresh.height)
+    assert refined.obj.grasp_width == pytest.approx(part.height)
+    assert scan.pose.position.z == pytest.approx(z)
+
+
 @pytest.mark.parametrize('scan_height', [.064, .061, .055])
 def test_lying_h3_closes_across_ridges_and_replans_from_b6(monkeypatch, scan_height):
     import math
@@ -1106,11 +1248,11 @@ def test_lying_h3_closes_across_ridges_and_replans_from_b6(monkeypatch, scan_hei
     n.detected_frame = NS(objects=[h3])
     info = n.close_entries[0]['close']
     assert '높이 확인 실패' in rv.close_match(scan, [h3], n.close_entries, .02)[1]
-    info['h3_height'] = dict(scan_z=scan.pose.position.z, top_z=h3.pose.position.z, points=450)
+    info['hex_height'] = dict(scan_z=scan.pose.position.z, top_z=h3.pose.position.z, points=450)
     info['h3_width'] = dict(sections=[.079, .080, .079], offset=.0005)
     assert rv.close_match(scan, [h3], n.close_entries, .02) == (0, '')
     for field, invalid in [('points', 99), ('scan_z', .080), ('top_z', .080)]:
-        with patch.dict(info['h3_height'], {field: invalid}):
+        with patch.dict(info['hex_height'], {field: invalid}):
             assert '높이 확인 실패' in rv.close_match(scan, [h3], n.close_entries, .02)[1]
     h3.height = scan_height
     assert '높이 확인 실패' in rv.close_match(scan, [h3], n.close_entries, .02)[1]
@@ -1140,10 +1282,13 @@ def test_lying_h3_closes_across_ridges_and_replans_from_b6(monkeypatch, scan_hei
     same.width, same.length, same.height = .095, .119, .064
     same.pose.position.z = pd.TABLE_Z + .064
     del info['reclassified']
-    info['h3_height']['scan_z'] = same.pose.position.z
+    del info['hex_height']
+    h3.pose.position.z = same.pose.position.z
+    h3.height = same.height
     assert rv.close_match(same, [h3], n.close_entries, .02) == (0, '')
     second = RealPick.refine_grasp(n, NS(obj=same), [same])
     assert second.obj.width == pytest.approx(.080)
+    assert second.obj.pose.position.z == pytest.approx(same.pose.position.z)
     assert same.width == .095
     with patch.dict(info['h3_width'], sections=[.080, .080, .095]):
         assert '폭 확인 실패' in rv.close_match(same, [h3], n.close_entries, .02)[1]
@@ -1176,7 +1321,12 @@ def test_two_valid_front_misses_return_then_regrip_once(monkeypatch, code, angle
     n.require_empty = Mock(side_effect=lambda: events.append('empty'))
     n.apply_objects = Mock()
     n.pick.side_effect = lambda g: events.append('pick')
-    n.inspect_held.side_effect = lambda g: events.append('inspect') or 'F'
+    def inspect(g):
+        assert n._regrip_inspection is g
+        events.append('inspect')
+        return 'F'
+
+    n.inspect_held.side_effect = inspect
     with patch.object(feed.RealVertical, 'observe_close',
                       side_effect=lambda g: events.append('verify') or [fresh]):
         other, label = n.resolve_unknown(first, '?', [target])
@@ -1187,6 +1337,7 @@ def test_two_valid_front_misses_return_then_regrip_once(monkeypatch, code, angle
         assert delta == pytest.approx(angle)
     assert other.obj.pose.position.x == pytest.approx(.612)
     assert label == 'F' and not n.front_retry_missed
+    assert n._regrip_inspection is None
     n.check_closed_grasp.assert_called_once_with(other)
     n.inspection_plan.assert_called_once_with(other)
     assert n.resolve_unknown(other, '?', [target]) == (other, '?')
@@ -1301,6 +1452,87 @@ def real_cables(n):
     n.cable_centre_name = 'vertical'
     n.cable_j6_low = math.radians(RealFeed.DEFAULT_J6_MIN) - n.cable_centre[5]
     return n
+
+
+@pytest.mark.parametrize('votes, turns', [
+    ('H', []), ('?F', []), ('??N', [90]), ('???H', [90, -90]), ('????', [90, -90]),
+    ('!??!F', [90])])
+def test_regripped_roll_after_two_misses_returns_to_front(monkeypatch, votes, turns):
+    from pathlib import Path
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    from layout_reach import fk
+    n = real_cables(closer_node())
+    sample = simulate_stationary_feedback(n, monkeypatch)
+    n.vertical, n.cable_travel = True, 180.
+    n.check_arm_path = feed.RealVertical.check_arm_path.__get__(n)
+    initial = n.arm()
+    q = initial.copy()
+    n.arm = lambda: q.copy()
+    g = n._regrip_inspection = NS(obj=obj('H1'))
+    n.front_yolo.valid_inspection = True
+    observed = []
+    movements = []
+
+    def decide(grasp):
+        observed.append(round(np.degrees(q[5]-initial[5])))
+        vote = votes[len(observed)-1]
+        if vote == '!':
+            sample(None, .02)
+            return 'N'  # this frame set must not end the inspection
+        return vote
+
+    def plan(pose, collision, name, speed, *, start, expect=None, via=(), **kwargs):
+        assert collision
+        end = expect if expect is not None else start
+        path = np.linspace(start, end, 19)
+        if via:
+            assert len(via) == 17 and speed <= .05
+            for state, waypoint in zip(path[1:], [*via, pose], strict=True):
+                rotation, position = fk(state)
+                p = waypoint.position
+                np.testing.assert_allclose([p.x, p.y, p.z], position, atol=1e-6)
+                np.testing.assert_allclose(feed.rotation_matrix(waypoint.orientation), rotation, atol=1e-6)
+        return NS(joint_trajectory=NS(joint_names=pd.ARM_JOINTS, points=[NS(positions=x) for x in path]))
+
+    def execute(path, name):
+        q[:] = path.joint_trajectory.points[-1].positions
+        movements.append(round(np.degrees(q[5]-initial[5])))
+
+    n.front_yolo.decide.side_effect = decide
+    n.plan_straight.side_effect, n.execute_straight.side_effect = plan, execute
+    with patch.object(feed.RealVertical, 'look_at_held', return_value='?'), \
+            patch('pbl_task.vertical_preview.tcp_pose', return_value=pd.pose_of(*fk(initial))):
+        assert n.look_at_held(g) == votes[-1]
+    if '!' in votes:
+        assert observed == [0, 0, 0, 90, 90]
+    else:
+        assert observed == [0]*min(2, len(votes)) + turns
+    assert movements == ([0, 0] if len(votes) > 1 else []) + [a for t in turns for a in (t, 0)]
+    assert n.front_yolo.cameras['front'].start.call_count == len(votes)
+    np.testing.assert_allclose(q, initial)
+    n.pick.assert_not_called()
+
+
+@pytest.mark.parametrize('fault', ['end', 'return', 'limit', 'attachment'])
+def test_regripped_roll_requires_valid_round_trip_and_hold(fault):
+    n = real_cables(closer_node())
+    g = NS(obj=obj('H1'))
+    if fault == 'return':
+        def plan(*args, start, expect, **kwargs):
+            if '복귀' in args[2]:
+                raise pd.Failure('return blocked')
+            pts = [NS(positions=q) for q in np.linspace(start, expect, 19)]
+            return NS(joint_trajectory=NS(joint_names=pd.ARM_JOINTS, points=pts))
+        n.plan_straight.side_effect = plan
+    elif fault == 'limit':
+        n.cable_bounds[5] = np.radians(60)
+    elif fault == 'attachment':
+        n.attached.return_value = set()
+    with patch('pbl_task.vertical_preview.tcp_pose', return_value=pd.tool_pose(.8, 0., .3, 0.)), \
+            pytest.raises(pd.Failure):
+        n.inspect_regripped_sides(g)
+    assert n.plan_straight.call_count == {'end': 1, 'return': 2, 'limit': 0, 'attachment': 0}[fault]
+    n.execute_straight.assert_not_called()
 
 
 def test_real_j6_cable_limit_is_minus_181_to_136_degrees():
@@ -1463,8 +1695,11 @@ def test_series_checks_possible_normal_before_front_inspection():
     for n.top_label in (None, 'N'):
         assert not n.has_destination(g, '?')
     assert '1층 H 0/5' in n.status.call_args.args[0]
-    for n.top_label in ('H', 'F'):
-        assert n.has_destination(g, '?')
+    n.top_label = 'H'
+    assert n.has_destination(g, '?')
+    n.top_label = 'F'
+    assert not n.has_destination(g, '?')
+    assert n.destination_for(g, 'F') is None
     n.top_label, n.top_retry = '?', True
     assert n.has_destination(g, '?')  # wrist retry finished, no fixed-camera label change
     n.top_retry = False
@@ -1472,12 +1707,34 @@ def test_series_checks_possible_normal_before_front_inspection():
     assert n.has_destination(g, '?') and n.destination_for(g, 'N') == 'F'
 
 
+def test_series_seeks_low_normal_base_and_uses_final_label_for_release():
+    from pbl_task import series_packing as sp
+    n = batch_node()
+    n.pallet.max_layers = sp.UNLIMITED
+    n.series_active = n.use_buffers = True
+    grasps = {(g.obj.code, g.obj.shape): g for g in n.nominal_grasps()}
+    g = grasps['C2', 'cylinder']
+    for _ in range(5):
+        item = n.item(g, 'H')
+        n.pallet.add(item.name, 'H', n.placement(item), item.height, item.shape)
+        n.saved.append({'name': item.name})
+    assert n.select_part([obj('B4'), obj('C2')]).obj.code == 'C2'
+    assert n.destination_option(g, 'F')[0] == 'F'
+    area, spot = n.destination_option(g, 'N')
+    item = n.item(g, 'N')
+    assert area == 'pallet' and spot.layer == 1 and n.placement(item) == spot
+    n.pallet.add(item.name, 'N', spot, item.height, item.shape)
+    n.saved.append({'name': item.name})
+    assert n.destination_option(g, 'N')[1].layer == 2
+    assert n.placement(n.item(g, 'N')).layer == 2
+
+
 def test_series_only_uses_upper_layers_with_centred_support():
     from pbl_task import series_packing as sp
     n = batch_node()
     n.pallet.max_layers = sp.UNLIMITED
     n.series_active = n.use_buffers = True
-    for i, label in enumerate(('H', 'N', 'N', 'F'), 1):
+    for i, label in enumerate(('H', 'N', 'N', 'N'), 1):
         g = n.plan_grasp(obj('B4'), [])[0]
         item = n.item(g, label)
         spot = n.placement(item)
@@ -1492,7 +1749,7 @@ def test_series_only_uses_upper_layers_with_centred_support():
         if i >= 3:
             from dataclasses import replace
             assert not sp.centred(n.pallet, replace(spot, x=spot.x+.020))
-    assert n.placement(n.item(g, 'N')) is None
+    assert n.placement(n.item(g, 'F')) is None
     assert n.placement(n.item(g, 'H')).layer == 1
     assert not n.pallet.check()
     assert 'max_layers:=0' in feed.task_args(NS(panel=True, speed='standard', detector=False, execute=True))
@@ -1518,12 +1775,20 @@ def test_series_direct_and_buffer_placements_above_320_mm():
     assert area == 'F' and target.layer == 1
     fragile = n.item(g, 'F')
     assert sp.next_buffer(n.pallet, [fragile], sp.HEAVY_COUNT) is None
+    assert sp.next_buffer(n.pallet, [fragile], sp.HEAVY_COUNT, final=True) is None
+    n.spot = Mock(return_value=None)
+    assert n.destination_option(g, 'F') == (None, None)
+    for label in 'NNNHHHH':
+        item = n.item(g, label)
+        spot = n.placement(item)
+        n.pallet.add(item.name, label, spot, item.height, item.shape)
+        n.saved.append({'name': item.name})
+    fragile = n.item(g, 'F')
     _, spot = sp.next_buffer(n.pallet, [fragile], sp.HEAVY_COUNT, final=True)
-    assert spot.layer == 11 and spot.base == pytest.approx(n.pallet.max_height)
+    assert spot.layer == 14 and spot.base == pytest.approx(n.pallet.max_height)
     n.buffer_target = spot
     assert n.placement(fragile) == spot
     n.buffer_target = None
-    n.spot = Mock(return_value=None)
     assert n.destination_option(g, 'F') == ('pallet', spot)
     assert not n.pallet.check()
 
@@ -1538,7 +1803,7 @@ def test_alternate_buffer_target_is_rechecked_and_can_be_skipped():
         item = n.item(g, 'H')
         n.pallet.add(item.name, 'H', n.placement(item), item.height, item.shape)
         n.saved.append({'name': item.name})
-    top = n.item(g, 'F')
+    top = n.item(g, 'N')
     first = n.placement(top)
     alternate = n.placement(top, [(first.x, first.y, axis) for axis in ('x', 'y')])
     assert alternate.layer == 2 and alternate.on != first.on
@@ -1548,7 +1813,7 @@ def test_alternate_buffer_target_is_rechecked_and_can_be_skipped():
     assert n.placement(n.item(g, 'H')).layer == 1
 
 
-def buffer_test_node(tmp_path):
+def buffer_test_node(tmp_path, area='F', label=None):
     from dataclasses import asdict
     from pbl_task import series_packing as sp
     n = batch_node()
@@ -1561,17 +1826,159 @@ def buffer_test_node(tmp_path):
     n.move_for_close = Mock()
     n.close_detector = Mock(return_value=nullcontext(Mock()))
     g = n.plan_grasp(obj('B1'), [])[0]
-    item, spot = n.item(g, 'F'), n.spot(g, 'F', 'F')
+    label = label or area
+    item, spot = n.item(g, label), n.spot(g, area, label)
     n.buffers.add(item.name, item.label, spot, item.height, item.shape)
-    n.saved = [dict(name=item.name, label='F', height=item.height, shape=item.shape,
-                    placement=asdict(spot), stl_pose='box', area='F', scene_id='buffer_F_B1_1',
+    n.saved = [dict(name=item.name, label=label, height=item.height, shape=item.shape,
+                    placement=asdict(spot), stl_pose='box', area=area, scene_id=f'buffer_{area}_B1_1',
                     label_view='front', inspection_file='sample.png')]
     return n
+
+
+@pytest.mark.parametrize('start, expected', [(-143.4, -89.5), (-120., -89.5), (40., 90.5)])
+def test_b3_buffer_repick_uses_short_j6_turn_from_close_view(tmp_path, monkeypatch, start, expected):
+    from pathlib import Path
+    from pbl_task import buffer_transfer as bt
+    from pbl_task.labels import rotation_matrix
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
+    from vertical_layout import vertical_ik
+
+    n = real_cables(buffer_test_node(tmp_path, 'N'))
+    n.full_open = n.check_cables = n.vertical = True
+    n.cable_travel = 180.
+    entry = n.buffer_source = dict(name='B3#4', label='N', area='N')
+    b3 = detected('B3', '')
+    b3.accepted, b3.grasp_width, b3.yaw_symmetry = True, CATALOG['B3'].grip, np.pi
+    b3.pose.position.x, b3.pose.position.y = .506, .584
+    b3.pose.orientation.z, b3.pose.orientation.w = np.sin(np.radians(90.5)/2), np.cos(np.radians(90.5)/2)
+    n.close_entries = [dict(close=dict(method='top_iou', targeted=True, aligned=True,
+                                        top_iou={'B3': .957}, identity='B3', buffer_dz=.001))]
+    n.capture_at_rest = Mock(return_value=[b3])
+    def move_for_close(_):
+        n.arm.return_value[5] = np.radians(start)
+
+    n.move_for_close.side_effect = move_for_close
+    targets = []
+
+    def ik(pose, avoid_collisions, seed=None):
+        p, rotation = pose.position, rotation_matrix(pose.orientation)
+        q = vertical_ik(np.array([p.x, p.y, p.z]), rotation[:, 0], rotation[:, 1])
+        assert n.within_cables(q)
+        if avoid_collisions:
+            targets.append(np.degrees(q[5]))
+        return q.tolist()
+
+    n.solve_ik = ik
+    g = bt.verify(n, entry, NS(obj=b3))
+    assert targets == pytest.approx([38.61, -141.39], abs=.02)
+    assert np.degrees(g.yaw) == pytest.approx(expected)
+    assert abs(np.degrees(g.above_joints[5])-start) == pytest.approx(min(abs(a-start) for a in targets))
+    n.pick.assert_not_called()
+
+
+@pytest.mark.parametrize('area', ['F', 'N'])
+def test_buffer_repick_respects_closed_world_after_matching(tmp_path, area):
+    from copy import deepcopy
+    from pbl_interfaces.msg import DetectedObject
+    from pbl_perception.catalog import RESIDUAL_BOX
+    from pbl_task import buffer_transfer as bt, real_vertical as rv
+    n = buffer_test_node(tmp_path, area)
+    n.full_open = True
+    n.solve_ik = Mock(return_value=[0.]*6)
+    entry, = n.saved
+    initial, _ = bt.reference(n, entry)
+    fresh = deepcopy(initial.obj)
+    edge = DetectedObject(shape=RESIDUAL_BOX, length=.004, width=.004, height=.044)
+    edge.pose = deepcopy(fresh.pose)
+    edge.pose.position.x += .034
+    edge.pose.position.z = pd.TABLE_Z + edge.height
+    seen = [edge, fresh]
+    info = dict(method='top_iou', targeted=True, aligned=True, top_iou={'B1': .86},
+                identity='B1', buffer_dz=.0029)
+    n.close_entries = [dict(close=None), dict(close=info)]
+    n.capture_at_rest = Mock(return_value=seen)
+    assert rv.lift_blocked(fresh, seen)
+    n.closed_world = False
+    with pytest.raises(pd.Failure, match=rv.LIFT_COLLISION_REASON):
+        bt.verify(n, entry, initial)
+    n.solve_ik.assert_not_called()
+    n.closed_world = True
+    assert bt.verify(n, entry, initial).obj is fresh
+    assert seen == [edge, fresh] and '잔여 칸·조각 1개' in n.status.call_args.args[0]
+    # Keep a real neighbour in the sweep even if the close detector reports
+    # only residual cells there. An identified neighbour must also block it.
+    neighbour = deepcopy(fresh)
+    neighbour.pose.position.y += .053
+    with pytest.raises(pd.Failure, match=pd.FINGER_COLLISION_REASON):
+        bt.verify(n, entry, initial, neighbours=[neighbour])
+    seen[0] = neighbour
+    with pytest.raises(pd.Failure, match=pd.FINGER_COLLISION_REASON):
+        bt.verify(n, entry, initial)
+    n.pick.assert_not_called()
+
+
+@pytest.mark.parametrize('area', ['F', 'N'])
+@pytest.mark.parametrize('final', [False, True])
+def test_fragile_waits_without_close_inspection_or_pick(tmp_path, area, final):
+    from pbl_task import buffer_transfer as bt
+    n = buffer_test_node(tmp_path, area, 'F')
+    progress = Mock()
+    assert bt.drain(n, 5, progress, final=final) == 0
+    n.move_for_close.assert_not_called()
+    n.close_detector.assert_not_called()
+    n.pick.assert_not_called()
+    assert len(n.saved) == len(n.buffers.placed) == 1 and not n.pallet.placed
+    assert n.saved[0]['area'] == area and '버퍼 유지' in progress.call_args.args[0]
+
+
+def load_test_pallet(n, labels='H'*5 + 'N'*12):
+    from dataclasses import asdict
+    g = n.plan_grasp(obj('B1'), [])[0]
+    for label in labels:
+        item = n.item(g, label)
+        spot = n.placement(item)
+        n.pallet.add(item.name, label, spot, item.height, item.shape)
+        n.saved.append(dict(name=item.name, label=label, height=item.height, shape=item.shape,
+                            placement=asdict(spot), stl_pose='box', scene_id='pallet_'+item.name.replace('#', '_')))
+
+
+def test_reloaded_pallet_with_unknown_instead_of_last_normal_still_holds_fragile(tmp_path):
+    from pbl_task import buffer_transfer as bt
+    initial = buffer_test_node(tmp_path)
+    load_test_pallet(initial, 'H'*5 + 'N'*11 + '?')
+    initial.save_pallet(initial.saved)
+    n = batch_node()
+    n.pallet.max_layers = feed.series_packing.UNLIMITED
+    n.series_active = n.use_buffers = True
+    n.state_path, n.pallet_area, n.reset_pallet = initial.state_path, initial.pallet_area, False
+    n.apply_objects = Mock()
+    n.load_pallet()
+    assert feed.series_packing.normal_on_pallet(n.pallet) == 11
+    assert bt.drain(n, 5, Mock(), final=True) == 0
+    n.pick.assert_not_called()
+
+
+def test_front_inspection_needs_free_buffer_for_possible_fragile():
+    n = batch_node()
+    n.pallet.max_layers = feed.series_packing.UNLIMITED
+    n.series_active = n.use_buffers = True
+    n.front_yolo = object()
+    n.top_label = None
+    g = n.plan_grasp(obj('B1'), [])[0]
+    item = n.item(g, 'H')
+    n.pallet.add(item.name, item.label, n.placement(item), item.height, item.shape)
+    n.spot = Mock(return_value=None)
+    assert n.destination_for(g, 'N') == n.destination_for(g, '?') == 'pallet'
+    assert not n.has_destination(g, '?')
+    assert '정면 검사에서 F' in n.status.call_args.args[0]
+    n.top_label = 'N'
+    assert n.has_destination(g, '?')
 
 
 def test_buffer_repick_verifies_fresh_depth_and_keeps_the_original_serial_and_label(tmp_path):
     from pbl_task import buffer_transfer as bt, real_vertical as rv
     n = buffer_test_node(tmp_path)
+    load_test_pallet(n)
     n.close_entries = [{'close':dict(method='top_iou', targeted=True, aligned=True,
                                      top_iou={'B1': .99}, identity='B1', buffer_dz=.001)}]
     n.capture_at_rest = Mock(side_effect=lambda **kw: [kw['target']])
@@ -1599,21 +2006,23 @@ def test_buffer_repick_verifies_fresh_depth_and_keeps_the_original_serial_and_la
     n.check_closed_grasp.assert_called_once()
     n.go_to_scan.assert_called_once()
     assert not n.buffers.placed and not n.moving_cycle and n.buffer_source is n.buffer_target is None
-    assert len(n.pallet.placed) == len(n.saved) == 1
-    e, = n.saved
+    assert len(n.pallet.placed) == len(n.saved) == 18
+    e = n.saved[-1]
     assert e['name'] == 'B1#1' and e['scene_id'] == 'pallet_B1_1' and e['label'] == 'F'
     assert e['label_view'] == 'front' and e['inspection_file'] == 'sample.png' and 'area' not in e
     restored = batch_node()
+    restored.pallet.max_layers = feed.series_packing.UNLIMITED
     restored.state_path, restored.pallet_area, restored.reset_pallet = n.state_path, n.pallet_area, False
     restored.apply_objects = Mock()
     restored.load_pallet()
-    assert not restored.buffers.placed and restored.pallet.placed[0].name == 'B1#1'
+    assert not restored.buffers.placed and restored.pallet.placed[-1].name == 'B1#1'
 
 
 @pytest.mark.parametrize('failure', ['wrong_id', 'metadata', 'height', 'blocked', 'unknown_version'])
 def test_buffer_failure_never_picks_or_deletes_the_record(tmp_path, failure):
     from pbl_task import buffer_transfer as bt
     n = buffer_test_node(tmp_path)
+    load_test_pallet(n)
     info = dict(method='top_iou', targeted=True, aligned=True, top_iou={'B1': .99},
                 identity='B1', buffer_dz=.001)
     if failure == 'wrong_id':
@@ -1630,19 +2039,19 @@ def test_buffer_failure_never_picks_or_deletes_the_record(tmp_path, failure):
     n.capture_at_rest = Mock(side_effect=lambda **kw: [kw['target']])
     with pytest.raises(pd.Failure):
         bt.drain(n, 5, Mock(), final=True)
-    assert len(n.buffers.placed) == len(n.saved) == 1 and not n.pallet.placed
+    assert len(n.buffers.placed) == 1 and len(n.saved) == 18 and len(n.pallet.placed) == 17
     n.pick.assert_not_called()
     n.go_to_scan.assert_not_called()
     assert not n.moving_cycle and n.buffer_source is n.buffer_target is None
 
 
-@pytest.mark.parametrize('seed,codes,mixed,remaining', [
-    (14, ('B1', 'B2'), False, 0), (362, tuple(CATALOG), False, 0),
-    (41, tuple(CATALOG), False, 0), (500, tuple(CATALOG), False, 0),
-    (465, tuple(CATALOG), True, 0),
-    # Removing the height cutoff also changes which supports remain for late arrivals.
-    (4930, tuple(CATALOG), True, 2), (12, tuple(CATALOG), False, 4)])
-def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, codes, mixed, remaining):
+@pytest.mark.parametrize('seed,codes,mixed,remaining,unprocessed', [
+    (14, ('B1', 'B2'), False, 0, 0), (362, tuple(CATALOG), False, 0, 0),
+    (41, tuple(CATALOG), False, 0, 0), (500, tuple(CATALOG), False, 0, 0),
+    (4930, tuple(CATALOG), True, 1, 0),
+    # No buffer space for this feed order without prematurely unloading F.
+    (465, tuple(CATALOG), True, 5, 7), (12, tuple(CATALOG), False, 5, 9)])
+def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, codes, mixed, remaining, unprocessed):
     """No robot or ROS graph. Feed real packing and persistence with perfect wrist readings."""
     import random
     from collections import Counter
@@ -1692,7 +2101,12 @@ def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, cod
     rng.shuffle(labels)
     parts = [rng.choice(codes) for _ in labels]
     retries = 0
-    with patch.object(buffer_transfer, 'verify', side_effect=lambda node, entry, initial: initial):
+    def verify(node, entry, initial, *, neighbours):
+        if entry['label'] == 'F':
+            assert sp.fragile_ready(node.pallet)
+        return initial
+
+    with patch.object(buffer_transfer, 'verify', side_effect=verify):
         for start in range(0, 22, 4):
             for j, label in enumerate(labels[start:start+4]):
                 p = obj(parts[start+j])
@@ -1722,26 +2136,40 @@ def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, cod
                 # operator requesting a new scan of just the remaining supply.
                 assert len(supply) == count-done and not held and not n.moving_cycle
                 retries += 1
-                assert n.feed_batch(count-done) == count-done
+                retried = n.feed_batch(count-done)
+                if retried < count-done:
+                    assert unprocessed and len(supply) == count-done-retried
+                    assert not held and not n.moving_cycle
+                    break
             assert not supply and not held and not n.moving_cycle
             assert len(n.saved) == start+count
-    assert n.multiview.call_count == 6 + retries and returns
-    assert len(n.pallet.placed) == 22 - remaining and len(n.buffers.placed) == remaining
-    assert {e['name'].split('#')[1] for e in n.saved} == {str(i) for i in range(1, 23)}
-    assert Counter(p.label for p in n.pallet.placed + n.buffers.placed) == feed.LABEL_TARGETS
-    heavy = 0
+    assert n.multiview.call_count == start//4 + 1 + retries and returns
+    assert len(n.saved) == 22 - unprocessed
+    assert len(n.pallet.placed) == len(n.saved) - remaining and len(n.buffers.placed) == remaining
+    assert {e['name'].split('#')[1] for e in n.saved} == {str(i) for i in range(1, len(n.saved)+1)}
+    totals = Counter(p.label for p in n.pallet.placed + n.buffers.placed)
+    assert totals + Counter(p.sticker for p in supply) + Counter(labels[start+count:]) == feed.LABEL_TARGETS
+    heavy = normal = 0
     for p in n.pallet.placed:
         if p.label == 'H':
             assert p.placement.layer == 1
             heavy += 1
-        elif p.label == 'N' and p.placement.layer == 1:
-            assert heavy == 5
-    assert heavy == 5
+        elif p.label == 'N':
+            normal += 1
+            if p.placement.layer == 1:
+                assert heavy == 5
+        elif p.label == 'F':
+            assert (heavy, normal) == (5, 12)
+    if unprocessed:
+        assert not sp.fragile_ready(n.pallet)
+        assert Counter(p.label for p in n.buffers.placed) == {'F': 2, 'N': 3}
+    else:
+        assert heavy == 5
     assert all((e['stl_pose'], e['label']) == repicked[e['name']] for e in n.saved if e['name'] in repicked)
-    if codes == tuple(CATALOG):
+    if codes == tuple(CATALOG) and not unprocessed:
         assert max(p.placement.layer for p in n.pallet.placed) >= (4 if remaining else 5)
         assert {p.shape for p in n.pallet.placed} == {'hex', 'box', 'cylinder'}
-    if seed in (41, 465, 500):
+    if seed in (41, 500):
         assert n.pallet.max_height > n.pallet.top + .320
     if mixed:
         assert any(e['stl_pose'] in side_box.POSES for e in n.saved)

@@ -29,7 +29,7 @@ from .real_vertical import ARM, SPEEDS, RealVertical
 BASES = ('C4', 'C3', 'B4', 'H1', 'B1')
 INSPECTION_MODES = ('yolo', 'photo')
 BATCH_COUNT = 4          # parts per multi-view batch (panel button)
-LABEL_TARGETS = {'H': series_packing.HEAVY_COUNT, 'F': 5, 'N': 12}
+LABEL_TARGETS = {'H': series_packing.HEAVY_COUNT, 'F': 5, 'N': series_packing.NORMAL_COUNT}
 SERIES_COUNT = sum(LABEL_TARGETS.values())
 IDENTITY_MATCH = .020    # m, vertical rescan to multi-view identity
 
@@ -102,6 +102,7 @@ class RealFeed(RealVertical):
     series_active = False
     buffer_source = None
     buffer_target = None
+    _regrip_inspection = None
 
     def __init__(self):
         super().__init__()
@@ -167,6 +168,17 @@ class RealFeed(RealVertical):
         """Retry an unknown front label once at the same orientation, then return."""
         return self.retry_inspection(grasp.obj, held_grasp=grasp)
 
+    def check_view_state(self, expected, held, name):
+        if held is None:
+            self.check_feedback()
+            if self.opening < .090:
+                raise Failure(f'{name} · 그리퍼 열림 확인 실패')
+        else:
+            self.check_held_gap(held.obj)
+        attached = set() if held is None else {real_vertical.HELD}
+        if self.attached() != attached or not np.allclose(self.arm(), expected, atol=.005, rtol=0.):
+            raise Failure(f'{name} · 파지 물체 또는 관절 위치 불일치')
+
     def retry_inspection(self, obj, *, held_grasp=None):
         """Plan both legs first. Only the front camera reads a held part."""
         top = held_grasp is None
@@ -180,15 +192,7 @@ class RealFeed(RealVertical):
             return '?'
 
         def check_state(expected):
-            if top:
-                self.check_feedback()
-                if self.opening < .090:
-                    raise Failure(f'{name} · 그리퍼 열림 확인 실패')
-            else:
-                self.check_held_gap(obj)
-            attached = set() if top else {real_vertical.HELD}
-            if self.attached() != attached or not np.allclose(self.arm(), expected, atol=.005, rtol=0.):
-                raise Failure(f'{name} · 파지 물체 또는 관절 위치 불일치')
+            self.check_view_state(expected, held_grasp, name)
 
         start = list(self.arm())
         check_state(start)
@@ -244,7 +248,8 @@ class RealFeed(RealVertical):
         self.execute_straight(forward, f'{name} 이동')
         self.pause(.3)
         check_state(near)
-        with self.stationary_capture() as since:
+
+        def read(since):
             stream.start(since)
             try:
                 self.pause(self.view_hold)
@@ -252,17 +257,21 @@ class RealFeed(RealVertical):
                 try:
                     if top:
                         label = self.front_yolo.decide_top(obj)
-                        self.status('윗면 재검사 · ' + self.front_yolo.report)
-                    else:
-                        label = self.front_yolo.decide(held_grasp)
-                        self.front_retry_missed = (label == '?' and
-                            getattr(self.front_yolo, 'valid_inspection', False) is True)
-                        self.status(self.front_yolo.report.replace('정면 YOLO', f'{name} YOLO', 1))
+                        return label, '윗면 재검사 · ' + self.front_yolo.report
+                    label = self.front_yolo.decide(held_grasp)
+                    return label, self.front_yolo.report.replace('정면 YOLO', f'{name} YOLO', 1)
                 except (ValueError, RuntimeError) as error:
                     self.get_logger().warning(f'{name} YOLO 판정 실패: {error}')
-                    label = '?'
+                    return '?', None
             finally:
                 stream.stop()
+
+        label, report = self.capture_with_retry(read, held=held_grasp)
+        if report:
+            self.status(report)
+        if not top:
+            self.front_retry_missed = (report is not None and label == '?' and
+                                       getattr(self.front_yolo, 'valid_inspection', False) is True)
         check_state(near)
         self.execute_straight(back, f'{name} 복귀')
         self.pause(.3)
@@ -358,8 +367,12 @@ class RealFeed(RealVertical):
                     f'{math.degrees(other.yaw):+.1f}°')
         self.inspection_file = None
         self.pick(other)
-        result = self.inspect_held(other)
-        self.front_retry_missed = False
+        self._regrip_inspection = other
+        try:
+            result = self.inspect_held(other)
+        finally:
+            self._regrip_inspection = None
+            self.front_retry_missed = False
         if not self.presentation_ok:
             self.deliver(other)
             raise Failure('재파지 후 정면 영상 확인 실패 · 공급 위치에 반환됨')
@@ -390,33 +403,105 @@ class RealFeed(RealVertical):
             return held if held in LABELS else '?'
         return sticker_label(self.prelabel(obj), held) if self.detector else '?'
 
-    def look_at_held(self, grasp):
-        self.front_retry_missed = False
-        with self.stationary_capture() as since:
+    def read_front(self, grasp):
+        """Capture one fixed-camera view. No robot motion inside the retry."""
+        take_photo = super().look_at_held
+
+        def read(since):
+            self.inspection_file = None
+            self.presentation_ok = True
             if self.front_yolo is None:
-                return super().look_at_held(grasp)
+                return take_photo(grasp), None
             front = self.front_yolo.cameras['front']
             front.start(since)
             try:
-                photo = super().look_at_held(grasp)
+                photo = take_photo(grasp)
                 if not self.presentation_ok:
-                    return photo
+                    return photo, None
                 try:
                     label = self.front_yolo.decide(grasp)
-                    self.status(self.front_yolo.report)
+                    return label, self.front_yolo.report
                 except (ValueError, RuntimeError) as error:
                     self.get_logger().warning(f'정면 YOLO 판정 실패: {error}')
                     self.status(f'정면 YOLO · {grasp.obj.code} · 미확인 (?) · 판정 오류 {error}')
-                    return '?'
+                    return '?', None
             finally:
                 front.stop()
+
+        label, report = self.capture_with_retry(read, held=grasp)
+        if report is not None:
+            self.status(report)
+        return label, report is not None
+
+    def plan_front_roll(self, home, start, angle, name):
+        """Plan the outward and return legs about the TCP approach axis."""
+        rotation = rotation_matrix(home.orientation)
+        p = home.position
+        poses = [home]
+        # J6 rolls around local TCP X. Supply intermediate poses every
+        # 5 degrees so the collision planner also samples pure rotation.
+        for step in np.linspace(0., angle, 19)[1:]:
+            c, s = math.cos(step), math.sin(step)
+            roll = np.array([[1., 0., 0.], [0., c, -s], [0., s, c]])
+            poses.append(pd.pose_of(rotation @ roll, (p.x, p.y, p.z)))
+        speed = min(self.carry_speed, self.slow, self.inspection_scaling, .05)
+
+        def leg(label, waypoints, source, goal):
+            path = self.plan_straight(waypoints[-1], True, label, speed, via=waypoints[1:-1],
+                                      start=source, expect=goal, acceleration_scaling=speed)
+            traj = path.joint_trajectory
+            self.check_arm_path(traj, label, source)
+            indices = [traj.joint_names.index(j) for j in pd.ARM_JOINTS]
+            joints = np.array([source] + [[pt.positions[i] for i in indices] for pt in traj.points])
+            if (not np.allclose(joints[:, :5], start[:5], atol=.005, rtol=0.) or
+                    not np.allclose(joints[-1], goal, atol=.005, rtol=0.) or
+                    np.any(np.abs(np.diff(joints[:, 5])) > math.radians(6))):
+                raise Failure(f'{label} · 손목 회전 경로 또는 종점 불일치')
+            return path, joints[-1].tolist()
+
+        target = list(start)
+        target[5] += angle
+        if not self.within_cables(target):
+            raise Failure(f'{name} · 손목 케이블 범위 초과')
+        forward, end = leg(name, poses, start, target)
+        back, _ = leg(f'{name} 복귀', poses[::-1], end, start)
+        return forward, end, back
+
+    def inspect_regripped_sides(self, grasp):
+        """Always recenter before trying the other side or resuming front90 return."""
+        from .vertical_preview import tcp_pose
+        start = list(self.arm())
+        self.check_view_state(start, grasp, '재파지 회전 검사')
+        home = tcp_pose(self, np.asarray(start))
+        for degrees in (90, -90):
+            name = f'{grasp.obj.code} 재파지 회전 검사 · J6 {degrees:+d}°'
+            forward, end, back = self.plan_front_roll(home, start, math.radians(degrees), name)
+            self.check_view_state(start, grasp, name)
+            self.execute_straight(forward, name)
+            self.pause(.3)
+            self.check_view_state(end, grasp, name)
+            label, inspected = self.read_front(grasp)
+            self.check_view_state(end, grasp, name)
+            self.status(f'{name} · 판독 {label} · 정면 복귀')
+            self.execute_straight(back, f'{name} 복귀')
+            self.pause(.3)
+            self.check_view_state(start, grasp, name)
+            if not inspected or label != '?':
+                return label
+        return '?'
+
+    def look_at_held(self, grasp):
+        self.front_retry_missed = False
+        label, inspected = self.read_front(grasp)
         # A valid '?' includes zero detections. Stop the initial stream before
         # moving so the retry can only vote on new frames at the closer pose.
-        if label != '?':
+        if label != '?' or not inspected:
             return label
         valid = getattr(self.front_yolo, 'valid_inspection', False) is True
         result = self.closer_read(grasp)
         self.front_retry_missed = valid and self.front_retry_missed
+        if result == '?' and self.front_retry_missed and self._regrip_inspection is grasp:
+            return self.inspect_regripped_sides(grasp)
         return result
 
     def observe_close(self, grasp):
@@ -429,20 +514,21 @@ class RealFeed(RealVertical):
         if not wrist or not self.close_entries:
             return seen
         index = next(i for i, entry in enumerate(self.close_entries) if entry.get('close'))
-        with self.stationary_capture() as since:
+
+        def read(since):
             wrist.start(since)
             try:
                 self.pause(self.view_hold)
-                self.top_label = self.front_yolo.decide_top(seen[index])
-                self.status(self.front_yolo.report)
+                return self.front_yolo.decide_top(seen[index]), self.front_yolo.report
             except (ValueError, RuntimeError) as error:
                 self.get_logger().warning(f'근접 윗면 YOLO 판정 실패: {error}')
-                self.status(f'근접 윗면 YOLO · {grasp.obj.code} · 미확인 (?) · 판정 오류 {error}')
-            else:
-                # Latch this before another reading overwrites the frame counts.
-                self.top_retry = self.top_label == '?' and self.front_yolo.associated_frames > 0
+                return None, f'근접 윗면 YOLO · {grasp.obj.code} · 미확인 (?) · 판정 오류 {error}'
             finally:
                 wrist.stop()
+
+        self.top_label, report = self.capture_with_retry(read)
+        self.status(report)
+        self.top_retry = self.top_label == '?' and self.front_yolo.associated_frames > 0
         if self.top_retry:
             self.top_label = self.retry_inspection(seen[index])
         return seen
@@ -537,29 +623,39 @@ class RealFeed(RealVertical):
             return super().has_destination(grasp, label)
         top = self.top_decision()
         ready = super().has_destination(grasp, top or '?')
-        if not self.using_series_packing or top not in (None, 'N'):
+        if not self.using_series_packing:
+            return ready
+        if top == 'F' and not ready and not series_packing.fragile_ready(self.pallet):
+            self.status('F 팔레트 적재 대기 · 두 버퍼에 자리 없음 · 파지 보류')
+        if top not in (None, 'N'):
             return ready
         heavy = series_packing.heavy_on_deck(self.pallet)
-        if heavy >= LABEL_TARGETS['H']:
-            return ready
-        if top is None:
-            # A free deck covers '?' but the fixed camera may still read N.
-            if not ready or self.destination_option(grasp, 'N')[1] is not None:
-                return ready
+        if heavy < LABEL_TARGETS['H']:
+            if top is None and ready and self.destination_option(grasp, 'N')[1] is None:
+                self.report_placement(grasp, None)
+                ready = False
+            if not ready:
+                self.status(f"1층 H {heavy}/{LABEL_TARGETS['H']} · N 상층과 두 버퍼에 자리 없음 · 파지 보류")
+        # A front inspection can reveal F only after pickup. Reserve an actual
+        # buffer option while an F may still arrive and the pallet is locked.
+        if (ready and top is None and not series_packing.fragile_ready(self.pallet)
+                and sum(e.get('label') == 'F' for e in self.saved) < LABEL_TARGETS['F']
+                and self.destination_option(grasp, 'F')[1] is None):
             self.report_placement(grasp, None)
-            ready = False
-        if not ready:
-            self.status(f"1층 H {heavy}/{LABEL_TARGETS['H']} · N 상층과 두 버퍼에 자리 없음 · 파지 보류")
+            self.status('정면 검사에서 F 판정 시 보관할 버퍼 자리 없음 · 파지 보류')
+            return False
         return ready
 
     def report_skip(self, obj, reason, objects):
         self.get_logger().warning(f'{obj.code} skipped: {reason}')
 
     def select_part(self, objects, *, preview=False, deferred=()):
+        seek_base = self.using_series_packing and series_packing.normal_base_pending(self.pallet)
+
         def priority(obj):
             label = self.prelabel(obj) if self.detector else '?'
             if self.use_buffers:
-                return (label != 'H', label == 'F', *series_packing.priority(obj))
+                return (label != 'H', label == 'F', *series_packing.priority(obj, seek_base=seek_base))
             return (label != 'H', label == 'F', obj.code not in BASES, -obj.height)
 
         for obj in sorted((o for o in objects if o.accepted and o.code in CATALOG), key=priority):
@@ -641,8 +737,15 @@ class RealFeed(RealVertical):
         progress = progress or (lambda text: None)
         if self.using_series_packing:
             heavy = series_packing.heavy_on_deck(self.pallet)
-            rule = 'N 상층 또는 버퍼만 허용' if heavy < LABEL_TARGETS['H'] else 'N 상층 우선 · 1층 허용'
-            progress(f"팔레트 1층 H {heavy}/{LABEL_TARGETS['H']} · {rule}")
+            if heavy < LABEL_TARGETS['H']:
+                rule = 'N 상층 또는 버퍼만 허용'
+            elif series_packing.normal_base_pending(self.pallet):
+                rule = '넓고 낮은 N 1개 1층 우선 · 나머지 상층 우선'
+            else:
+                rule = 'N 받침 확보 · N 상층 우선 · 1층 허용'
+            fragile = 'F 적재 허용' if series_packing.fragile_ready(self.pallet) else 'F 버퍼 보관만 허용'
+            progress(f"팔레트 1층 H {heavy}/{LABEL_TARGETS['H']} · N {series_packing.normal_on_pallet(self.pallet)}"
+                     f"/{LABEL_TARGETS['N']} · {rule} · {fragile}")
         self.check_drivers()
         self.check_layout()
         self.pause(.3)

@@ -930,14 +930,24 @@ def close_summary(e):
         changed = info.get('reclassified')
         if changed:
             rival += f" · 판정 변경 {changed['scan']} → {changed['close']}"
-        if 'h3_height' in info:
-            measured = info['h3_height']
+        if 'flat_coverage' in info:
+            rival += ' · 윗면 깊이 유효율 ' + '/'.join(f'{v:.0%}' for v in info['flat_coverage'])
+        if info.get('use_scan_height'):
+            rival += f' · {e.code} 누움 스캔 높이 {e.height*1000:.1f} mm 유지'
+        elif 'hex_height' in info:
+            measured = info['hex_height']
             scan_height = e.height + measured['scan_z'] - measured['top_z']
-            rival += (f" · H3 누움 높이 재검증 {scan_height*1000:.1f} → {e.height*1000:.1f} mm"
-                      f" · 윗면 실측 {measured['points']}점")
-            if 'h3_width' in info:
-                rival += f" · 닫힘 방향 실측 폭 {e.width*1000:.1f} mm"
-        elif e.reason.startswith('H3 누움 높이 재검증 실패'):
+            rival += f" · {e.code} 누움 높이 재검증 {scan_height*1000:.1f} → {e.height*1000:.1f} mm"
+            if 'slope_z' in measured:
+                table = measured['top_z'] - e.height
+                rival += ' · 양쪽 경사면 ' + ' / '.join(
+                    f'{(z-table)*1000:.1f} mm ({n:,}점)'
+                    for z, n in zip(measured['slope_z'], measured['slope_points']))
+            else:
+                rival += f" · 윗면 실측 {measured['points']}점"
+        if 'h3_width' in info:
+            rival += f" · 닫힘 방향 실측 폭 {e.width*1000:.1f} mm"
+        elif e.reason.startswith((f'{e.code} 누움 높이 재검증 실패', f'{e.code} 누움 파지 폭 확인 실패')):
             rival += ' · ' + e.reason
         if info.get('top_flat') is not None:
             rival += f" · 윗면 {'비스듬' if info['top_shape'] == 'sloped' else '평평'} {info['top_flat']:.0%}"

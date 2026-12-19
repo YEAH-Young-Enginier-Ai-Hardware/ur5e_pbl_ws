@@ -894,7 +894,32 @@ def test_c1_new_grasp_raises_real_tcp_and_keeps_full_cylinder():
     assert n.validity.call_async.call_count == 6
 
 
-def test_grasp_prefers_the_j6_side_nearest_the_cable_centre():
+def test_j6_approach_checks_raw_endpoint_and_full_path_travel():
+    n = arm()
+    n.full_open = True
+    b3 = DetectedObject(code='B3', accepted=True, shape='box', height=.055,
+                        width=.058, length=.072, grasp_width=.058, yaw_symmetry=np.pi)
+    b3.pose.position.x, b3.pose.position.z = .676, pd.TABLE_Z + b3.height
+    b3.pose.orientation.w = 1.
+    start = n.scan_joints.copy()
+    start[5] = np.radians(-143.)
+    n.arm = Mock(return_value=start)
+    target = start.copy()
+    target[5] = np.radians(39.)
+    # Only the long way is reachable. Wrapping 182 to 178 would admit it.
+    n.solve_ik = Mock(side_effect=[target, target, None])
+    grasp, reason = n.plan_grasp(b3, [b3])
+    assert grasp is None and 'J6' in reason and '182.0° > 한도 180°' in reason
+    # A legal endpoint can still require too much accumulated motion.
+    via = start.copy()
+    via[5] = np.radians(-51.)
+    target[5] = np.radians(-141.)
+    trajectory = NS(joint_names=pd.ARM_JOINTS, points=[NS(positions=q) for q in (via, target)])
+    with pytest.raises(pd.Failure, match='cable travel exceeded at wrist_3_joint .*182° > 180°'):
+        n.check_arm_path(trajectory, 'above B3', start)
+
+
+def test_grasp_prefers_the_j6_side_nearest_the_cable_centre_on_near_ties():
     """Real run 2026-12-19: from the close view (J6 -87 deg) both flips of a B2 grip were
     about 90 deg away; the J6 -177 deg one was taken and the front90 entry was refused."""
     import math

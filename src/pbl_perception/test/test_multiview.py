@@ -342,6 +342,23 @@ def test_thin_depth_dropout_kept_as_obstacle_in_both_directions(views, which):
     assert set(debug['view_ids']) == {0, 1, 2}
 
 
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('matched', [749, 750, 762, 764])
+def test_vertical_agreement_threshold_in_each_direction(matched, reverse):
+    grid = np.indices((40, 25)).reshape(2, -1).T * 2.
+    full = np.c_[grid, np.full(len(grid), 60.)]
+    # Keep a single connected footprint. Move a strip beyond the 5 mm band.
+    partial = full.copy()
+    partial[matched:, 2] += 10.
+    first, last = (partial, full) if reverse else (full, partial)
+    if matched < 750:
+        with pytest.raises(mv.RegistrationError, match='74.9% < 75%'):
+            mv._unchanged(first, last, P, None, None)
+    else:
+        fragments, report = mv._unchanged(first, last, P, None, None)
+        assert not fragments and f'전체 {matched/1000:.1%} (기준 75%)' in report
+
+
 def test_wide_local_change_blocks_even_with_strong_global_overlap(views):
     grid = np.indices((60, 60)).reshape(2, -1).T * 2
     stable = np.c_[grid, np.full(len(grid), 60.)]
@@ -372,12 +389,16 @@ def test_low_returns_survive_cutoff_but_a_missing_surface_still_blocks():
         mv._unchanged(first, stable, P, view, view)
 
 
-def test_diagnostic_capture_has_no_grasp_and_saves_four_raw_views(tmp_path, views):
+@pytest.mark.parametrize('with_front', [False, True])
+def test_diagnostic_capture_has_no_grasp_and_saves_raw_views(tmp_path, views, with_front):
     node = estimator()
+    node.cad.multi_front, node.cad.calibration = with_front, None
+    node.cad.fixed_burst = Mock(return_value=(views[1], [30.72, 30.79, 30.86, 30.93, 31.]))
     node.cad.directory = tmp_path
     for i, v in enumerate((*views[:3], render(0, shifted=True))):
         result = request(node, v, i)
     assert '공급 영역' in result['registration_error']
+    assert ('고정 촬영 완료 · 손목 정합 보류로 고정 정합 생략' in result['report']) == with_front
     assert '파지 차단' in result['report'] and 'ICP 이동량' not in result['report']
     assert not result['entries'] and not node.cad.sequence.samples
     objects = node.objects.publish.call_args.args[0]
@@ -390,6 +411,8 @@ def test_diagnostic_capture_has_no_grasp_and_saves_four_raw_views(tmp_path, view
         assert 'shifts_mm' not in data
         debug = {}
         assert mv.replay_views(data, P, W, debug, diagnostic=True) == []
+        assert ('고정 정합 생략' in debug.get('front_status', '')) == with_front
+        assert 'front_shift' not in debug
         assert debug['registration_error'] == result['registration_error']
         np.testing.assert_allclose(debug['cloud']*1000, points, atol=.001)
     with pytest.raises(mv.RegistrationError):
@@ -473,6 +496,35 @@ def test_fixed_and_wrist_share_limit_only_calibrated_may_veto(offset, calibrated
         np.testing.assert_allclose(debug['front_shift'], [0., 0., -offset], atol=1e-8)
         assert np.sum(debug['view_ids'] == 3) == len(ref)
         np.testing.assert_allclose(debug['front_unshared']*1000, [[780., 0., 90.-offset+P.table_z*1000]])
+
+
+def test_fixed_bidirectional_icp_corrects_a_corner_and_preserves_the_wrist_frame():
+    # A regular 2 mm grid on three perpendicular faces traps one-way median
+    # ICP at zero because two faces have a zero residual in each coordinate.
+    grid = np.indices((26, 26)).reshape(2, -1).T * 2.
+    plane = np.c_[grid, np.zeros(len(grid))]
+    ref = np.vstack([np.roll(plane, i, axis=1) for i in range(3)]) + [550., 0., 40.]
+    error = np.array([6., 2., 2.])
+    raw = ref + error
+    np.testing.assert_allclose(mv._register(ref, raw), 0.)
+    anchor = ref/1000 + [0., 0., P.table_z]
+    debug = dict(cloud=anchor.copy(), view_ids=np.zeros(len(ref), dtype=int), wide_primary=True)
+    sample = mv.fuse_front(None, P, W, debug, [], raw=raw)
+    assert '양방향 ICP' in debug['front_status']
+    assert np.linalg.norm(debug['front_shift'] + error) < 2.
+    np.testing.assert_array_equal(debug['cloud'][:len(ref)], anchor)
+    rotation, translation = sample.alignment
+    fixed = (debug['cloud'][debug['view_ids'] == 3] - [0., 0., P.table_z])*1000
+    np.testing.assert_allclose(fixed, raw @ rotation.T + translation)
+    assert np.median(mv.cKDTree(fixed).query(ref)[0]) < 1.
+
+
+def test_fixed_refinement_cannot_exceed_the_total_displacement_limit():
+    grid = np.indices((30, 30)).reshape(2, -1).T * 2.
+    ref = np.c_[grid + [550., 0.], np.full(len(grid), 50.)]
+    raw = ref + [0., 0., 22.]
+    shift = np.array([0., 0., -20.])
+    assert mv._refine_front(ref, mv.cKDTree(ref), raw, raw+shift, shift, np.full(len(ref), 2.), False) is None
 
 
 def test_upper_agreement_needs_walls_and_keeps_outliers():

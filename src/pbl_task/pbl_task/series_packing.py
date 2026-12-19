@@ -10,19 +10,48 @@ from .packing import Placement
 
 UNLIMITED = 0  # Pallet uses zero to omit the layer-count filter.
 HEAVY_COUNT = 5
+NORMAL_COUNT = 12
 MARGIN = .005
 GAP = .007
 MIN_CARRY = .82
 TALL_CARRY = .85
 MIN_AREA_USE = .75  # prefer to save a broad support if a buffer is free
+BASE_MIN_SPAN = .055
+BASE_MAX_HEIGHT = .060
 MIN_HEIGHT = min(min(p.length, p.width, p.height) for p in CATALOG.values())
 
 
-def priority(obj):
+def _broad_base(name, shape, span, height):
+    part = CATALOG.get(name.split('#')[0])
+    # A lying hexagon's rectangular transport envelope overstates its flat top.
+    if part and part.shape == 'hex' and shape == 'box':
+        return False
+    return span >= BASE_MIN_SPAN - 1e-8 and height <= min(BASE_MAX_HEIGHT, span) + 1e-8
+
+
+def normal_base_pending(board, heavy=HEAVY_COUNT):
+    """Derive the one-time preference from actual releases, including restored ones."""
+    if heavy_on_deck(board) < heavy:
+        return False
+    for p in board.placed:
+        if p.label == 'N' and p.placement.layer == 1:
+            x0, y0, x1, y1 = p.placement.box
+            if _broad_base(p.name, p.shape, min(x1-x0, y1-y0), p.height):
+                return False
+    return True
+
+
+def _base_candidate(item):
+    return item.label == 'N' and _broad_base(
+        item.name, item.shape, min(item.along_closing, item.along_other), item.height)
+
+
+def priority(obj, *, seek_base=False):
     """Order only this scan's parts, using their observed resting faces."""
     part = side_box.part_of(obj)
     span = min(part.length, part.width)
-    return (getattr(obj, 'shape', '') == side_box.HEX_SIDE, part.height > 1.5*span, -span, part.height)
+    return (seek_base and not _broad_base(obj.code, part.shape, span, part.height),
+            getattr(obj, 'shape', '') == side_box.HEX_SIDE, part.height > 1.5*span, -span, part.height)
 
 
 def centred(board, spot):
@@ -167,11 +196,30 @@ def heavy_on_deck(board):
     return sum(p.label == 'H' and p.placement.layer == 1 for p in board.placed)
 
 
+def normal_on_pallet(board):
+    return sum(p.label == 'N' for p in board.placed)
+
+
+def fragile_ready(board, heavy=HEAVY_COUNT):
+    """Only actual pallet placements unlock F, including after a restart."""
+    return heavy_on_deck(board) >= heavy and normal_on_pallet(board) >= NORMAL_COUNT
+
+
 def choose(board, item, skip=(), *, upper=False, preferred=None, heavy=HEAVY_COUNT):
-    """Finish the upper search for N before considering a free floor position."""
+    """Apply label order even on final transfers and alternate descent plans."""
+    if item.label == 'F' and not fragile_ready(board, heavy):
+        return None
     if item.label == 'N':
         if not board.placed and heavy:
             return None
+        if not upper and _base_candidate(item) and normal_base_pending(board, heavy):
+            # Limit both edge and grid searches without changing the live pallet.
+            deck = copy(board)
+            deck.max_layers = 1
+            spot = _choose(deck, item, skip, False, preferred)
+            if spot:
+                return spot
+            return _choose(board, item, skip, True, preferred)
         spot = _choose(board, item, skip, True, preferred)
         if spot or upper or heavy_on_deck(board) < heavy:
             return spot
@@ -209,9 +257,6 @@ def _choose(board, item, skip, upper, preferred):
 
 
 def should_wait(board, item, spot):
-    if item.label == 'F':
-        # Keep the support available for N until buffers fill or the final drain.
-        return True
     if item.label != 'N' or spot.layer == 1:
         return False
     # A much narrower part would make this support unusable for later
@@ -242,13 +287,15 @@ def route(board, item, find_buffer, heavy):
 def _options(board, items, heavy, final):
     """Choose the next legal repick from known poses. Replan after every actual release."""
     options = []
+    seek_base = normal_base_pending(board, heavy)
     for item in items:
         spot = choose(board, item, heavy=heavy)
         if not spot:
             continue
         if not final and should_wait(board, item, spot):
             continue
-        rank = (item.label not in ('H', '?'), item.label == 'F', -item.area, item.height)
+        new_base = seek_base and spot.layer == 1 and _base_candidate(item)
+        rank = (item.label not in ('H', '?'), item.label == 'F', not new_base, -item.area, item.height)
         options.append((rank, item, spot))
     return [(it, spot) for _, it, spot in sorted(options, key=lambda row: row[0])]
 

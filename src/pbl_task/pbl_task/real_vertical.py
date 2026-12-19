@@ -25,7 +25,7 @@ from pbl_interfaces.srv import VerifyTop
 from pbl_perception import side_box, side_hex
 from pbl_perception.cad import MIN_TOP_IOU
 from pbl_perception.close_top import (
-    H3_HEIGHT_TOLERANCE, H3_MIN_SECTION_POINTS, H3_SECTIONS,
+    FLAT_BAND, HEX_HEIGHT_TOLERANCE, HEX_MIN_SECTION_POINTS, HEX_SECTIONS,
     MAX_SHIFT as CLOSE_SHIFT, MAX_TURN as CLOSE_TURN,
 )
 from pbl_perception.catalog import CATALOG, HEIGHT_TOLERANCE, RESIDUAL_BOX, yaw_symmetry
@@ -349,7 +349,7 @@ def wrap(angle, period):
     return (angle+period/2) % period - period/2
 
 
-def close_match(scan, seen, entries, radius):
+def close_match(scan, seen, entries, radius, *, buffer=False):
     """Return the candidate index even on rejection, so the UI can show the evidence."""
     checks = [(i, entry['close']) for i, entry in enumerate(entries or ())
               if (entry.get('close') or {}).get('method') == 'top_iou']
@@ -378,31 +378,39 @@ def close_match(scan, seen, entries, radius):
         if shift > CLOSE_SHIFT+1e-6 or turn > CLOSE_TURN+1e-6:
             return i, (f'근접 정렬 이동 {shift*1000:.1f} mm · 회전 {math.degrees(turn):.1f}° · '
                        f'한도 {CLOSE_SHIFT*1000:.0f} mm · {math.degrees(CLOSE_TURN):.0f}° 초과')
-        if side_box.transverse_hex(obj.code, obj.shape) and getattr(scan, 'reason', '') != 'buffer_repick':
-            # Only an independently measured H3 plateau may replace scan Z.
+        if obj.shape == side_box.HEX_SIDE and not buffer and changed:
             # Bind the diagnostic to both poses and the planner's table frame.
-            measured = info.get('h3_height')
+            measured = info.get('hex_height')
             if not (isinstance(measured, dict) and info.get('aligned')
                     and all(isinstance(measured.get(k), (int, float)) for k in ('points', 'scan_z', 'top_z'))):
-                return i, 'H3 누움 근접 높이 확인 실패 · 인식 노드와 패널 버전을 확인하세요.'
-            if not (measured['points'] >= H3_SECTIONS * H3_MIN_SECTION_POINTS
+                return i, f'{obj.code} 누움 근접 높이 확인 실패 · 인식 노드와 패널 버전을 확인하세요.'
+            if not (measured['points'] >= HEX_SECTIONS * HEX_MIN_SECTION_POINTS
                     and abs(measured['scan_z'] - p.z) <= 1e-6
                     and abs(measured['top_z'] - q.z) <= 1e-6
                     and abs(q.z - pd.TABLE_Z - obj.height) <= 1e-6
-                    and abs(q.z - pd.TABLE_Z - side_box.part_of(obj).height) <= H3_HEIGHT_TOLERANCE):
-                return i, 'H3 누움 근접 높이 확인 실패 · 실측점 또는 스캔·근접 높이 불일치'
+                    and abs(q.z - pd.TABLE_Z - side_box.part_of(obj).height) <= HEX_HEIGHT_TOLERANCE):
+                return i, f'{obj.code} 누움 근접 높이 확인 실패 · 실측점 또는 스캔·근접 높이 불일치'
+            if 'slope_z' in measured or 'slope_points' in measured:
+                tops, counts = measured.get('slope_z'), measured.get('slope_points')
+                if not (isinstance(tops, list) and isinstance(counts, list) and len(tops) == len(counts) == 2
+                        and all(isinstance(z, (float, int)) and math.isfinite(z) for z in tops)
+                        and all(isinstance(n, int) and n >= 2*HEX_MIN_SECTION_POINTS for n in counts)
+                        and sum(counts) == measured['points'] and abs(tops[0]-tops[1]) <= FLAT_BAND
+                        and abs(sum(tops)/2-q.z) <= 1e-6):
+                    return i, f'{obj.code} 누움 양쪽 경사면 높이 확인 실패'
+        elif not abs(q.z-p.z) <= 1e-6:
+            return i, '근접 정렬이 스캔 윗면 높이를 바꿨습니다.'
+        if not buffer and side_box.transverse_hex(obj.code, obj.shape):
             width_info = info.get('h3_width') or {}
             widths = width_info.get('sections', [])
             offset = width_info.get('offset', math.inf)
             if not (isinstance(offset, (int, float)) and 0 <= offset
-                    and len(widths) == H3_SECTIONS and all(isinstance(w, (float, int))
+                    and len(widths) == HEX_SECTIONS and all(isinstance(w, (float, int))
                     and math.isfinite(w) for w in widths) and max(widths)-min(widths) <= .004
                     and abs(max(widths)-obj.width) <= 1e-6
                     and abs(obj.width-obj.grasp_width) <= .006001
                     and max(obj.width, obj.grasp_width) + 2*(pd.MIN_MARGIN + offset) <= ba_tip.MAX_OPENING):
                 return i, 'H3 누움 근접 폭 확인 실패 · 윤곽 또는 팁 개방 여유 부족'
-        elif not abs(q.z-p.z) <= 1e-6:
-            return i, '근접 정렬이 스캔 윗면 높이를 바꿨습니다.'
         return i, ''
     p = scan.pose.position
     distances = [math.hypot(o.pose.position.x-p.x, o.pose.position.y-p.y) for o in seen]
@@ -504,6 +512,14 @@ class H3Contact:
         return (not self.failure and self.count >= 3 and self.last - self.first >= 100_000_000
                 and 0 <= now_ns - self.last <= self.MAX_AGE_NS and self.in_range(gap)
                 and abs(gap - self.stroke) <= .0005)
+
+
+class CaptureInterrupted(Failure):
+    """The exposure lost its stationary interval after capture had started."""
+
+    def __init__(self, reference):
+        super().__init__('촬영 중 관절 이동 또는 피드백 중단 · 판정 폐기')
+        self.reference = reference
 
 
 class ArmStillness:
@@ -820,7 +836,39 @@ class RealVertical(RealPick):
         yield now
         self.check_feedback()
         if watch.anchor is not reference or not watch.ready(self.get_clock().now().nanoseconds):
-            raise Failure('촬영 중 관절 이동 또는 피드백 중단 · 판정 폐기')
+            raise CaptureInterrupted(reference)
+
+    def capture_with_retry(self, read, *, held=None, repeatable=True):
+        """Repeat only the exposure, never the approach or handling motion."""
+        try:
+            with self.stationary_capture() as since:
+                return read(since)
+        except CaptureInterrupted as error:
+            if not repeatable:
+                raise
+            reference = error.reference
+            message = f'{error} · 현재 자세 유지 · 1초 연속 정지 후 재촬영 1/1'
+            self.get_logger().warning(message)
+            self.status(message)
+
+        def check_source():
+            self.check_capture_pose(reference)
+            if held is not None:
+                self.check_held_gap(held.obj)
+                if self.attached() != {HELD}:
+                    raise Failure('재촬영 중 파지 물체 확인 실패')
+            elif self.attached() or self.opening < .090:
+                raise Failure('재촬영 중 빈 그리퍼 열림 확인 실패')
+
+        check_source()
+        # Require a full, new interval even if feedback recovered while
+        # inference was running. The second interruption must propagate.
+        self.stillness.anchor = None
+        with self.stationary_capture() as since:
+            check_source()
+            result = read(since)
+            check_source()
+        return result
 
     def begin_depth_capture(self, since):
         if not self.begin_capture.wait_for_service(timeout_sec=2.):
@@ -830,9 +878,14 @@ class RealVertical(RealPick):
             raise Failure('정지 이후 새 3D 촬영 시작 시각 확인 실패')
 
     def detect_here(self, *args, **kwargs):
-        with self.stationary_capture() as since:
+        def read(since):
             self.begin_depth_capture(since)
-            objects = super().detect_here(*args, **kwargs)
+            return since, super(RealVertical, self).detect_here(*args, **kwargs)
+
+        # A multi-view service commits an ordered stage before returning.
+        # Repeating it here would append a duplicate or lose the earlier views.
+        single = kwargs.get('close_client') is None or kwargs.get('close_request') is not None
+        since, objects = self.capture_with_retry(read, repeatable=single)
         header = self.objects.header
         stamp = Time.from_msg(header.stamp)
         if stamp <= since:
@@ -1014,20 +1067,16 @@ class RealVertical(RealPick):
             return None, LIFT_COLLISION_REASON
         return super().plan_grasp(obj, objects, minimum_tcp_z=self.grasp_minimum_z(obj))
 
-    def grasp_cost(self, joints):
-        """Prefer the closing whose J6 is nearest the cable centre.
-
-        Closing and closing+180 deg hold the same sides with J6 half a turn
-        apart. Chosen by joint motion from the close-view pose, a part turned
-        -90 deg there (H1 lying -> B2, 2026-12-19) left both about 90 deg away
-        and the J6 -177 deg one won: front90 entry then wound the wrist the
-        wrong way (J4 not monotonic; earlier a protective stop at J6 -158 deg).
-        Joint motion only breaks ties.
-        """
+    def grasp_cost(self, joints, *, start=None):
+        """Prefer short J6 travel from the actual scan or close-view pose."""
+        start = self.arm() if start is None else start
+        travel = abs(joints[5] - start[5])
         centre = getattr(self, 'cable_centre', None)
-        if centre is None:
-            return super().grasp_cost(joints)
-        return abs(joints[5] - centre[5]) + .01 * super().grasp_cost(joints)
+        if centre is None or getattr(self, 'buffer_source', None) is not None:
+            return travel
+        # Supply grips may still need front90. For nearly equal travel
+        # (e.g. 89.9 vs 90.1 deg), favour slack for the inspection turn.
+        return travel + .01 * abs(joints[5] - centre[5])
 
     def check_gap(self, expected, tolerance=pd.GAP_TOLERANCE):
         gap = self.settled_opening()
@@ -1116,6 +1165,12 @@ class RealVertical(RealPick):
         stroke = self.check_gap(gripper.gap_for_angle(grasp.open_angle), .002)
         if stroke - 2*ba_tip.LIP_INSET < max(ba_tip.approach_span(obj), obj.width) + 2*pd.MIN_MARGIN:
             raise Failure('insufficient measured B_A opening before descent')
+        if buffer_id is not None:
+            current, target = map(math.degrees, (self.arm()[5], grasp.above_joints[5]))
+            message = (f'{obj.code} 버퍼 파지 · 닫힘 방향 {math.degrees(grasp.yaw):+.1f}° · '
+                       f'J6 {current:+.1f}° → {target:+.1f}° · 예상 회전량 {abs(target-current):.1f}°')
+            self.status(message)
+            self.get_logger().info(message)
         self.move_to(grasp.above_joints, f'above {obj.code}')
         source = buffer_id or SUPPLY + str(self.source_index)
         self.apply_objects([CollisionObject(id=source, operation=CollisionObject.REMOVE)])

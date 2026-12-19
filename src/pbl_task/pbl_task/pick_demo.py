@@ -1322,21 +1322,34 @@ class PickDemo(Node):
         yaws, _, open_angle, tcp_z = self.finger_directions(obj, objects, minimum_tcp_z=minimum_tcp_z)
         centre = np.array([obj.pose.position.x, obj.pose.position.y])
         best, best_cost, reason = None, math.inf, FINGER_COLLISION_REASON
+        start = None
+        rejected_j6 = []
         for closing in yaws:
             above = tool_pose(*centre, tcp_z + APPROACH, closing)
             joints = self.solve_ik(above, avoid_collisions=True)
             if joints is None or self.solve_ik(tool_pose(*centre, tcp_z, closing), False, joints) is None:
                 reason = 'no IK solution above or at the object'
                 continue
-            cost = self.grasp_cost(joints)
+            if start is None:
+                start = self.arm()
+            # Endpoint distance is a lower bound on the full path's travel.
+            # Do not wrap the joint difference or skip check_arm_path at execution.
+            if getattr(self, 'check_cables', False):
+                travel = math.degrees(abs(joints[5] - start[5]))
+                if travel > self.cable_travel:
+                    rejected_j6.append(travel)
+                    continue
+            cost = self.grasp_cost(joints, start=start)
             if cost < best_cost:
                 best, best_cost = Grasp(obj, closing, open_angle, tcp_z, joints), cost
+        if best is None and rejected_j6:
+            reason = f'파지 접근 J6 최소 회전량 {min(rejected_j6):.1f}° > 한도 {self.cable_travel:g}°'
         # A rejected yaw must not mask a later failure to find a placement.
         return best, reason if best is None else ''
 
-    def grasp_cost(self, joints):
+    def grasp_cost(self, joints, *, start=None):
         """Choice between closing directions: the least joint motion from here."""
-        return float(np.abs(np.array(joints) - np.array(self.arm())).sum())
+        return float(np.abs(np.array(joints) - np.array(self.arm() if start is None else start)).sum())
 
     def choose(self, objects):
         reasons = []

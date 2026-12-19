@@ -435,6 +435,8 @@ class ObjectEstimator(Node):
                 registration_error = snapshot.get('registration_error', '')
                 if registration_error:
                     lines.append('3D 정합 보류 · '+registration_error+' · 원본 점군만 표시 · 파지 차단')
+                    if 'front_status' in snapshot:
+                        lines.append('3D '+snapshot['front_status'])
                 else:
                     shifts = snapshot['shifts_mm']
                     labels = {'left': '좌', 'right': '우', **{k: v.label for k, v in EXTRA.items()}}

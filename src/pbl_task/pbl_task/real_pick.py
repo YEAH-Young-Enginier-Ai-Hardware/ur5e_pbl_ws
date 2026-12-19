@@ -230,8 +230,8 @@ class RealPick(PickDemo):
         seen = self.observe_close(grasp)
         if any((entry.get('close') or {}).get('method') == 'top_iou'
                for entry in (getattr(self, 'close_entries', None) or ())):
-            # The close outline supplies XY and yaw. Only a depth-verified
-            # lying H3 may replace the scan's top Z and measured width.
+            # Keep scan Z for the same part. Only a new lying-prism
+            # identity can replace the original height and top Z.
             index = next(i for i, entry in enumerate(self.close_entries) if entry.get('close'))
             close, info = seen[index], self.close_entries[index]['close']
             target = obj
@@ -249,11 +249,15 @@ class RealPick(PickDemo):
                 target.accepted, target.reason = True, RECLASSIFIED_REASON
                 self.get_logger().warning(f"close top outline: {changed['scan']} -> {changed['close']}")
                 self.status(f"근접 윗면 형상으로 판정 변경 · {changed['scan']} → {changed['close']}")
-            if side_box.transverse_hex(close.code, close.shape):
-                if not (info.get('aligned') and info.get('h3_height') and info.get('h3_width')):
-                    raise Failure('H3 누움 근접 높이·폭 재검증 결과 없음')
+            if changed and close.shape == side_box.HEX_SIDE:
+                if not (info.get('aligned') and info.get('hex_height')):
+                    raise Failure(f'{close.code} 누움 근접 높이 재검증 결과 없음')
                 target.pose.position.z = close.pose.position.z
-                target.height, target.width = close.height, close.width
+                target.height = close.height
+            if side_box.transverse_hex(close.code, close.shape):
+                if not info.get('h3_width'):
+                    raise Failure('H3 누움 근접 폭 재검증 결과 없음')
+                target.width = close.width
             obstacles = [o for o, entry in zip(seen, self.close_entries, strict=True)
                          if not entry.get('close')]
             # The scan copy of the target must not remain as its own neighbour.

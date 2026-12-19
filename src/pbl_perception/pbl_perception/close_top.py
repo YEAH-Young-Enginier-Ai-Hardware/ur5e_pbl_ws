@@ -56,8 +56,8 @@ def _symmetry(reference):
     return yaw_symmetry(reference['code'])
 
 
-# The outline search keeps the scan's top Z. A reclassified lying H3
-# subsequently needs independent depth evidence at the same XY and yaw.
+# The outline search keeps the scan top Z. Only a new lying-prism
+# identity needs a separate height measurement.
 MAX_SHIFT = .010
 MAX_TURN = math.radians(10.)
 # Coarse search over the whole bound, then a fine search around the best.
@@ -73,10 +73,10 @@ SLOPED_BELOW = .75
 # Only for matching supply silhouettes. The buffer depth check and the
 # original 3D fit still use the catalog's tighter height tolerance.
 CANDIDATE_HEIGHT_TOLERANCE = .010
-# A reclassified H3 needs support along its whole top flat.
-H3_SECTIONS = 3
-H3_MIN_SECTION_POINTS = 50
-H3_HEIGHT_TOLERANCE = .010
+# Require measured support along the prism, including both ends.
+HEX_SECTIONS = 3
+HEX_MIN_SECTION_POINTS = 50
+HEX_HEIGHT_TOLERANCE = .010
 
 
 @lru_cache(maxsize=None)
@@ -364,43 +364,120 @@ def _verify_rgb(wrist, reference):
     return obj, face, model
 
 
-def _verify_h3_height(obj, wrist, xyz, valid, face, model, table_z):
-    """Measure the flat in world Z and the two longitudinal ridges at mid-height."""
+def _slope_center(obj, axis, nominal_top, scan_xy, face, camera):
+    """Refine only the transverse offset from RGB, independently of slope depths."""
+    # A low scan Z can bias the fitted centre by a few millimetres. At
+    # 60 degrees a 2 mm bias separates the two top estimates by 6.9 mm.
+    # Use the nominal projection only for centring, never as measured Z.
+    direction = np.array([-math.sin(axis), math.cos(axis)])
+    best, xy, mask = -1., None, None
+    for step in sorted(range(-6, 7), key=abs):  # ±3 mm, prefer smaller shifts on ties
+        candidate = obj.center[:2] + direction * (.0005 * step)
+        if np.linalg.norm(candidate - scan_xy) > MAX_SHIFT + 1e-9:
+            continue
+        ref = dict(code=obj.code, pose=obj.shape, center=[*candidate, nominal_top], yaw=obj.yaw)
+        pixels = _pixels(ref, camera, face.shape)
+        if pixels is None:
+            continue
+        model = _fill(pixels, face.shape)
+        score = np.count_nonzero(face & model) / np.count_nonzero(face | model)
+        if score > best:
+            best, xy, mask = score, candidate, model
+    if best < cad.MIN_TOP_IOU:
+        raise ValueError('경사면 중심 정렬 시 윤곽 겹침률 부족')
+    return xy, mask
+
+
+def _slope_top(points, center, axis, prism, ends):
+    """Infer world top Z from two independently observed upper slopes, in metres."""
+    along, across = ((points[:, :2] - center[:2]) @ cad.rotation(axis)).T
+    # For a regular hexagon the flat ends at one quarter of the full
+    # corner-to-corner width. The upper slopes descend by sqrt(3) * run.
+    half_flat = prism.length / 4
+    run = np.abs(across) - half_flat
+    interior = ((along >= ends[0]) & (along < ends[-1])
+                & (run > .15 * half_flat) & (run < .85 * half_flat))
+    z = points[:, 2]
+    projected = z + math.sqrt(3.) * run
+    tops, counts = [], []
+    for sign in (-1, 1):
+        side = interior & (sign * across > 0)
+        bands = []
+        for band in (side & (run < .5 * half_flat), side & (run >= .5 * half_flat)):
+            if (band.sum() < HEX_MIN_SECTION_POINTS
+                    or np.ptp(np.percentile(along[band], [5, 95])) < .2 * prism.height):
+                raise ValueError('양쪽 경사면의 상·하단 실측 범위 부족')
+            bands.append((np.median(run[band]), np.median(z[band])))
+        (x1, z1), (x2, z2) = bands
+        # Reject a flat patch, vertical wall or reversed slope.
+        drop = math.sqrt(3.) * (x2 - x1)
+        if x2 - x1 < .2 * half_flat or not .5 * drop <= z1 - z2 <= 1.5 * drop:
+            raise ValueError('육각기둥 경사 방향 또는 기울기 불일치')
+        top = float(np.median(projected[side]))
+        if np.mean(np.abs(projected[side] - top) <= FLAT_BAND) < .6:
+            raise ValueError('경사면 깊이 산포 과다')
+        tops.append(top)
+        counts.append(int(side.sum()))
+
+    # Equal weight cancels a small transverse alignment error even when
+    # the camera sees many more points on one face than on the other.
+    if abs(tops[0] - tops[1]) > FLAT_BAND:
+        raise ValueError(f'양쪽 경사면 높이 차이 {abs(tops[0]-tops[1])*1000:.1f} mm · 기준 {FLAT_BAND*1000:g} mm 초과')
+    top = sum(tops) / 2
+    for lo, hi in zip(ends[:-1], ends[1:]):
+        section = projected[interior & (along >= lo) & (along < hi)]
+        if len(section) < HEX_MIN_SECTION_POINTS or np.mean(np.abs(section - top) <= FLAT_BAND) < .5:
+            raise ValueError('경사면의 길이 방향 지지점 부족 또는 높이 불일치')
+    return top, dict(points=sum(counts), slope_z=tops, slope_points=counts)
+
+
+def _verify_hex_height(obj, wrist, xyz, valid, face, model, table_z, scan_xy):
+    """Measure a horizontal prism in its axial frame, independent of closing yaw."""
     camera = wrist.intrinsics, wrist.rotation, wrist.translation
+    prism = CATALOG[obj.code]
     part = side_box.posed(obj.code, obj.shape)
-    # For transverse H3, local X is the closing direction. The flat spans
-    # half the full width. Stay inside its edges and away from both end caps.
-    half = .15 * part.width
-    ends = np.linspace(-.4 * part.length, .4 * part.length, H3_SECTIONS + 1)
-    usable = valid & face & model & np.isfinite(xyz[..., 2])
+    axis = side_box.axis_yaw(obj.code, obj.shape, obj.yaw)
+    half = .15 * prism.length
+    ends = np.linspace(-.4 * prism.height, .4 * prism.height, HEX_SECTIONS + 1)
+    usable = valid & face & np.isfinite(xyz).all(axis=2)
     samples = []
+    coverage = []
 
     def reject(reason):
-        obj.ok, obj.reason = False, 'H3 누움 높이 재검증 실패 · ' + reason
+        obj.ok, obj.reason = False, f'{obj.code} 누움 높이 재검증 실패 · ' + reason
         return model
 
     for lo, hi in zip(ends[:-1], ends[1:]):
-        xy = np.array([[-half, lo], [half, lo], [half, hi], [-half, hi]])
-        corners = np.c_[xy @ cad.rotation(obj.yaw).T, np.zeros(4)] + obj.center
+        xy = np.array([[lo, -half], [lo, half], [hi, half], [hi, -half]])
+        corners = np.c_[xy @ cad.rotation(axis).T, np.zeros(4)] + obj.center
         strip = _fill(project(corners, *camera), face.shape)
-        z = xyz[usable & strip, 2]
-        if len(z) < max(H3_MIN_SECTION_POINTS, .5 * strip.sum()):
-            return reject('윗면 중앙 깊이 실측점 부족')
+        z = xyz[usable & model & strip, 2]
+        coverage.append(float(len(z) / max(1, strip.sum())))
         samples.append(z)
 
     # Do not select depths by their proximity to the catalog. A wrong object
     # or a tilted surface must not produce a plausible top from a few pixels.
-    top = float(np.median(np.concatenate(samples)))
-    if any(np.mean(np.abs(z - top) <= FLAT_BAND) < .5 for z in samples):
-        return reject('윗면 세 구간의 깊이 불일치')
+    obj.close['flat_coverage'] = coverage
+    center_xy = obj.center[:2]
+    if min(coverage) >= .5 and min(map(len, samples)) >= HEX_MIN_SECTION_POINTS:
+        top = float(np.median(np.concatenate(samples)))
+        if any(np.mean(np.abs(z - top) <= FLAT_BAND) < .5 for z in samples):
+            return reject('윗면 세 구간의 깊이 불일치')
+        evidence = dict(points=sum(map(len, samples)))
+    else:
+        try:
+            center_xy, mask = _slope_center(obj, axis, table_z + part.height, scan_xy, face, camera)
+            top, evidence = _slope_top(xyz[usable & mask], center_xy, axis, prism, ends)
+        except ValueError as exc:
+            return reject(f'윗면 깊이 부족 · {exc}')
     height = top - table_z
-    if not abs(height - part.height) <= H3_HEIGHT_TOLERANCE:
+    if not abs(height - part.height) <= HEX_HEIGHT_TOLERANCE:
         return reject(f'근접 실측 {height*1000:.1f} mm · 기준 {part.height*1000:.1f} '
-                      f'±{H3_HEIGHT_TOLERANCE*1000:g} mm')
+                      f'±{HEX_HEIGHT_TOLERANCE*1000:g} mm')
 
-    # Keep the same silhouette and alignment. Check its overlap again at
+    # Keep the same silhouette and yaw. Check the final overlap again at
     # the measured Z before publishing either the new pose or its dimensions.
-    center = np.array([*obj.center[:2], top])
+    center = np.array([*center_xy, top])
     ref = dict(code=obj.code, pose=obj.shape, center=center, yaw=obj.yaw)
     pixels = _pixels(ref, camera, face.shape)
     if pixels is None:
@@ -409,33 +486,41 @@ def _verify_h3_height(obj, wrist, xyz, valid, face, model, table_z):
     overlap = float(np.count_nonzero(face & corrected) / np.count_nonzero(face | corrected))
     if overlap < cad.MIN_TOP_IOU:
         return reject(f'근접 높이에서 겹침률 {overlap:.1%} · 기준 {cad.MIN_TOP_IOU:.0%} 미만')
-    # The outer edges are halfway down the prism. Measure the whole connected
-    # silhouette, never clipped to the CAD mask, in the closing frame.
-    v, u = np.nonzero(face)
-    ridge_z = top - height / 2
-    xy = back_project(np.c_[u, v], *camera, ridge_z)[:, :2]
-    across, along = ((xy - center[:2]) @ cad.rotation(obj.yaw)).T
-    spans, offsets = [], []
-    for lo, hi in zip(ends[:-1], ends[1:]):
-        section = across[(along >= lo) & (along < hi)]
-        if len(section) < H3_MIN_SECTION_POINTS:
-            return reject('양쪽 능선 실측점 부족')
-        left, right = np.percentile(section, [.5, 99.5])
-        if left >= 0 or right <= 0:
-            return reject('닫힘 축 양쪽 윤곽 부족')
-        spans.append(float(right - left))
-        offsets.append(float(abs(right + left) / 2))
-    if max(spans) - min(spans) > .004 or abs(max(spans) - part.grip) > .006:
-        return reject(f'닫힘 방향 실측 폭 불일치 {min(spans)*1000:.1f}~{max(spans)*1000:.1f} mm')
-    obj.close['h3_width'] = dict(sections=spans, offset=max(offsets))
-    obj.width = max(spans)
-    obj.close['h3_height'] = dict(scan_z=float(obj.center[2]), top_z=top, points=sum(map(len, samples)))
+    obj.close['hex_height'] = dict(scan_z=float(obj.center[2]), top_z=top, **evidence)
+    obj.close['shift_mm'] = float(np.linalg.norm(center_xy - scan_xy) * 1000)
     obj.close['top_iou'][obj.close['identity']] = overlap
     obj.center, obj.height, obj.match_error = center, height, 1. - overlap
     x, y, w, h = cv2.boundingRect((corrected | face).astype(np.uint8))
     obj.box = obj.roi = (x, y, x+w, y+h)
     obj.mask = face[y:y+h, x:x+w]
     return corrected
+
+
+def _h3_width(face, wrist, obj):
+    camera = wrist.intrinsics, wrist.rotation, wrist.translation
+    center, yaw = obj.center, obj.yaw
+    ridge_z = center[2] - obj.height / 2
+    span = .4 * CATALOG[obj.code].height
+    ends = np.linspace(-span, span, HEX_SECTIONS + 1)
+    grip = side_box.posed(obj.code, obj.shape).grip
+    # The outer edges are halfway down the prism. Measure the whole connected
+    # silhouette, never clipped to the CAD mask, in the closing frame.
+    v, u = np.nonzero(face)
+    xy = back_project(np.c_[u, v], *camera, ridge_z)[:, :2]
+    across, along = ((xy - center[:2]) @ cad.rotation(yaw)).T
+    spans, offsets = [], []
+    for lo, hi in zip(ends[:-1], ends[1:]):
+        section = across[(along >= lo) & (along < hi)]
+        if len(section) < HEX_MIN_SECTION_POINTS:
+            raise ValueError('양쪽 능선 실측점 부족')
+        left, right = np.percentile(section, [.5, 99.5])
+        if left >= 0 or right <= 0:
+            raise ValueError('닫힘 축 양쪽 윤곽 부족')
+        spans.append(float(right - left))
+        offsets.append(float(abs(right + left) / 2))
+    if max(spans) - min(spans) > .004 or abs(max(spans) - grip) > .006:
+        raise ValueError(f'닫힘 방향 실측 폭 불일치 {min(spans)*1000:.1f}~{max(spans)*1000:.1f} mm')
+    return dict(sections=spans, offset=max(offsets))
 
 
 def _clearance(xyz, valid, cloth, face, model, obj, params, workspace, debug):
@@ -526,8 +611,19 @@ def detect(
         wrist = copy(wrist)
         wrist.cloth = ~(valid & (xyz[..., 2] > params.table_z + .020))
     obj, face, model = _verify_rgb(wrist, reference)
-    if reference and not buffer and obj.ok and side_box.transverse_hex(obj.code, obj.shape):
-        model = _verify_h3_height(obj, wrist, xyz, valid, face, model, params.table_z)
+    if reference and not buffer and obj.ok and obj.shape == side_box.HEX_SIDE:
+        if obj.close.get('reclassified'):
+            model = _verify_hex_height(obj, wrist, xyz, valid, face, model, params.table_z, reference['center'][:2])
+        else:
+            obj.close['use_scan_height'] = True
+        if obj.ok and side_box.transverse_hex(obj.code, obj.shape):
+            try:
+                width = _h3_width(face, wrist, obj)
+            except ValueError as exc:
+                obj.ok, obj.reason = False, f'{obj.code} 누움 파지 폭 확인 실패 · {exc}'
+            else:
+                obj.close['h3_width'] = width
+                obj.width = max(width['sections'])
     if buffer:
         samples = xyz[valid & face & model, 2]
         if samples.size < max(50, int(model.sum() * .6)):

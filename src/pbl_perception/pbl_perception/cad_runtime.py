@@ -197,7 +197,7 @@ class CadRuntime:
                 try:
                     front, front_stamps = self.fixed_burst(stamps)
                 except (TransformException, ValueError, OSError, KeyError) as exc:
-                    debug['front_status'] = f'고정 제외 · {exc} · 손목 정합 유지'
+                    debug['front_status'] = f'고정 제외 · {exc}'
             def capture():
                 return self.sequence.capture(stage, wrist, stamps, stamp_ns,
                                              node.params, node.workspace, debug, diagnostic=True)

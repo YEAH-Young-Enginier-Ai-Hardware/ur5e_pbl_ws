@@ -34,6 +34,8 @@ def trial(seed, *, codes=None, verbose=False, deck_records=None, mixed_poses=Fal
 
     def place(board, item, spot):
         if board is deck:
+            if item.label == 'F':
+                assert sp.fragile_ready(deck, heavy)
             if item.label == 'N' and spot.layer == 1:
                 assert sum(p.label == 'H' and p.placement.layer == 1 for p in deck.placed) >= heavy
             x0, y0, x1, y1 = spot.box
@@ -69,11 +71,12 @@ def trial(seed, *, codes=None, verbose=False, deck_records=None, mixed_poses=Fal
             place(deck, item, spot)
 
     for i in range(0, len(order), BATCH_COUNT):
-        batch = [(code, face(code), label) for code, label in order[i:i+BATCH_COUNT]]
-        remaining = sorted(batch, key=lambda p: sp.priority(SimpleNamespace(code=p[0], shape=p[1])))
+        remaining = [(code, face(code), label) for code, label in order[i:i+BATCH_COUNT]]
         while remaining:
             previous = len(remaining)
-            for code, shape, label in remaining.copy():
+            seek_base = sp.normal_base_pending(deck, heavy)
+            for code, shape, label in sorted(remaining, key=lambda p: sp.priority(
+                    SimpleNamespace(code=p[0], shape=p[1]), seek_base=seek_base)):
                 g = grasps.get((code, shape))
                 if g is None:
                     if verbose:
@@ -88,6 +91,9 @@ def trial(seed, *, codes=None, verbose=False, deck_records=None, mixed_poses=Fal
                 if area != 'pallet':
                     waiting[item.name] = item
                 place(deck if area == 'pallet' else buf, item, spot)
+                break  # Rerank the remaining supply after each placement as in real_feed.
+            if remaining and len(remaining) < previous:
+                continue
             before = len(waiting)
             drain(len(node.saved) == len(order) or bool(remaining))
             if len(remaining) == previous and before == len(waiting):
