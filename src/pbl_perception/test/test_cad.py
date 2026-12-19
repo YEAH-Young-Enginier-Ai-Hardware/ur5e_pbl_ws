@@ -691,13 +691,37 @@ def test_close_top_turns_a_c1_scan_of_a_b2_on_its_end_into_that_box():
     assert obj.close['top_iou']['B2 누움'] - obj.close['top_iou']['C1'] >= cad.MIN_TOP_LEAD
 
 
-def test_close_top_verifies_a_lying_hexagon_and_its_axis():
-    """H1 on a flat face: the top view is a 70 x 60 rectangle, jaws along the axis."""
-    import math
-    from pbl_perception import side_box, side_hex
-    x, y, axis = .655, 0., .4
-    _, verts = cad.model('H1')
-    v = side_hex.from_stl('H1', verts.copy())/1000
+@pytest.mark.parametrize('height,included', [(.059, True), (.079, True), (.0589, False), (.0791, False)])
+def test_close_top_candidate_height_limit(height, included):
+    from pbl_perception import close_top
+    scan = dict(code='B6', height=height)
+    candidates = {close_top.identity(ref) for ref in close_top._candidates(scan)}
+    assert ('H3 누움' in candidates) == included
+
+
+def test_sloped_top_includes_all_prisms_even_for_an_upright_hex_scan():
+    from pbl_perception import close_top
+    scan = scan_reference('H3', .655, 0., .3)
+    candidates = close_top._candidates(scan, sloped=True)
+    assert [close_top.identity(ref) for ref in candidates] == ['H1 누움', 'H2 누움', 'H3 누움']
+
+
+def test_sloped_top_rejects_weak_prisms_even_if_box_outline_matches(monkeypatch):
+    from pbl_perception import close_top
+    view = close_top_view('B3')
+    scan = scan_reference('B3', .655, 0., .3)
+    monkeypatch.setattr(close_top, 'top_flatness', lambda wrist, face: .48)
+    monkeypatch.setattr(close_top, '_align', lambda ref, *args, **kwargs: (.749, 0., 0., 0.))
+    obj, _, _ = close_top._verify_rgb(view, scan)
+    assert obj.close['top_iou']['B3'] > cad.MIN_TOP_IOU
+    assert not obj.ok and 'reclassified' not in obj.close
+
+
+def lying_hex_view(code, x, y, axis):
+    """Render the horizontal prism independently from the planned closing direction."""
+    from pbl_perception import side_hex
+    _, verts = cad.model(code)
+    v = side_hex.from_stl(code, verts.copy())/1000
     v[:, :2] = v[:, :2] @ cad.rotation(axis).T
     v += [x, y, P.table_z]
     scene = o3d.t.geometry.RaycastingScene(nthreads=1)
@@ -710,16 +734,79 @@ def test_close_top_verifies_a_lying_hexagon_and_its_axis():
     z = scene.cast_rays(rays.astype('f'), nthreads=1)['t_hit'].numpy()
     view.depth = np.minimum(z, (P.table_z-t[2])/dirs[..., 2]).astype('f')
     view.cloth = view.depth > .335
-    part = side_box.posed('H1', side_box.HEX_SIDE)
-    reference = dict(code='H1', pose=side_box.HEX_SIDE, center=[x+.004, y, P.table_z+part.height],
-                     yaw=axis+math.radians(3), length=part.length, width=part.width, height=part.height)
+    return view
+
+
+@pytest.mark.parametrize('code,box_height', [('H1', None), ('H2', None), ('H3', None),
+                                            ('H3', .064), ('H3', .061), ('H3', .055)])
+def test_close_top_verifies_a_lying_hexagon_and_its_axis(code, box_height):
+    import math
+    from pbl_perception import side_box
+    x, y, axis = .655, 0., .4
+    view = lying_hex_view(code, x, y, axis)
+    part = side_box.posed(code, side_box.HEX_SIDE)
+    closing = axis + (math.pi/2 if code == 'H3' else 0.)
+    reference = dict(code=code, pose=side_box.HEX_SIDE, center=[x+.004, y, P.table_z+part.height],
+                     yaw=closing+math.radians(3), length=part.length, width=part.width, height=part.height)
+    if box_height is not None:
+        reference.update(code='B6', pose=side_box.WIDTH, height=box_height, length=.110, width=.060,
+                         center=[x+.004, y, P.table_z+box_height])
     obj, = cad.detect_cad(view, P, W, close=True, top_only=True, reference=reference)
     assert obj.ok, obj.reason
-    assert obj.shape == 'hex_side' and obj.close['identity'] == 'H1 누움' and obj.grip == pytest.approx(.070)
-    assert abs(wrap(obj.yaw-axis, math.pi)) < math.radians(1.5)
+    assert obj.shape == 'hex_side' and obj.close['identity'] == f'{code} 누움'
+    assert obj.grip == pytest.approx({'H1': .070, 'H2': .050, 'H3': .069*2/math.sqrt(3)}[code])
+    assert abs(wrap(obj.yaw-closing, math.pi)) < math.radians(1.5)
+    if box_height is not None:
+        assert obj.close['reclassified'] == {'scan': 'B6 누움', 'close': 'H3 누움'}
+    if code == 'H3':
+        box_height = box_height or part.height
+        assert obj.width == pytest.approx(part.width, abs=.002)
+        assert obj.width == max(obj.close['h3_width']['sections'])
+        assert obj.center[2] == pytest.approx(P.table_z + .069, abs=.0001)
+        assert obj.height == pytest.approx(.069, abs=.0001)
+        assert obj.close['h3_height']['scan_z'] == pytest.approx(P.table_z + box_height)
+        assert obj.close['h3_height']['top_z'] == pytest.approx(obj.center[2])
+        assert obj.close['h3_height']['points'] >= 150
+        assert 'H3 누움 높이 재검증' in cad.close_summary(obj)
+        assert reference['center'][2] == pytest.approx(P.table_z + box_height)
+    else:
+        assert 'h3_height' not in obj.close
+    assert {'H1 누움', 'H2 누움', 'H3 누움'} <= obj.close['top_iou'].keys()
+    summary = cad.close_summary(obj)
+    assert all(f"{c} {obj.close['top_iou'][c + ' 누움']:.1%}" in summary for c in ('H1', 'H2', 'H3'))
     assert np.hypot(*(obj.center[:2]-[x, y])) < .002
     # The outline alone matches a B3 top (72 x 58); the sloped top decides.
     assert obj.close['top_shape'] == 'sloped' and obj.close['top_flat'] < .75
+
+
+@pytest.mark.parametrize('condition', ['noise', 'missing', 'too_low', 'too_high', 'uneven'])
+def test_reclassified_h3_requires_measured_flat_top(condition):
+    from pbl_perception import side_box
+    view = lying_hex_view('H3', .655, 0., 0.)
+    scan = dict(code='B6', pose=side_box.WIDTH, center=[.655, 0., P.table_z+.055],
+                yaw=np.pi/2, length=.110, width=.060, height=.055)
+    xyz = view.points()
+    flat = (np.abs(xyz[..., 0]-.655) < .044) & (np.abs(xyz[..., 1]) < .018)
+    if condition == 'noise':
+        view.depth[flat] += np.random.default_rng(35).normal(.002, .001, flat.sum())
+        view.depth[flat & (np.indices(flat.shape)[0] % 19 == 0)] -= .025
+    elif condition == 'missing':
+        view.depth[flat & (xyz[..., 0] > .665)] = 0.
+    elif condition == 'uneven':
+        view.depth[flat & (xyz[..., 0] > .665)] -= .012
+    else:
+        view.depth[~view.cloth] += .014 if condition == 'too_low' else -.014
+    obj, = cad.detect_cad(view, P, W, close=True, top_only=True, reference=scan)
+    assert obj.close['reclassified']['close'] == 'H3 누움'
+    if condition == 'noise':
+        assert obj.ok, obj.reason
+        assert obj.height == pytest.approx(.067, abs=.0004)
+        msg = ObjectEstimator.to_message(obj)
+        assert msg.pose.position.z == pytest.approx(P.table_z + msg.height)
+    else:
+        assert not obj.ok and '높이 재검증 실패' in obj.reason
+        assert 'h3_height' not in obj.close
+        assert obj.center[2] == pytest.approx(scan['center'][2])
 
 
 def test_flat_box_top_is_never_taken_for_a_lying_hexagon():
@@ -755,3 +842,20 @@ def test_close_top_turns_a_lying_hexagon_scan_of_a_flat_b2_into_b2():
     assert obj.ok, obj.reason
     assert obj.code == 'B2' and obj.close['top_shape'] == 'flat'
     assert obj.close['reclassified']['scan'] == 'H1 누움'
+
+
+def test_buffer_repick_uses_actual_depth_on_non_green_table_and_requires_the_recorded_height():
+    reference = dict(scan_reference('B4', .655, 0., .3), buffer=True)
+    view = render([('B4', .655, 0., .3), ('C1', .655, .095, 0.)], wrist_z=.33)
+    # A buffer is outside the supply workspace, without a green backdrop.
+    view.cloth = np.zeros_like(view.depth, dtype=bool)
+    target, *neighbours = cad.detect_cad(view, P, Workspace(.2, .3, .4, .5), close=True,
+                                         top_only=True, reference=reference)
+    assert target.ok and target.code == 'B4'
+    assert abs(target.close['buffer_dz']) < .001 and neighbours
+    view.translation[2] += .012
+    with pytest.raises(ValueError, match='저장 높이 불일치'):
+        cad.detect_cad(view, P, W, close=True, top_only=True, reference=reference)
+    empty = render([], wrist_z=.33)
+    with pytest.raises(ValueError):
+        cad.detect_cad(empty, P, W, close=True, top_only=True, reference=reference)

@@ -1,6 +1,6 @@
-"""One operator command per real front90 pick, with a fresh scan each time."""
+"""Operator-gated real feed, with a fresh scan after each supply change."""
 import argparse
-from copy import deepcopy
+from copy import copy, deepcopy
 import math
 import os
 import select
@@ -18,7 +18,7 @@ from pbl_perception import side_box
 from pbl_perception.catalog import CATALOG, RESIDUAL_BOX
 from pbl_perception.fragments import FRAGMENT_REASONS
 
-from . import ba_tip, gripper, pick_demo as pd, real_vertical, wrist_scan
+from . import ba_tip, buffer_transfer, gripper, pick_demo as pd, real_vertical, series_packing, vertical_packing, wrist_scan
 from .labels import rotation_matrix
 from .pick_demo import Failure
 from .front_yolo import LABELS
@@ -29,13 +29,22 @@ from .real_vertical import ARM, SPEEDS, RealVertical
 BASES = ('C4', 'C3', 'B4', 'H1', 'B1')
 INSPECTION_MODES = ('yolo', 'photo')
 BATCH_COUNT = 4          # parts per multi-view batch (panel button)
+LABEL_TARGETS = {'H': series_packing.HEAVY_COUNT, 'F': 5, 'N': 12}
+SERIES_COUNT = sum(LABEL_TARGETS.values())
 IDENTITY_MATCH = .020    # m, vertical rescan to multi-view identity
+
+
+def series_batch(placed):
+    """Round and remaining supply, including saved parts in both buffers."""
+    rounds, partial = divmod(placed, BATCH_COUNT)
+    return rounds + 1, max(0, min(BATCH_COUNT - partial, SERIES_COUNT - placed))
 
 
 def task_args(options):
     joint, linear, inspection = SPEEDS[options.speed]
     # ROS parses unquoted '?' as YAML. Pass the literal unknown label.
-    params = dict(mode='load', cell_layout='vertical_x340', table_z=-.015, count=1, max_layers=2,
+    params = dict(mode='load', cell_layout='vertical_x340', table_z=-.015, count=1,
+                  max_layers=series_packing.UNLIMITED if getattr(options, 'panel', False) else 2,
                   execute=options.execute, inspection_pose='front90', inspect_views=1,
                   label="'?'", detector=options.detector, show_before_load=not options.detector, view_hold=.8,
                   front_yolo=not options.detector and getattr(options, 'inspection', 'yolo') == 'yolo',
@@ -90,9 +99,14 @@ def sticker_label(top, held):
 class RealFeed(RealVertical):
     MANUAL_FEED = True
     moving_cycle = False
+    series_active = False
+    buffer_source = None
+    buffer_target = None
 
     def __init__(self):
         super().__init__()
+        if self.SERIES_PANEL and self.pallet.max_layers == series_packing.UNLIMITED:
+            self.pallet.carry_support = series_packing.MIN_CARRY
         enabled = self.declare_parameter('front_yolo', not self.detector).value
         self.front_yolo = None
         if enabled:
@@ -171,7 +185,7 @@ class RealFeed(RealVertical):
                 if self.opening < .090:
                     raise Failure(f'{name} · 그리퍼 열림 확인 실패')
             else:
-                self.check_gap(self.expected_gap(obj))
+                self.check_held_gap(obj)
             attached = set() if top else {real_vertical.HELD}
             if self.attached() != attached or not np.allclose(self.arm(), expected, atol=.005, rtol=0.):
                 raise Failure(f'{name} · 파지 물체 또는 관절 위치 불일치')
@@ -241,6 +255,8 @@ class RealFeed(RealVertical):
                         self.status('윗면 재검사 · ' + self.front_yolo.report)
                     else:
                         label = self.front_yolo.decide(held_grasp)
+                        self.front_retry_missed = (label == '?' and
+                            getattr(self.front_yolo, 'valid_inspection', False) is True)
                         self.status(self.front_yolo.report.replace('정면 YOLO', f'{name} YOLO', 1))
                 except (ValueError, RuntimeError) as error:
                     self.get_logger().warning(f'{name} YOLO 판정 실패: {error}')
@@ -282,6 +298,73 @@ class RealFeed(RealVertical):
         result, reason = self.plan_grasp(turned, others)
         return (result, '') if result else (None, reason)
 
+    def finger_directions(self, obj, objects, *, minimum_tcp_z=-math.inf):
+        angles, count, opening, tcp = super().finger_directions(
+            obj, objects, minimum_tcp_z=minimum_tcp_z)
+        old = getattr(self, '_previous_closing', None)
+        if old is not None:
+            # A half turn covers the same faces. Keep only other valid axes.
+            angles = [a for a in angles if abs(math.remainder(a-old, math.pi)) >= math.pi/4]
+        return angles, count, opening, tcp
+
+    def resolve_unknown(self, grasp, label, objects):
+        """One return to the source and one new grip after two valid front misses."""
+        missed = getattr(self, 'front_retry_missed', False)
+        self.front_retry_missed = False
+        if (label != '?' or not missed or getattr(self, 'label_view', None) != 'front'
+                or not self.front_yolo or not self.refine or self.inspection_pose != 'front90'):
+            return grasp, label
+        obj = grasp.obj
+        part = side_box.part_of(obj)
+        if (obj.shape == side_box.HEX_SIDE or
+                (part.shape == 'box' and max(obj.length, part.length) + 2*pd.MIN_MARGIN > ba_tip.MAX_OPENING)):
+            self.status(f'{obj.code} · 다른 파지축의 접촉면 또는 개방 여유 부족 · 재파지 생략')
+            return grasp, label
+        if '3D cad_wrist' not in self.detection_report.splitlines():
+            return grasp, label
+
+        # inspect_held has returned from front90. Release before moving the
+        # empty camera to re-localise the part. No packing record is written.
+        self.status(f'{obj.code} 정면 근접 미확인 · 공급 위치 복귀 후 다른 방향으로 재파지')
+        self.deliver(grasp)
+        self.require_empty()
+        seen = super().observe_close(grasp)
+        idx = next(i for i, entry in enumerate(self.close_entries) if entry.get('close'))
+        fresh = seen[idx]
+        if (self.close_entries[idx]['close'].get('reclassified')
+                or (fresh.code, fresh.shape) != (obj.code, obj.shape)):
+            raise Failure('재파지 전 물체 또는 자세 변경 · 공급 영역 재촬영 필요')
+        target = deepcopy(obj)
+        target.pose = deepcopy(fresh.pose)
+        nearby = list(objects)
+        nearby[self.source_index] = target
+        nearby.extend(other for i, other in enumerate(seen) if i != idx)
+        self.apply_objects([real_vertical.supply_object(self.source_index, target)])
+        self._previous_closing = grasp.yaw
+        try:
+            if part.shape == 'box':
+                other, reason = self.turned_grasp(SimpleNamespace(obj=target), nearby)
+            else:
+                other, reason = self.plan_grasp(target, nearby)
+        finally:
+            self._previous_closing = None
+        if not other:
+            raise Failure(f'{obj.code} 다른 파지 방향 불가 · {reason} · 공급 위치에 반환됨')
+        if not self.has_destination(other, '?') or not self.front_ready():
+            raise Failure('재파지 전 적재 위치 또는 정면 영상 확인 실패 · 공급 위치에 반환됨')
+        self.inspection_plan(other)
+        self.check_closed_grasp(other)
+        self.status(f'{obj.code} 재파지 1회 · 닫힘 방향 {math.degrees(grasp.yaw):+.1f}° → '
+                    f'{math.degrees(other.yaw):+.1f}°')
+        self.inspection_file = None
+        self.pick(other)
+        result = self.inspect_held(other)
+        self.front_retry_missed = False
+        if not self.presentation_ok:
+            self.deliver(other)
+            raise Failure('재파지 후 정면 영상 확인 실패 · 공급 위치에 반환됨')
+        return other, self.feed_label(other.obj, result)
+
     def top_decision(self):
         """None routes to the fixed camera. An unresolved wrist retry stays '?'."""
         top = getattr(self, 'top_label', None)
@@ -308,6 +391,7 @@ class RealFeed(RealVertical):
         return sticker_label(self.prelabel(obj), held) if self.detector else '?'
 
     def look_at_held(self, grasp):
+        self.front_retry_missed = False
         with self.stationary_capture() as since:
             if self.front_yolo is None:
                 return super().look_at_held(grasp)
@@ -328,7 +412,12 @@ class RealFeed(RealVertical):
                 front.stop()
         # A valid '?' includes zero detections. Stop the initial stream before
         # moving so the retry can only vote on new frames at the closer pose.
-        return self.closer_read(grasp) if label == '?' else label
+        if label != '?':
+            return label
+        valid = getattr(self.front_yolo, 'valid_inspection', False) is True
+        result = self.closer_read(grasp)
+        self.front_retry_missed = valid and self.front_retry_missed
+        return result
 
     def observe_close(self, grasp):
         self.top_label = None
@@ -377,32 +466,114 @@ class RealFeed(RealVertical):
         finally:
             self.moving_cycle = False
 
+    def nominal_grasps(self):
+        """Capacity estimates only. Actual parts still require a fresh grasp plan."""
+        for code, upright in CATALOG.items():
+            poses = side_box.poses(code) if upright.shape == 'box' else (
+                (side_box.HEX_SIDE,) if upright.shape == 'hex' else ())
+            for shape in (upright.shape, *poses):
+                obj = SimpleNamespace(code=code, shape=shape)
+                part = side_box.part_of(obj)
+                span = part.length if part.shape == 'hex' else part.grip
+                if span + 2*pd.MIN_MARGIN > ba_tip.MAX_OPENING:
+                    continue
+                z = self.grasp_tcp_z(code, pd.TABLE_Z + part.height, part.grip, part=part)
+                yield SimpleNamespace(obj=obj, open_angle=gripper.OPEN_ANGLE, tcp_z=z)
+
     def deck_available(self):
-        """Stop only if no catalog footprint fits the current first layer."""
-        for code, part in CATALOG.items():
-            z = self.grasp_tcp_z(code, pd.TABLE_Z + part.height, part.grip)
-            example = SimpleNamespace(obj=SimpleNamespace(code=code), open_angle=gripper.OPEN_ANGLE,
-                                      tcp_z=z)
-            if self.placement(self.item(example, '?')) is not None:
-                return True
-        return False
+        return any(self.placement(self.item(g, '?')) is not None for g in self.nominal_grasps())
+
+    def batch_available(self):
+        """When the deck is full, a batch may still use buffers and a supported second layer."""
+        return any(self.spot(g, 'N', '?') or self.wrist_only_slot(g) for g in self.nominal_grasps())
+
+    def series_available(self):
+        # Compact floor sites can still accept H when N is restricted to upper layers.
+        labels = ('?', 'N') if self.front_yolo else ('?',)
+        return any(series_packing.choose(self.pallet, self.item(g, label))
+                   for g in self.nominal_grasps() for label in labels)
+
+    @property
+    def using_series_packing(self):
+        return self.series_active and self.pallet.max_layers == series_packing.UNLIMITED
+
+    def placement(self, item, skip=()):
+        if self.using_series_packing:
+            return series_packing.choose(self.pallet, item, skip, preferred=self.buffer_target)
+        if self.pallet.max_layers == series_packing.UNLIMITED and not self.drop_region:
+            # A panel may restore a tall stack before a single pick.
+            # Keep the two-layer limit on non-series buttons.
+            board = copy(self.pallet)
+            board.max_layers = 2
+            return vertical_packing.choose(
+                board, item, skip, deck_first=not (self.use_buffers and item.label in ('N', 'F')))
+        return super().placement(item, skip)
+
+    def destination_option(self, grasp, label):
+        if self.using_series_packing:
+            return series_packing.route(self.pallet, self.item(grasp, label),
+                                        lambda area: self.spot(grasp, area, label), LABEL_TARGETS['H'])
+        return super().destination_option(grasp, label)
+
+    def finish_buffers(self, progress):
+        """Operator-requested buffer retries start with a fresh survey of the supply area."""
+        if not self.enabled or self.moving_cycle or not self.series_active:
+            raise Failure('버퍼 이송은 전체 적재 대기 중에만 가능합니다.')
+        self.check_drivers()
+        self.check_layout()
+        self.pause(.3)
+        self.require_scan()
+        self.sync_supply(self.capture_at_rest())
+        self.require_scan()
+        return buffer_transfer.drain(self, LABEL_TARGETS['H'], progress, final=True)
+
+    def wrist_only_slot(self, grasp):
+        """Space requiring a confirmed label before lifting, never an assumed N or F."""
+        return bool(getattr(self, 'front_yolo', None) and (
+            self.spot(grasp, 'F', 'F') or self.placement(self.item(grasp, 'N'))))
+
+    def has_destination(self, grasp, label):
+        if not self.use_buffers or not getattr(self, 'front_yolo', None):
+            return super().has_destination(grasp, label)
+        top = self.top_decision()
+        ready = super().has_destination(grasp, top or '?')
+        if not self.using_series_packing or top not in (None, 'N'):
+            return ready
+        heavy = series_packing.heavy_on_deck(self.pallet)
+        if heavy >= LABEL_TARGETS['H']:
+            return ready
+        if top is None:
+            # A free deck covers '?' but the fixed camera may still read N.
+            if not ready or self.destination_option(grasp, 'N')[1] is not None:
+                return ready
+            self.report_placement(grasp, None)
+            ready = False
+        if not ready:
+            self.status(f"1층 H {heavy}/{LABEL_TARGETS['H']} · N 상층과 두 버퍼에 자리 없음 · 파지 보류")
+        return ready
 
     def report_skip(self, obj, reason, objects):
         self.get_logger().warning(f'{obj.code} skipped: {reason}')
 
-    def select_part(self, objects, *, preview=False):
+    def select_part(self, objects, *, preview=False, deferred=()):
         def priority(obj):
             label = self.prelabel(obj) if self.detector else '?'
+            if self.use_buffers:
+                return (label != 'H', label == 'F', *series_packing.priority(obj))
             return (label != 'H', label == 'F', obj.code not in BASES, -obj.height)
 
         for obj in sorted((o for o in objects if o.accepted and o.code in CATALOG), key=priority):
+            p = obj.pose.position
+            if any(math.hypot(p.x-x, p.y-y) <= IDENTITY_MATCH for x, y in deferred):
+                continue  # Still in the collision scene, but already checked in this batch.
             grasp, reason = self.plan_grasp(obj, objects)
             if not grasp:
                 self.report_skip(obj, reason, objects)
                 continue
-            spot = self.placement(self.item(grasp, '?'))
-            if spot is None and not self.has_destination(grasp, '?'):
-                self.report_skip(obj, 'no free deck position', objects)
+            area, spot = self.destination_option(grasp, '?')
+            if spot is None and not (self.use_buffers and self.wrist_only_slot(grasp)):
+                self.report_skip(obj, '팔레트·버퍼 빈자리 부족' if self.use_buffers else
+                                 'no free deck position', objects)
                 continue
             try:
                 self.check_closed_grasp(grasp)
@@ -411,9 +582,9 @@ class RealFeed(RealVertical):
             except Failure as error:
                 self.report_skip(obj, str(error), objects)
                 continue
-            p = obj.pose.position
-            where = f'candidate deck ({spot.x:.3f}, {spot.y:.3f})' if spot else 'deck full, N buffer'
+            where = f'candidate {area} ({spot.x:.3f}, {spot.y:.3f})' if spot else 'requires wrist label'
             self.get_logger().info(f'{obj.code} supply ({p.x:.3f}, {p.y:.3f}), {where} m')
+            self.report_placement(grasp, spot, area=None if area == 'pallet' else area)
             return grasp
         return None
 
@@ -447,7 +618,8 @@ class RealFeed(RealVertical):
     def item(self, grasp, label):
         # Unique names across the pallet and both buffers.
         it = super().item(grasp, label)
-        it.name = f'{grasp.obj.code}#{len(getattr(self, "saved", ())) + 1}'
+        it.name = (self.buffer_source['name'] if self.buffer_source else
+                   f'{grasp.obj.code}#{len(getattr(self, "saved", ())) + 1}')
         return it
 
     def feed_batch(self, count=BATCH_COUNT, progress=None):
@@ -455,11 +627,22 @@ class RealFeed(RealVertical):
 
         Before every later part a single 585 mm vertical capture updates the
         positions. Identities come from the multi-view result (with_identities).
-        Each part is verified close, picked, inspected and placed: F into the
-        F buffer, others on the pallet (two layers), the N buffer if the pallet
-        has no position. Returns the number of parts placed.
+        Series runs also move buffered items onto the pallet. Only new
+        supply picks count towards this round.
         """
+        if not 1 <= count <= BATCH_COUNT:
+            raise ValueError('한 번에 최대 4개까지 처리합니다.')
+        if self.using_series_packing:
+            # Detect a stale perception launch before the first scan motion.
+            with self.close_detector(buffer=True):
+                pass
+        if self.pallet.check() or self.buffers.check():
+            raise Failure('팔레트 또는 버퍼 적재 기록 오류 · 다각도 촬영 중단')
         progress = progress or (lambda text: None)
+        if self.using_series_packing:
+            heavy = series_packing.heavy_on_deck(self.pallet)
+            rule = 'N 상층 또는 버퍼만 허용' if heavy < LABEL_TARGETS['H'] else 'N 상층 우선 · 1층 허용'
+            progress(f"팔레트 1층 H {heavy}/{LABEL_TARGETS['H']} · {rule}")
         self.check_drivers()
         self.check_layout()
         self.pause(.3)
@@ -475,30 +658,43 @@ class RealFeed(RealVertical):
         origin = {id(o): i for i, o in enumerate(identities)}
         objects = [*objects, *getattr(self, 'multiview_context', ())]
         done = 0
+        deferred = []
         self.use_buffers = True
         try:
-            while done < count:
+            while done + len(deferred) < count:
                 self.wait_for_front()
                 self.require_scan()
-                if done:
+                if done or deferred:
                     objects, origin = self.with_identities(self.capture_at_rest(), known)
                 self.relax(objects)
                 self.sync_supply(objects)
-                grasp = self.select_part(objects)
+                grasp = self.select_part(objects, deferred=deferred) if deferred else self.select_part(objects)
                 if grasp is None:
                     progress(f'연속 적재 · 남은 파지 후보 없음 · {done}/{count}개 처리')
                     break
                 previous = len(self.saved)
+                skipped = False
                 self.moving_cycle = True
                 try:
-                    self.cycle(objects, grasp)
+                    try:
+                        self.cycle(objects, grasp)
+                    except real_vertical.NoSlotBeforePick as error:
+                        # Only a destination veto, before any grip, permits this return.
+                        self.require_empty()
+                        p = grasp.obj.pose.position
+                        deferred.append((p.x, p.y))
+                        progress(f'{error} · 파지 생략 · 빈 그리퍼로 수직 복귀')
+                        skipped = True
                     self.go_to_scan()
                 finally:
                     self.moving_cycle = False
                 self.pause(.3)
                 self.require_scan()
-                if len(self.saved) != previous + 1 or self.pallet.check():
+                expected = previous if skipped else previous + 1
+                if len(self.saved) != expected or self.pallet.check() or self.buffers.check():
                     raise Failure('check pallet after unexpected placement state')
+                if skipped:
+                    continue
                 done += 1
                 # The picked part has left the supply: retire its identity.
                 index = origin.get(id(objects[self.source_index]))
@@ -508,6 +704,9 @@ class RealFeed(RealVertical):
                 where = {'F': 'F 버퍼', 'N': 'N 버퍼'}.get(last.get('area'),
                                                          f"팔레트 {last['placement']['layer']}층")
                 progress(f"연속 적재 {done}/{count} · {last['name']} ({last['label']}) → {where}")
+            if self.using_series_packing:
+                buffer_transfer.drain(self, LABEL_TARGETS['H'], progress,
+                                      final=len(self.saved) >= SERIES_COUNT or done < count)
         finally:
             self.use_buffers = False
             self.destination = 'pallet'

@@ -29,7 +29,7 @@ from pbl_perception import side_box
 from pbl_perception.catalog import CATALOG
 from pbl_perception.object_node import colour_bgr, depth_metres
 
-from .labels import MIN_SIDE, depth_matches_edges, held_box, rotation_matrix, standing_box
+from .labels import MARGIN, MIN_SIDE, depth_matches_edges, held_box, rotation_matrix, standing_box
 from . import pick_demo as pd
 
 RELEASE = 'sticker_hfn_release'
@@ -51,6 +51,9 @@ WAIT = 2.
 # front90 stop (172 px at ~0.28 m), above the 52 mm limit kept for the old
 # 35 mm design in labels.py. A box must still lie on the held part in depth.
 MAX_SIDE = .065
+# Only for a second check of front boxes rejected by the centre or edge test.
+RECHECK_SCORE = .80
+MAX_CENTRE_OVERRUN = .006  # m beyond the usual association margin, tangential to a face
 REASONS = {'image': '화면 경계', 'depth': '깊이 없음', 'size': '크기', 'outside': '물체 밖', 'occluded': '가림'}
 
 
@@ -72,19 +75,51 @@ def load_release(archive, folder):
     return inference.Detector(weights, device=0 if torch.cuda.is_available() else 'cpu')
 
 
+def _on_visible_face(patch, left, top, intrinsics, rotation, translation, held, point):
+    """Check the inner half of a front detection against a single camera-facing plane.
+
+    A loose box can extend onto the gripper. Use each pixel's measured depth
+    so that a sloping face is not flattened to the centre's median depth.
+    """
+    centre = held.axes @ (point - held.centre)
+    if np.any(np.abs(centre) > held.half + MARGIN + MAX_CENTRE_OVERRUN):
+        return False
+    rows, cols = np.nonzero(np.isfinite(patch) & (patch > 0))
+    if len(rows) < max(25, .50 * patch.size):
+        return False
+    fx, fy, cx, cy = intrinsics
+    z = patch[rows, cols]
+    camera = np.column_stack(((cols + left - cx) * z / fx, (rows + top - cy) * z / fy, z))
+    eye = held.axes @ (translation - held.centre)
+    local = camera @ (held.axes @ rotation).T + eye
+    inside = np.all(np.abs(local) <= held.half + MARGIN, axis=1)
+    quadrants = 2 * (rows >= patch.shape[0] // 2) + (cols >= patch.shape[1] // 2)
+    for axis in np.flatnonzero(np.abs(eye) > held.half):
+        plane = np.copysign(held.half[axis], eye[axis])
+        if abs(centre[axis] - plane) > MARGIN:
+            continue
+        surface = np.abs(local[:, axis] - plane) <= MARGIN
+        # Demand support across the sticker, including substantial overlap
+        # with the original volume even when its centre just missed.
+        if (surface.mean() >= .85 and np.count_nonzero(surface & inside) >= .30 * patch.size
+                and np.min(np.bincount(quadrants[surface], minlength=4)) >= .05 * patch.size):
+            return True
+    return False
+
+
 def held_detections(boxes, depth, intrinsics, rotation, translation, held, reasons=None, *, occlusion=True):
     """Associate image boxes with one part using aligned depth and world TF.
 
     reasons, a Counter, collects why the other boxes were dropped (keys of REASONS).
-    occlusion: drop a box whose whole edge lies far behind its centre (a
-    foreground part in front of a sticker, front90 only). Looking down on a
-    small top, a sticker box reaches past the face onto the floor instead.
+    Only front90 checks occlusion and can recover an edge/centre rejection
+    using measured support across the interior. Wrist association is unchanged.
     """
     fx, fy, cx, cy = intrinsics[0], intrinsics[4], intrinsics[2], intrinsics[5]
     depth_mm = depth*1000
     reasons = Counter() if reasons is None else reasons
     selected = []
     for box in boxes:
+        box.pop('recovered', None)
         x0, y0, x1, y1 = box['xyxy']
         if not (0 <= x0 < x1 < depth.shape[1] and 0 <= y0 < y1 < depth.shape[0]):
             box['drop'] = 'image'
@@ -92,7 +127,8 @@ def held_detections(boxes, depth, intrinsics, rotation, translation, held, reaso
             continue
         u, v = (x0+x1)/2, (y0+y1)/2
         half_u, half_v = max((x1-x0)/4, 1.), max((y1-y0)/4, 1.)
-        patch = depth[int(v-half_v):int(v+half_v)+1, int(u-half_u):int(u+half_u)+1]
+        left, top = int(u-half_u), int(v-half_v)
+        patch = depth[top:int(v+half_v)+1, left:int(u+half_u)+1]
         valid = patch[patch > 0]
         if valid.size:
             z = float(np.median(valid))
@@ -109,16 +145,26 @@ def held_detections(boxes, depth, intrinsics, rotation, translation, held, reaso
             reasons['size'] += 1
             continue
         point = translation + rotation @ np.array([(u-cx)*z/fx, (v-cy)*z/fy, z])
-        if not held.contains(point):
-            box['drop'] = 'outside'
-            reasons['outside'] += 1
-            continue
         bbox = SimpleNamespace(center=SimpleNamespace(position=SimpleNamespace(x=u, y=v)),
                                size_x=x1-x0, size_y=y1-y0)
-        if occlusion and valid.size and not depth_matches_edges(depth_mm, bbox, z):
-            box['drop'] = 'occluded'
-            reasons['occluded'] += 1
-            continue
+        rejected = ''
+        if not held.contains(point):
+            rejected = 'outside'
+        elif occlusion and valid.size and not depth_matches_edges(depth_mm, bbox, z):
+            rejected = 'occluded'
+        if rejected:
+            # The outer edge may be background, but a whole edge still far
+            # behind the centre after trimming 20% per side is an occlusion.
+            bbox.size_x *= .60
+            bbox.size_y *= .60
+            if (occlusion and valid.size and box.get('score', 0.) >= RECHECK_SCORE
+                    and depth_matches_edges(depth_mm, bbox, z)
+                    and _on_visible_face(patch, left, top, (fx, fy, cx, cy), rotation, translation, held, point)):
+                box['recovered'] = rejected
+            else:
+                box['drop'] = rejected
+                reasons[rejected] += 1
+                continue
         box['drop'] = ''
         selected.append(box)
     return selected
@@ -294,6 +340,7 @@ class FrontYolo:
         return label
 
     def _read(self, name, volume, title, frames, preview):
+        self.valid_inspection = False
         if len(frames) < MIN_VOTES:
             if frames:
                 self.evidence = (frames[-1][1], [])
@@ -322,7 +369,10 @@ class FrontYolo:
             if selected or self.evidence is None or not any(not b.get('drop', '') for b in self.evidence[1]):
                 self.evidence = (colour, boxes)
             self.node.pause(.01)
+        self.valid_inspection = len(frames) - tf_errors >= MIN_VOTES
         label, reason = vote(per_frame)
+        if name == 'front' and raw and not any(per_frame) and reasons:
+            reason = '검출 후보 모두 필터 탈락'
         label = self._finish(title, label, reason, len(frames), raw, per_frame, reasons, tf_errors)
         return label, 'TF 확인 실패' if tf_errors == len(frames) else reason
 
@@ -334,6 +384,9 @@ class FrontYolo:
         votes = Counter(f[0]['code'] for f in per_frame if len(f) == 1)
         parts = [f'프레임 {frames}장', f'원본 검출 {raw}개',
                  f'물체 연관 1개 {single}장' + (f' · 2개 이상 {many}장' if many else '')]
+        recovered = Counter(b['recovered'] for frame in per_frame for b in frame if b.get('recovered'))
+        if recovered:
+            parts.append('표면 재확인 통과 ' + ' / '.join(f'{REASONS[k]} {v}' for k, v in recovered.most_common()))
         if reasons:
             parts.append('탈락 ' + ' / '.join(f'{REASONS[k]} {v}' for k, v in reasons.most_common()))
         if tf_errors:
@@ -344,6 +397,7 @@ class FrontYolo:
         self.report = f'{title} · {result}' + (f' · {reason}' if reason else '') + ' | ' + ' · '.join(parts)
         # OpenCV text has no Hangul. The image banner uses English.
         why = {'프레임 부족': 'too few frames', '물체 위 스티커 없음': 'no sticker on the part',
+               '검출 후보 모두 필터 탈락': 'all boxes filtered out',
                '복수 후보만 검출': 'multiple candidates only',
                '유효 프레임 부족': 'too few single-box frames', '투표 불일치': 'votes disagree',
                '알 수 없는 클래스': 'unknown class'}

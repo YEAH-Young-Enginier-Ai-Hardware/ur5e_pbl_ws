@@ -1,0 +1,303 @@
+"""Single-pallet competition placements. Lengths and world coordinates are in metres."""
+from copy import copy
+import math
+
+from pbl_perception import side_box
+from pbl_perception.catalog import CATALOG
+
+from . import vertical_packing as vp
+from .packing import Placement
+
+UNLIMITED = 0  # Pallet uses zero to omit the layer-count filter.
+HEAVY_COUNT = 5
+MARGIN = .005
+GAP = .007
+MIN_CARRY = .82
+TALL_CARRY = .85
+MIN_AREA_USE = .75  # prefer to save a broad support if a buffer is free
+MIN_HEIGHT = min(min(p.length, p.width, p.height) for p in CATALOG.values())
+
+
+def priority(obj):
+    """Order only this scan's parts, using their observed resting faces."""
+    part = side_box.part_of(obj)
+    span = min(part.length, part.width)
+    return (getattr(obj, 'shape', '') == side_box.HEX_SIDE, part.height > 1.5*span, -span, part.height)
+
+
+def centred(board, spot):
+    """Keep the load axis over every joint in a tall stack, even after a small placement error."""
+    if spot.layer < 3:
+        return True
+    by_name = {p.name: p for p in board.placed}
+    current = spot
+    while current.layer > 1:
+        if len(current.on) != 1:
+            return False
+        parent = by_name[current.on[0]]
+        q = parent.placement
+        if (q.layer != current.layer-1 or parent.label not in ('N', 'H')
+                or q.support < max(MIN_CARRY, board.carry_support)):
+            return False
+        if math.hypot(spot.x-q.x, spot.y-q.y) > .006:
+            return False
+        current = q
+    return True
+
+
+def _finger_space(board, item, spot):
+    """Check exact neighbour bounds as well as the normal height grid.
+
+    A position between grid lines can shift the edge of a recorded part by
+    half a cell. Keep the full finger clearance on both axes at that edge.
+    """
+    tcp = spot.base + item.tcp_above_bottom + .003
+    for part in board.placed:
+        q = part.placement
+        height = q.base + part.height + board.finger_clearance - tcp
+        if height <= -board.tip_sweep:
+            continue
+        x0, y0, x1, y1 = q.box
+        dx = max(x0 - spot.x, spot.x - x1)
+        dy = max(y0 - spot.y, spot.y - y1)
+        along, across = (dy, dx) if spot.closing == 'y' else (dx, dy)
+        if across <= board.side_half_width + .003 and along <= board.reach(item.open_angle, max(height, 0.)) + .003:
+            return False
+    return True
+
+
+def _fits(board, item, spot):
+    """Same tests for edge-aligned, centred and fallback grid positions."""
+    if board.max_layers and spot.layer > board.max_layers:
+        return False
+    if spot.layer > 1 and (item.label not in ('N', 'F') or not centred(board, spot)):
+        return False
+    width = min(item.along_closing, item.along_other)
+    tall = item.height > width
+    if board.slender_top and spot.layer >= 3 and tall:
+        return False
+    required = max(board.carry_support, TALL_CARRY if tall else MIN_CARRY)
+    for part in board.placed:
+        q = part.placement
+        top = q.base + part.height
+        if part.name in spot.on:
+            if (part.label not in ('N', 'H') or q.support < required
+                    or (board.narrow_tower and item.height > board.narrow_tower * width and board.is_narrow(part.name))
+                    or (board.slender_base and part.height > board.slender_base * min(
+                        q.box[2] - q.box[0], q.box[3] - q.box[1]))):
+                return False
+            # Older records may only contain the coarse height-map fraction.
+            if q.layer > 1 and vp.verified_support(board, part, q) < required:
+                return False
+        elif top >= spot.base - board.flat or part.label not in ('H', 'N'):
+            # Never bridge a neighbouring cap. Include objects that are
+            # level with the intended support, even at sub-cell offsets.
+            x0, y0, x1, y1 = spot.box
+            if q.box[0] < x1 and q.box[1] < y1 and q.box[2] > x0 and q.box[3] > y0:
+                return False
+    # A small overhang can project onto a lower F or unknown part. Apply
+    # the same cell mask to this candidate that add() will persist.
+    rows, cols, mask = board.footprint(spot, item.shape)
+    if board.no_stack[rows, cols][mask].any():
+        return False
+    spot.support = vp.verified_support(board, item, spot)
+    return (spot.support >= board.min_support and vp.descent_gap(board, item, spot) >= GAP-1e-8
+            and _finger_space(board, item, spot))
+
+
+def _sites(board, item, upper):
+    # Try the two outside rows. Anchor the next part to the exact edge of
+    # its neighbour, without rounding each part up to the next 5 mm cell.
+    covered = {name for p in board.placed for name in p.placement.on}
+    for closing in ('y', 'x'):
+        hx, hy = item.along_other/2, item.along_closing/2
+        if closing == 'x':
+            hx, hy = hy, hx
+        x0, x1 = board.x_min + MARGIN + hx, board.x_max - MARGIN - hx
+        y0, y1 = board.y_min + MARGIN + hy, board.y_max - MARGIN - hy
+        if x0 > x1 or y0 > y1:
+            continue
+        if not upper:
+            xs = {x0, x1}
+            for p in board.placed:
+                a, _, b, _ = p.placement.box
+                xs.update((a - GAP - hx, b + GAP + hx))
+            for x in sorted(xs):
+                if x < x0-1e-9 or x > x1+1e-9:
+                    continue
+                for y in (y0, y1):
+                    key = (1, round(min(x-x0, x1-x), 5), hx, closing != 'y', -y, -x)
+                    yield key, closing, hx, hy, x, y, board.top, 1, []
+        if item.label not in ('N', 'F'):
+            continue
+        for part in board.placed:
+            q = part.placement
+            if part.name in covered or part.label not in ('N', 'H'):
+                continue
+            base = q.base + part.height
+            dx, dy = q.box[2]-q.box[0], q.box[3]-q.box[1]
+            mismatch = abs(dx-2*hx) + abs(dy-2*hy) + max(0., dx*dy - 4*hx*hy)/MIN_HEIGHT
+            x, y = min(x1, max(x0, q.x)), min(y1, max(y0, q.y))
+            key = (0, -q.layer if item.label == 'F' else 0, mismatch + 2*math.hypot(q.x-x, q.y-y), base, -y, -x)
+            yield key, closing, hx, hy, x, y, base, q.layer+1, [part.name]
+
+
+def _grid_site(board, item, skip, upper, preferred=None):
+    # Keep manual placements and both buffers on their original margins.
+    grid = copy(board)
+    grid.MARGIN, grid.GAP = MARGIN, GAP
+    region = None
+    if preferred:
+        x0, y0, x1, y1 = preferred.box
+        region = (x0-MARGIN, x1+MARGIN, y0-MARGIN, y1+MARGIN)
+
+    def accept(spot):
+        if preferred and (spot.closing != preferred.closing or spot.layer != preferred.layer
+                          or abs(spot.x-preferred.x) > 1e-6 or abs(spot.y-preferred.y) > 1e-6
+                          or abs(spot.base-preferred.base) > 1e-6):
+            return False
+        return _fits(board, item, spot)
+
+    return vp.find(grid, item, prefer='high', accept=accept, region=region,
+                   upper=upper, skip=skip, skip_distance=.015)
+
+
+def heavy_on_deck(board):
+    """Only confirmed H placements on the pallet floor count, including restored ones."""
+    return sum(p.label == 'H' and p.placement.layer == 1 for p in board.placed)
+
+
+def choose(board, item, skip=(), *, upper=False, preferred=None, heavy=HEAVY_COUNT):
+    """Finish the upper search for N before considering a free floor position."""
+    if item.label == 'N':
+        if not board.placed and heavy:
+            return None
+        spot = _choose(board, item, skip, True, preferred)
+        if spot or upper or heavy_on_deck(board) < heavy:
+            return spot
+    return _choose(board, item, skip, upper, preferred)
+
+
+def _choose(board, item, skip, upper, preferred):
+    """Use exact edges and stack centres before searching the full grid."""
+    def order(site):
+        key, closing, _, _, x, y, base, layer, _ = site
+        if (preferred and closing == preferred.closing and layer == preferred.layer
+                and abs(x-preferred.x) < 1e-6 and abs(y-preferred.y) < 1e-6
+                and abs(base-preferred.base) < 1e-6):
+            # Opposite row edges can generate two nearly identical floats.
+            return (-1, abs(x-preferred.x) + abs(y-preferred.y) + abs(base-preferred.base))
+        return key
+
+    sites = sorted(_sites(board, item, upper), key=order)
+    # The transfer search may have picked an interior location after skipping
+    # a competing stack. Regenerate and verify it with the live grasp.
+    if preferred and (not sites or order(sites[0])[0] != -1):
+        spot = _grid_site(board, item, skip, upper, preferred)
+        if spot:
+            return spot
+    for _, closing, hx, hy, x, y, base, layer, on in sites:
+        if any(sc == closing and abs(x-sx) < .015 and abs(y-sy) < .015 for sx, sy, sc in skip):
+            continue
+        spot = Placement(x, y, closing, base, layer, 1., (x-hx, y-hy, x+hx, y+hy),
+                         on, item.open_angle, item.tcp_above_bottom)
+        if (_fits(board, item, spot)
+                and board.fingers_clear(x, y, hx, hy, closing, base, item.open_angle, item.tcp_above_bottom)):
+            return spot
+
+    return _grid_site(board, item, skip, upper)
+
+
+def should_wait(board, item, spot):
+    if item.label == 'F':
+        # Keep the support available for N until buffers fill or the final drain.
+        return True
+    if item.label != 'N' or spot.layer == 1:
+        return False
+    # A much narrower part would make this support unusable for later
+    # large pieces. Keep it in temporary storage until a closer fit appears.
+    support = next((p for p in board.placed if p.name in spot.on), None)
+    if support is None:
+        return False
+    x0, y0, x1, y1 = support.placement.box
+    return item.area < MIN_AREA_USE * (x1-x0) * (y1-y0)
+
+
+def route(board, item, find_buffer, heavy):
+    """Use temporary space for early caps and bases competing with future heavy parts."""
+    spot = choose(board, item, heavy=heavy)
+    if spot is None or should_wait(board, item, spot):
+        areas = ('F', 'N') if item.label == 'F' else ('N',)
+        if item.label == 'N' and spot is None and heavy_on_deck(board) < heavy:
+            # An early all-N batch can exceed the N buffer before the first
+            # H arrives. Use an idle F slot only when no other site exists.
+            areas = ('N', 'F')
+        for area in areas:
+            tmp = find_buffer(area)
+            if tmp:
+                return area, tmp
+    return ('pallet', spot) if spot else (None, None)
+
+
+def _options(board, items, heavy, final):
+    """Choose the next legal repick from known poses. Replan after every actual release."""
+    options = []
+    for item in items:
+        spot = choose(board, item, heavy=heavy)
+        if not spot:
+            continue
+        if not final and should_wait(board, item, spot):
+            continue
+        rank = (item.label not in ('H', '?'), item.label == 'F', -item.area, item.height)
+        options.append((rank, item, spot))
+    return [(it, spot) for _, it, spot in sorted(options, key=lambda row: row[0])]
+
+
+def _after(board, item, spot):
+    # Existing placements are immutable during the simulation. Only add()
+    # changes the grids and appends one record to the new list.
+    trial = copy(board)
+    trial.placed = board.placed.copy()
+    for field in ('height', 'layer', 'owner', 'no_stack'):
+        setattr(trial, field, getattr(board, field).copy())
+    trial.add(item.name, item.label, spot, item.height, item.shape)
+    return trial
+
+
+def next_buffer(board, items, heavy, *, final=False):
+    """Compare transfer orders on copies. Only execute one move before replanning."""
+    items = tuple(items)
+    best = []
+    budget = 24
+
+    def search(state, remaining, moves):
+        nonlocal budget, best
+        if len(moves) > len(best):
+            best = moves
+        if not remaining or budget <= 0 or len(best) == len(items):
+            return
+        budget -= 1
+        options = _options(state, remaining, heavy, final)
+        for item, spot in options:
+            if not final:
+                best = [(item, spot)]
+                return
+            rest = tuple(it for it in remaining if it is not item)
+            search(_after(state, item, spot), rest, moves + [(item, spot)])
+            if budget <= 0 or len(best) == len(items):
+                return
+        # A locally best footprint can consume another part's only support.
+        # Try a different column (both closing directions excluded at the
+        # first site) after testing the normal orders.
+        if len(remaining) > 1:
+            for item, spot in options:
+                skip = [(spot.x, spot.y, axis) for axis in ('x', 'y')]
+                alternate = choose(state, item, skip, heavy=heavy)
+                if alternate is not None:
+                    rest = tuple(it for it in remaining if it is not item)
+                    search(_after(state, item, alternate), rest, moves + [(item, alternate)])
+                    if budget <= 0 or len(best) == len(items):
+                        return
+
+    search(board, items, [])
+    return best[0] if best else None

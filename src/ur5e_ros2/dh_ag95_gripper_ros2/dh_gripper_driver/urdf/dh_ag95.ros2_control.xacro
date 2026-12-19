@@ -41,6 +41,10 @@
                     <param name="initial_value">0</param>
                 </state_interface>
                 <state_interface name="velocity"/>
+                <xacro:unless value="${use_mock_hardware}">
+                    <state_interface name="grip_state"/>
+                    <state_interface name="grip_sample"/>
+                </xacro:unless>
             </joint>
             <xacro:if value="${use_mock_hardware}">
                 <joint name="${prefix}right_outer_knuckle_joint">

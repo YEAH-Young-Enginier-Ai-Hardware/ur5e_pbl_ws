@@ -1,11 +1,13 @@
 """Verify a scan target in the wrist RGB image, independently of depth clearance."""
 from copy import copy
+from functools import lru_cache
 import math
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 
-from . import cad, side_box
+from . import cad, side_box, side_hex
 from .catalog import CATALOG, HEIGHT_TOLERANCE, RESIDUAL_BOX, yaw_symmetry
 from .geometry import Estimate
 from .grasp_obstacles import collision_columns
@@ -29,7 +31,8 @@ def scan_reference(target):
         raise ValueError('근접 대조에는 스캔에서 통과한 세운 물체가 필요합니다.')
     return dict(code=target.code, center=[p.x, p.y, p.z], yaw=2*math.atan2(q.z, q.w),
                 length=target.length, width=target.width, height=target.height,
-                pose=target.shape if posed else '')
+                pose=target.shape if posed else '',
+                buffer=getattr(target, 'reason', '') == 'buffer_repick')
 
 
 def _outline(reference):
@@ -53,8 +56,8 @@ def _symmetry(reference):
     return yaw_symmetry(reference['code'])
 
 
-# The scan fixes height and top Z. Limit XY and the original part's yaw
-# correction to avoid matching another object or a contaminated silhouette.
+# The outline search keeps the scan's top Z. A reclassified lying H3
+# subsequently needs independent depth evidence at the same XY and yaw.
 MAX_SHIFT = .010
 MAX_TURN = math.radians(10.)
 # Coarse search over the whole bound, then a fine search around the best.
@@ -67,10 +70,32 @@ SEARCH_PIXELS = 160
 # flat face shows its top flat (half its width) between two downward slopes.
 FLAT_BAND = .004
 SLOPED_BELOW = .75
+# Only for matching supply silhouettes. The buffer depth check and the
+# original 3D fit still use the catalog's tighter height tolerance.
+CANDIDATE_HEIGHT_TOLERANCE = .010
+# A reclassified H3 needs support along its whole top flat.
+H3_SECTIONS = 3
+H3_MIN_SECTION_POINTS = 50
+H3_HEIGHT_TOLERANCE = .010
+
+
+@lru_cache(maxsize=None)
+def _prism_corners(code):
+    """Both end faces in the horizontal prism frame, relative to its top."""
+    part = CATALOG[code]
+    ends = np.array([(x, y, z) for z in (0., part.height) for x, y in outline(code)])
+    return side_hex.from_stl(code, ends*1000)/1000 - [0., 0., part.width]
 
 
 def _vertices(reference, dx=0., dy=0., turn=0.):
     x, y, z = reference['center']
+    if reference.get('pose') == side_box.HEX_SIDE:
+        # The widest ridges sit halfway down. Projecting them at the top
+        # exaggerates their width and can swap H1 with H2 rotated by 90°.
+        yaw = side_box.axis_yaw(reference['code'], side_box.HEX_SIDE, reference['yaw'] + turn)
+        corners = _prism_corners(reference['code']).copy()
+        corners[:, :2] = corners[:, :2] @ cad.rotation(yaw).T
+        return corners + [x+dx, y+dy, z]
     xy = _outline(reference) @ cad.rotation(reference['yaw']+turn).T + [x+dx, y+dy]
     return np.c_[xy, np.full(len(xy), z)]
 
@@ -83,6 +108,8 @@ def _pixels(reference, camera, shape, dx=0., dy=0., turn=0.):
     uv = project(vertices, *camera)
     if not np.isfinite(uv).all() or np.any(uv < 0) or np.any(uv >= np.array(shape[::-1])-1):
         return None
+    if reference.get('pose') == side_box.HEX_SIDE:
+        return cv2.convexHull(uv.astype(np.float32)).reshape(-1, 2)
     return uv
 
 
@@ -195,26 +222,29 @@ def identity(reference):
     return f"{reference['code']} 누움" if pose else reference['code']
 
 
-def _candidates(reference):
-    """Every catalog top the scan's measured height could explain.
+def _candidates(reference, *, sloped=False):
+    """Other top outlines to compare against the same wrist silhouette."""
+    if sloped:
+        # The scan can underestimate the ridge height or call a prism a
+        # box. Include every lying prism, even for an upright scan of H1–H3.
+        return [dict(reference, code=code, pose=side_box.HEX_SIDE)
+                for code, part in CATALOG.items() if part.shape == 'hex'
+                and not (code == reference['code'] and reference.get('pose') == side_box.HEX_SIDE)]
 
-    Upright parts and boxes resting on a side face, each at its own height,
-    of every other catalog part. The scan's footprint size is not used: the
-    close outline decides shape.
-    """
     height, out = reference['height'], []
+    tolerance = CANDIDATE_HEIGHT_TOLERANCE + 1e-9  # include the exact 10 mm boundary
     for code, part in CATALOG.items():
         if code == reference['code']:
             # Another pose of the same part is no rival identity (B3 upright
             # 72 x 58 x 55 and B3 on its 72 x 55 face, 58 tall, look alike).
             # The scan's 3D fit decides the pose.
             continue
-        if abs(part.height-height) <= HEIGHT_TOLERANCE:
+        if abs(part.height-height) <= tolerance:
             out.append(dict(reference, code=code, pose=''))
         poses = (side_box.poses(code) if part.shape == 'box' and code not in side_box.ANY_FACE
                  else (side_box.HEX_SIDE,) if part.shape == 'hex' else ())
         for pose in poses:
-            if abs(side_box.posed(code, pose).height-height) <= HEIGHT_TOLERANCE:
+            if abs(side_box.posed(code, pose).height-height) <= tolerance:
                 out.append(dict(reference, code=code, pose=pose))
     return out
 
@@ -276,15 +306,14 @@ def _verify_rgb(wrist, reference):
         model = _template(reference, camera, labels.shape)
     else:
         score, dx, dy, turn = initial, 0., 0., 0.
-    # Identity. The scan estimated size and height. The close outline now
-    # compares every top that height allows, each aligned on its own (other
-    # shapes over any yaw). A clearly better different top replaces the
-    # scan's identity: e.g. a square top scanned as a C1 cylinder.
+    # Determine the surface type before filtering candidates by scan height.
+    flat = top_flatness(wrist, face)
+    sloped = flat is not None and flat < SLOPED_BELOW
     scan = reference_at_scan
     scan_key = identity(scan)
     scores, poses = {scan_key: float(score)}, {scan_key: (reference, dx, dy, turn)}
     lying_hex = {scan_key: scan.get('pose') == side_box.HEX_SIDE}
-    for candidate in _candidates(scan):
+    for candidate in _candidates(scan, sloped=sloped):
         key = identity(candidate)
         if key == scan_key:
             continue
@@ -295,8 +324,6 @@ def _verify_rgb(wrist, reference):
         lying_hex[key] = candidate.get('pose') == side_box.HEX_SIDE
     # The outline of a lying hexagon equals a box top (H1 70 x 60, B3 72 x 58).
     # Depth separates them: compare only the tops the flatness allows.
-    flat = top_flatness(wrist, face)
-    sloped = flat is not None and flat < SLOPED_BELOW
     # Keep insertion order so exact ties favour the scan, then catalog order.
     # A small lead is enough, but the winning outline must still meet the IoU floor.
     eligible = [k for k in scores if flat is None or lying_hex[k] == sloped] or list(scores)
@@ -335,6 +362,80 @@ def _verify_rgb(wrist, reference):
         obj.reason = (f'{key} 윗면 겹침률 {score:.1%} · 근접 윗면이 '
                       f"{'비스듬함(누운 육각기둥)' if sloped else '평평함'} · 평탄 비율 {flat:.0%}")
     return obj, face, model
+
+
+def _verify_h3_height(obj, wrist, xyz, valid, face, model, table_z):
+    """Measure the flat in world Z and the two longitudinal ridges at mid-height."""
+    camera = wrist.intrinsics, wrist.rotation, wrist.translation
+    part = side_box.posed(obj.code, obj.shape)
+    # For transverse H3, local X is the closing direction. The flat spans
+    # half the full width. Stay inside its edges and away from both end caps.
+    half = .15 * part.width
+    ends = np.linspace(-.4 * part.length, .4 * part.length, H3_SECTIONS + 1)
+    usable = valid & face & model & np.isfinite(xyz[..., 2])
+    samples = []
+
+    def reject(reason):
+        obj.ok, obj.reason = False, 'H3 누움 높이 재검증 실패 · ' + reason
+        return model
+
+    for lo, hi in zip(ends[:-1], ends[1:]):
+        xy = np.array([[-half, lo], [half, lo], [half, hi], [-half, hi]])
+        corners = np.c_[xy @ cad.rotation(obj.yaw).T, np.zeros(4)] + obj.center
+        strip = _fill(project(corners, *camera), face.shape)
+        z = xyz[usable & strip, 2]
+        if len(z) < max(H3_MIN_SECTION_POINTS, .5 * strip.sum()):
+            return reject('윗면 중앙 깊이 실측점 부족')
+        samples.append(z)
+
+    # Do not select depths by their proximity to the catalog. A wrong object
+    # or a tilted surface must not produce a plausible top from a few pixels.
+    top = float(np.median(np.concatenate(samples)))
+    if any(np.mean(np.abs(z - top) <= FLAT_BAND) < .5 for z in samples):
+        return reject('윗면 세 구간의 깊이 불일치')
+    height = top - table_z
+    if not abs(height - part.height) <= H3_HEIGHT_TOLERANCE:
+        return reject(f'근접 실측 {height*1000:.1f} mm · 기준 {part.height*1000:.1f} '
+                      f'±{H3_HEIGHT_TOLERANCE*1000:g} mm')
+
+    # Keep the same silhouette and alignment. Check its overlap again at
+    # the measured Z before publishing either the new pose or its dimensions.
+    center = np.array([*obj.center[:2], top])
+    ref = dict(code=obj.code, pose=obj.shape, center=center, yaw=obj.yaw)
+    pixels = _pixels(ref, camera, face.shape)
+    if pixels is None:
+        return reject('근접 높이에서 물체 외곽이 화면을 벗어남')
+    corrected = _fill(pixels, face.shape)
+    overlap = float(np.count_nonzero(face & corrected) / np.count_nonzero(face | corrected))
+    if overlap < cad.MIN_TOP_IOU:
+        return reject(f'근접 높이에서 겹침률 {overlap:.1%} · 기준 {cad.MIN_TOP_IOU:.0%} 미만')
+    # The outer edges are halfway down the prism. Measure the whole connected
+    # silhouette, never clipped to the CAD mask, in the closing frame.
+    v, u = np.nonzero(face)
+    ridge_z = top - height / 2
+    xy = back_project(np.c_[u, v], *camera, ridge_z)[:, :2]
+    across, along = ((xy - center[:2]) @ cad.rotation(obj.yaw)).T
+    spans, offsets = [], []
+    for lo, hi in zip(ends[:-1], ends[1:]):
+        section = across[(along >= lo) & (along < hi)]
+        if len(section) < H3_MIN_SECTION_POINTS:
+            return reject('양쪽 능선 실측점 부족')
+        left, right = np.percentile(section, [.5, 99.5])
+        if left >= 0 or right <= 0:
+            return reject('닫힘 축 양쪽 윤곽 부족')
+        spans.append(float(right - left))
+        offsets.append(float(abs(right + left) / 2))
+    if max(spans) - min(spans) > .004 or abs(max(spans) - part.grip) > .006:
+        return reject(f'닫힘 방향 실측 폭 불일치 {min(spans)*1000:.1f}~{max(spans)*1000:.1f} mm')
+    obj.close['h3_width'] = dict(sections=spans, offset=max(offsets))
+    obj.width = max(spans)
+    obj.close['h3_height'] = dict(scan_z=float(obj.center[2]), top_z=top, points=sum(map(len, samples)))
+    obj.close['top_iou'][obj.close['identity']] = overlap
+    obj.center, obj.height, obj.match_error = center, height, 1. - overlap
+    x, y, w, h = cv2.boundingRect((corrected | face).astype(np.uint8))
+    obj.box = obj.roi = (x, y, x+w, y+h)
+    obj.mask = face[y:y+h, x:x+w]
+    return corrected
 
 
 def _clearance(xyz, valid, cloth, face, model, obj, params, workspace, debug):
@@ -414,10 +515,27 @@ def detect(
     *,
     include_residual_collision=True
 ):
-    obj, face, model = _verify_rgb(wrist, reference)
-
     xyz = wrist.points()
     valid = np.isfinite(wrist.depth) & (wrist.depth > 0)
+    buffer = reference and reference.get('buffer')
+    if buffer:
+        # The buffer does not have a green background. Isolate the raised
+        # silhouette using fresh depth, independently of the saved footprint.
+        x, y, top = reference['center']
+        workspace = SimpleNamespace(x_min=x-.12, x_max=x+.12, y_min=y-.12, y_max=y+.12)
+        wrist = copy(wrist)
+        wrist.cloth = ~(valid & (xyz[..., 2] > params.table_z + .020))
+    obj, face, model = _verify_rgb(wrist, reference)
+    if reference and not buffer and obj.ok and side_box.transverse_hex(obj.code, obj.shape):
+        model = _verify_h3_height(obj, wrist, xyz, valid, face, model, params.table_z)
+    if buffer:
+        samples = xyz[valid & face & model, 2]
+        if samples.size < max(50, int(model.sum() * .6)):
+            raise ValueError('버퍼 윗면 깊이 실측점 부족')
+        delta = float(np.percentile(samples, 75) - top)
+        if abs(delta) > HEIGHT_TOLERANCE or not np.isfinite(delta):
+            raise ValueError('버퍼 실측 윗면과 저장 높이 불일치')
+        obj.close['buffer_dz'] = delta
 
     neighbours = list(
         _clearance(
@@ -447,6 +565,9 @@ def detect(
         cloud=display,
         view_ids=np.zeros(len(display), int)
     )
+
+    if buffer:
+        return [obj, *neighbours]
 
     # 오프라인 진단 결과에서만 잔여 장애물 제외
     if not include_residual_collision:

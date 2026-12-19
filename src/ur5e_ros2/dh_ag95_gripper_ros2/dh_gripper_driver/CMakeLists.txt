@@ -87,6 +87,11 @@ install(DIRECTORY config launch urdf rviz
 )
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_grip_state test/test_grip_state.cpp)
+  target_include_directories(test_grip_state PRIVATE include)
+  target_link_libraries(test_grip_state dh_gripper_driver)
+  ament_target_dependencies(test_grip_state ${THIS_PACKAGE_INCLUDE_DEPENDS})
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights
   # comment the line when a copyright and license is added to all source files

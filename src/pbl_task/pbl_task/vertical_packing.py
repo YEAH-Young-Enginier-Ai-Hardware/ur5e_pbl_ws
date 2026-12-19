@@ -9,6 +9,8 @@ import math
 import cv2
 import numpy as np
 
+from pbl_perception.catalog import CATALOG
+
 
 def outline(spot, shape):
     x0, y0, x1, y1 = spot.box
@@ -75,28 +77,44 @@ def descent_gap(board, item, spot):
 
 
 def supported(board, item, spot):
+    return verified_support(board, item, spot) > 0.
+
+
+def verified_support(board, item, spot):
     """Check centred overlap and 3 mm placement uncertainty on each axis.
 
-    The base grid still enforces label, height, spacing, layer and finger
-    rules. Its 5 mm cells can overestimate a circular overhang on a box.
+    Return nominal contact fraction or zero on failure. The 5 mm grid alone
+    can overestimate or underestimate a circular overhang on a box.
     """
     if spot.layer == 1:
-        return True
-    supports = [outline(p.placement, p.shape)
-                for p in board.placed if p.name in spot.on]
+        return 1.
+    supports = []
+    for p in board.placed:
+        if p.name not in spot.on:
+            continue
+        # A lying hexagon is transported as a box. Its sloped sides cannot
+        # support the rectangular footprint represented in the height map.
+        part = CATALOG.get(p.name.split('#')[0])
+        if part and part.shape == 'hex' and p.shape == 'box':
+            return 0.
+        supports.append(outline(p.placement, p.shape))
     if not supports:
-        return False
+        return 0.
     footprint = outline(spot, item.shape)
     full = cv2.contourArea(footprint)
+    if not full:
+        return 0.
     for dx, dy in ((0., 0.), (3., 0.), (-3., 0.), (0., 3.), (0., -3.)):
         test = footprint + np.array([dx, dy], np.float32)
         centre = (1000*spot.x + dx, 1000*spot.y + dy)
         if not any(cv2.pointPolygonTest(p, centre, False) >= 0 for p in supports):
-            return False
+            return 0.
         area = sum(cv2.intersectConvexConvex(test, p)[0] for p in supports)
         if area < full * (.82 if dx == dy == 0. else .80):
-            return False
-    return True
+            return 0.
+        if dx == dy == 0.:
+            nominal = min(1., area / full)
+    return nominal
 
 
 STATIONS = ((-.115, -.066), (-.039, -.059), (.038, -.062), (.110, -.066),
@@ -125,7 +143,7 @@ def near(board, item, x, y, **kw):
 def choose(board, item, skip=(), *, deck_first=False):
     """Prefer supported upper positions, similar footprints, and then far stations.
 
-    deck_first (real feed): fill the first layer before stacking on it.
+    deck_first: fill the first layer before stacking on it.
     """
     code = item.name.split('#')[0]
     cx, cy = (board.x_min + board.x_max)/2, (board.y_min + board.y_max)/2
@@ -138,6 +156,13 @@ def choose(board, item, skip=(), *, deck_first=False):
         cost = (upper, not preferred, -spot.support, -math.hypot(spot.x, spot.y))
         options.append((cost, spot))
 
+    # A support may be off a nominal station. Search its centre as well as
+    # the normal grid so a rejected overhang does not hide a good placement.
+    if item.label in ('N', 'F') and board.max_layers == 2:
+        for p in board.placed:
+            if p.placement.layer == 1 and p.label in ('N', 'H'):
+                consider(near(board, item, p.placement.x, p.placement.y, prefer='high',
+                              upper=True, skip=skip, skip_distance=.015), True)
     for prefer in (('low', 'high') if deck_first else ('high',)):
         params = dict(prefer=prefer, skip=skip, skip_distance=.015)
         for i, (dx, dy) in enumerate(STATIONS):

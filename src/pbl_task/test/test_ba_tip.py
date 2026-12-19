@@ -335,8 +335,7 @@ def test_unaccepted_side_hex_is_an_obstacle_and_only_turns_in_offline_model(code
     assert bound[0] >= part.width and bound[1] >= math.hypot(obj.width, obj.length)/2
     xy = (np.array(pd.outline(obj)) - [.63, .02]) @ Rotation.from_euler('z', axis).as_matrix()[:2, :2]
     np.testing.assert_allclose(np.ptp(xy, axis=0), [obj.length+.020, obj.width+.020])
-    # Once the real feed accepts it (pose_lying_box) it is gripped along its
-    # axis: test_real_feed.test_lying_hexagon_is_gripped_along_its_axis_on_the_flat_ends.
+    # RealFeed uses axial grasps for H1/H2 and a transverse grasp for H3.
 
     angle, offset = review.contact(code)
     stroke = gripper.gap_for_angle(angle)

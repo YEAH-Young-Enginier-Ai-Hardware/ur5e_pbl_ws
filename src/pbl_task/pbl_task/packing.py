@@ -169,7 +169,8 @@ class Pallet:
 
     # ---- search --------------------------------------------------------
     def find(self, along_closing, along_other, height, label, open_angle, tcp_above_bottom, shape='box',
-             prefer='low', region=None, upper=False, min_layer=1, skip=(), skip_distance=.01):
+             prefer='low', region=None, upper=False, min_layer=1, skip=(), skip_distance=.01,
+             *, accept=None):
         """Best Placement for an object, or None.
 
         along_closing / along_other: footprint (m) across / along the fingers.
@@ -180,6 +181,8 @@ class Pallet:
         min_layer: lowest layer allowed.
         skip: (x, y, closing) of unreachable spots. Exclude the same closing
         direction within skip_distance (metres) on both axes.
+        accept can reject a finished placement and continue the search,
+        including the other jaw direction.
         """
         best = None
         directions = ('y', 'x')
@@ -211,9 +214,12 @@ class Pallet:
                     continue
                 if self.keep_grip and not self.grips_kept(x, y, half_x, half_y, base + height, mask):
                     continue
-                best = (key, Placement(x, y, closing, base, layer, support,
-                                       (x - half_x, y - half_y, x + half_x, y + half_y),
-                                       self.under(x, y, half_x, half_y, base), open_angle, tcp_above_bottom))
+                candidate = Placement(x, y, closing, base, layer, support,
+                                      (x - half_x, y - half_y, x + half_x, y + half_y),
+                                      self.under(x, y, half_x, half_y, base), open_angle, tcp_above_bottom)
+                if accept is not None and not accept(candidate):
+                    continue
+                best = (key, candidate)
                 break
         return None if best is None else best[1]
 
@@ -355,17 +361,22 @@ class Pallet:
             self.height[rows, cols] = saved
 
     # ---- bookkeeping ---------------------------------------------------
-    def add(self, name, label, placement, height, shape='box'):
+    def footprint(self, placement, shape):
+        """Grid slices and occupied cells, including placements between cell edges."""
         x0, y0, x1, y1 = placement.box
         half_x, half_y = (x1 - x0) / 2, (y1 - y0) / 2
         mask = footprint_mask(shape, placement.closing, half_x, half_y, self.CELL)
         r0 = int(round((y0 - self.y_min) / self.CELL)) + self.PAD
         c0 = int(round((x0 - self.x_min) / self.CELL)) + self.PAD
-        rows, cols = slice(r0, r0 + mask.shape[0]), slice(c0, c0 + mask.shape[1])
+        return slice(r0, r0 + mask.shape[0]), slice(c0, c0 + mask.shape[1]), mask
+
+    def add(self, name, label, placement, height, shape='box'):
+        x0, y0, x1, y1 = placement.box
+        rows, cols, mask = self.footprint(placement, shape)
         index = len(self.placed)
         rr, cc = np.nonzero(mask)
-        self.placed.append(Placed(name, label, placement, height, set(zip((rr + r0).tolist(), (cc + c0).tolist())),
-                                  shape))
+        cells = set(zip((rr + rows.start).tolist(), (cc + cols.start).tolist()))
+        self.placed.append(Placed(name, label, placement, height, cells, shape))
         self.height[rows, cols][mask] = placement.base + height
         self.layer[rows, cols][mask] = placement.layer
         narrow = min(x1 - x0, y1 - y0)

@@ -9,6 +9,8 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from pbl_perception import side_box
+
 from . import gripper
 
 TCP_Z = .190 + (.0545 - .0294)  # bolt centre to end, new minus stock
@@ -19,6 +21,7 @@ CLOSED_ANGLE = .82  # leave clearance between the opposing lips even on a miss
 TIP_SWEEP = .011  # peak at 90 degrees of the linkage, 10.76 mm below the new TCP
 FLOOR_CLEARANCE = .010
 ENGAGEMENT = .033  # from object top, within the 40 mm full-width face
+RIDGE_OVERLAP = .010  # H3 on its side: lip ends below the two horizontal ridges
 V_HALF = .022
 V_DEPTH = V_HALF / math.sqrt(3)  # 120 degree groove, 44 mm between lips
 HEX_YAW_OFFSET = math.pi / 6  # from the detected flat normal to the next vertex
@@ -28,9 +31,7 @@ def approach_span(obj):
     """Required free space between the lips before descending, in metres."""
     from pbl_perception.catalog import CATALOG
 
-    from pbl_perception.side_box import part_of
-
-    part = part_of(obj) if hasattr(obj, 'shape') else CATALOG[obj.code]
+    part = side_box.part_of(obj)
     if part.shape == 'hex':
         # The widest dimension of a corner-first hexagon lies along the jaws.
         return max(obj.length, part.length)
@@ -38,6 +39,12 @@ def approach_span(obj):
 
 
 def hex_grasp_summary(grasp):
+    obj = grasp.obj
+    if side_box.transverse_hex(obj.code, getattr(obj, 'shape', '')):
+        part = side_box.part_of(obj)
+        return (f'{obj.code} 누움 · 축 직각 파지 {1000*part.grip:.1f} mm · '
+                f'닫힘 방향 {math.degrees(grasp.yaw):+.1f}° · '
+                f'예상 AG95 표시 {1000*contact_gap(obj.code, part):.1f} mm')
     return (f'{grasp.obj.code} · 120° V홈 꼭짓점 파지 · 닫힘 방향 {math.degrees(grasp.yaw):+.1f}° '
             f'· 예상 AG95 표시 {1000*contact_gap(grasp.obj.code):.1f} mm')
 
@@ -74,7 +81,12 @@ def grasp_z(code, top, support_z, part=None):
     # The extra length is already in ag95_grasp_link. Only linkage travel
     # relative to that frame remains. Protect against the entire closing sweep.
     angle = gripper.angle_for_gap(contact_gap(code, part))
-    return max(min_tcp_z(support_z), top - ENGAGEMENT + gripper.tip_for_angle(angle))
+    engagement = ENGAGEMENT
+    if code == 'H3' and part is not None and part.shape == 'box':
+        # The lips contact the longitudinal ridges halfway down the prism.
+        # The usual 33 mm would stop above them (H3 across flats = 69 mm).
+        engagement = part.height/2 + RIDGE_OVERLAP
+    return max(min_tcp_z(support_z), top - engagement + gripper.tip_for_angle(angle))
 
 
 def reach(angle, height=.120):

@@ -196,14 +196,12 @@ void DefaultDriver::set_force(uint8_t force)
 
 std::vector<uint8_t> DefaultDriver::create_read_command(uint16_t address, uint8_t num_registers)
 {
-
-
   std::vector<uint8_t> request = { slave_address_,
                                    kReadFunctionCode,
                                    data_utils::get_msb(address),
                                    data_utils::get_lsb(address),
                                    0x00,
-                                   0x01};
+                                   num_registers};
   auto crc = crc_utils::compute_crc(request);
   request.push_back(data_utils::get_msb(crc));
   request.push_back(data_utils::get_lsb(crc));
@@ -213,9 +211,6 @@ std::vector<uint8_t> DefaultDriver::create_read_command(uint16_t address, uint8_
 
 std::vector<uint8_t> DefaultDriver::create_write_command(uint16_t address, const std::vector<uint16_t>& data)
 {
-  uint16_t num_registers = data.size();
-  uint8_t num_bytes = 2 * num_registers;
-
   std::vector<uint8_t> request = { slave_address_,
                                    kWriteFunctionCode,
                                    data_utils::get_msb(address),
@@ -231,45 +226,37 @@ std::vector<uint8_t> DefaultDriver::create_write_command(uint16_t address, const
   return request;
 }
 
+uint16_t DefaultDriver::read_register(uint16_t address)
+{
+  const auto response = send(create_read_command(address, 1), kReadResponseSize);
+  if (response.size() != kReadResponseSize || response[0] != slave_address_ ||
+      response[1] != kReadFunctionCode || response[2] != 2 ||
+      crc_utils::compute_crc({response.begin(), response.end() - 2}) !=
+          ((response[5] << 8) | response[6]))
+  {
+    throw DriverException{ "Invalid AG95 register response" };
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  return (response[3] << 8) | response[4];
+}
+
+uint16_t DefaultDriver::get_grip_state()
+{
+  const auto state = read_register(kFirstOutputRegister + 1);
+  if (activation_status_ != ActivationStatus::ACTIVE || state > 3)
+  {
+    throw DriverException{ "Invalid AG95 grip state" };
+  }
+  return state;
+}
+
 void DefaultDriver::update_status()
 {
-
-  const auto request1 =
-      create_read_command(kFirstOutputRegister, 0); // position
-
-  auto response1 = send(request1, kReadResponseSize);
-  if (response1.empty())
+  activation_status_ = read_register(kFirstOutputRegister) == 1 ? ActivationStatus::ACTIVE : ActivationStatus::RESET;
+  gripper_position_ = read_register(kFirstOutputRegister + 2);
+  if (gripper_position_ > 1000)
   {
-    throw DriverException{ "Failed to read gripper position." };
+    throw DriverException{ "Invalid AG95 position" };
   }
-  if ( response1[4] == 1)
-  {
-    activation_status_ = ActivationStatus::ACTIVE;
-  }
-  else
-  {
-    activation_status_ = ActivationStatus::RESET;
-  }
-
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
-
-  const auto request2 =
-      create_read_command(kFirstOutputRegister+2, 0); // position
-
-  auto response2 = send(request2, kReadResponseSize);
-  if (response2.empty())
-  {
-    throw DriverException{ "Failed to read gripper position." };
-  }
-
-
-  gripper_position_ = (response2[3] << 8) | response2[4];
-
-  // log gripper position
-  // RCLCPP_INFO(kLogger, "Response2: %s", data_utils::to_hex(response2).c_str());
-
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
-
-
 }
 }  // namespace dh_gripper_driver

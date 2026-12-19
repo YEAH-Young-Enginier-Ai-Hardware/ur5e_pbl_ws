@@ -117,5 +117,8 @@ public:
    * @param force A value between 0x00 (no force) or 0xFF (maximum force).
    */
   virtual void set_force(uint8_t force) = 0;
+
+  /** AG-95 holding register 0x0201 (0 moving, 1 at target, 2 caught, 3 dropped). */
+  virtual uint16_t get_grip_state() = 0;
 };
 }  // namespace dh_gripper_driver

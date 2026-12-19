@@ -30,6 +30,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include <dh_gripper_driver/default_driver_factory.hpp>
@@ -111,24 +112,18 @@ hardware_interface::CallbackReturn DHGripperHardwareInterface::on_init(const har
     return CallbackReturn::ERROR;
   }
 
-  // There are two state interfaces: position and velocity.
-  if (joint.state_interfaces.size() != 2)
+  std::set<std::string> interfaces;
+  for (const auto& state : joint.state_interfaces)
   {
-    RCLCPP_FATAL(kLogger, "Joint '%s' has %zu state interface. 2 expected.", joint.name.c_str(),
-                 joint.state_interfaces.size());
-    return CallbackReturn::ERROR;
+    interfaces.insert(state.name);
   }
-
-  for (int i = 0; i < 2; ++i)
+  report_grip_state_ = interfaces.erase("grip_state") == 1;
+  if (report_grip_state_ != (interfaces.erase("grip_sample") == 1) ||
+      interfaces != std::set<std::string>{hardware_interface::HW_IF_POSITION, hardware_interface::HW_IF_VELOCITY} ||
+      joint.state_interfaces.size() != (report_grip_state_ ? 4u : 2u))
   {
-    if (!(joint.state_interfaces[i].name == hardware_interface::HW_IF_POSITION ||
-          joint.state_interfaces[i].name == hardware_interface::HW_IF_VELOCITY))
-    {
-      RCLCPP_FATAL(kLogger, "Joint '%s' has %s state interface. Expected %s or %s.", joint.name.c_str(),
-                   joint.state_interfaces[i].name.c_str(), hardware_interface::HW_IF_POSITION,
-                   hardware_interface::HW_IF_VELOCITY);
-      return CallbackReturn::ERROR;
-    }
+    RCLCPP_FATAL(kLogger, "Expected position, velocity and optionally both grip_state and grip_sample");
+    return CallbackReturn::ERROR;
   }
 
   try
@@ -203,6 +198,11 @@ std::vector<hardware_interface::StateInterface> DHGripperHardwareInterface::expo
       hardware_interface::StateInterface(info_.joints[0].name, hardware_interface::HW_IF_POSITION, &gripper_position_));
   state_interfaces.emplace_back(
       hardware_interface::StateInterface(info_.joints[0].name, hardware_interface::HW_IF_VELOCITY, &gripper_velocity_));
+  if (report_grip_state_)
+  {
+    state_interfaces.emplace_back(info_.joints[0].name, "grip_state", &grip_state_);
+    state_interfaces.emplace_back(info_.joints[0].name, "grip_sample", &grip_sample_);
+  }
 
   return state_interfaces;
 }
@@ -297,7 +297,10 @@ DHGripperHardwareInterface::on_deactivate(const rclcpp_lifecycle::State& /*previ
 hardware_interface::return_type DHGripperHardwareInterface::read(const rclcpp::Time& /*time*/,
                                                                       const rclcpp::Duration& /*period*/)
 {
-  gripper_position_ = gripper_closed_pos_ * (kGripperMaxPos - gripper_current_state_.load()) / kGripperRangePos;
+  const auto sample = sample_.load();
+  gripper_position_ = gripper_closed_pos_ * (kGripperMaxPos - sample.position) / kGripperRangePos;
+  grip_state_ = sample.grip_state;
+  grip_sample_ = sample.sequence;
 
   // print in dec
 
@@ -354,11 +357,27 @@ void DHGripperHardwareInterface::background_task()
       // Write the latest command to the gripper.
       this->driver_->set_gripper_position(write_command);
       this->driver_->set_force(write_force);
-      // Read the state of the gripper.
-      gripper_current_state_.store(this->driver_->get_gripper_position());
+      const auto position = driver_->get_gripper_position();
+      GripperSample next{position, -1, sample_.load().sequence + 1};
+      // Only a close command blocked before its target can be a grasp.
+      if (report_grip_state_ && position > write_command)
+      {
+        try
+        {
+          next.grip_state = static_cast<int16_t>(driver_->get_grip_state());
+        }
+        catch (const std::exception& e)
+        {
+          RCLCPP_ERROR(kLogger, "AG95 grip state unavailable: %s", e.what());
+        }
+      }
+      sample_.store(next);
     }
     catch (std::exception& e)
     {
+      auto lost = sample_.load();
+      lost.grip_state = -1;
+      sample_.store(lost);
       RCLCPP_ERROR(kLogger, "Error: %s", e.what());
     }
 

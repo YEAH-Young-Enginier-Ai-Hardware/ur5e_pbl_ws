@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 import rclpy
+from control_msgs.msg import DynamicJointState
 from controller_manager_msgs.srv import ListControllers, ListHardwareComponents
 from geometry_msgs.msg import Pose
 from moveit_msgs.msg import AttachedCollisionObject, CollisionObject
@@ -23,7 +24,10 @@ from pbl_cell.cell_layouts import FORWARD_PALLETS
 from pbl_interfaces.srv import VerifyTop
 from pbl_perception import side_box, side_hex
 from pbl_perception.cad import MIN_TOP_IOU
-from pbl_perception.close_top import MAX_SHIFT as CLOSE_SHIFT, MAX_TURN as CLOSE_TURN
+from pbl_perception.close_top import (
+    H3_HEIGHT_TOLERANCE, H3_MIN_SECTION_POINTS, H3_SECTIONS,
+    MAX_SHIFT as CLOSE_SHIFT, MAX_TURN as CLOSE_TURN,
+)
 from pbl_perception.catalog import CATALOG, HEIGHT_TOLERANCE, RESIDUAL_BOX, yaw_symmetry
 from pbl_perception.fragments import FRAGMENT_REASONS, obstacle_groups
 from pbl_perception.object_node import colour_bgr
@@ -211,14 +215,16 @@ def pose_lying_box(obj):
     """
     pose = obj.shape
     part = side_box.posed(obj.code, pose)
-    # A lying hexagon's estimate measures along and across its axis, and the
-    # jaws close along that axis onto the two flat ends.
-    along, across = ((0., 1.) if pose == side_box.HEX_SIDE
-                     else side_box.dimensions(obj.code, pose)[:2])
+    # Raw length is along the prism axis. H1/H2 close on the end faces,
+    # H3 closes across its ridges. Keep measured width on the closing axis.
+    if pose == side_box.HEX_SIDE:
+        axial = not side_box.transverse_hex(obj.code, pose)
+    else:
+        along, across = side_box.dimensions(obj.code, pose)[:2]
+        axial = along <= across
     closing = side_box.closing_yaw(obj.code, pose, yaw_of(obj))
-    measured_along, measured_across = obj.length, obj.width
-    obj.width, obj.length = ((measured_along, measured_across) if along <= across
-                             else (measured_across, measured_along))
+    if axial:
+        obj.width, obj.length = obj.length, obj.width
     obj.pose.orientation.z, obj.pose.orientation.w = math.sin(closing/2), math.cos(closing/2)
     obj.grasp_width = part.grip
     obj.yaw_symmetry = side_box.symmetry_of(obj)
@@ -352,8 +358,7 @@ def close_match(scan, seen, entries, radius):
             return None, '근접 윗면 대조 결과가 일치하지 않습니다.'
         i, info = checks[0]
         obj = seen[i]
-        # The close outline may replace the scan's identity with another
-        # catalog top of the same height (reclassified), never its target.
+        # A close outline may change identity, never the selected target.
         changed = info.get('reclassified')
         if (not info.get('targeted') or not scan.accepted or scan.code not in CATALOG
                 or obj.code not in CATALOG
@@ -362,8 +367,10 @@ def close_match(scan, seen, entries, radius):
         score = info.get('top_iou', {}).get(info.get('identity', scan.code))
         if not isinstance(score, (int, float)) or not MIN_TOP_IOU <= score <= 1. or not obj.accepted:
             return i, obj.reason or '스캔 대상의 근접 윗면 겹침률 부족'
-        # The close outline may move the grasp, never beyond the searched bound
-        # and never in height. Recheck it here from the published poses. A
+        if (side_box.transverse_hex(obj.code, obj.shape)
+                and not abs(obj.grasp_width - side_box.part_of(obj).grip) <= .001):
+            return i, 'H3 누움 파지 방향 불일치 · 인식 노드와 패널 버전을 확인하세요.'
+        # Recheck the alignment bound here from the published poses. A
         # reidentified part has a new yaw: its scan yaw belonged to another shape.
         p, q = scan.pose.position, obj.pose.position
         shift = math.hypot(q.x-p.x, q.y-p.y)
@@ -371,7 +378,30 @@ def close_match(scan, seen, entries, radius):
         if shift > CLOSE_SHIFT+1e-6 or turn > CLOSE_TURN+1e-6:
             return i, (f'근접 정렬 이동 {shift*1000:.1f} mm · 회전 {math.degrees(turn):.1f}° · '
                        f'한도 {CLOSE_SHIFT*1000:.0f} mm · {math.degrees(CLOSE_TURN):.0f}° 초과')
-        if abs(q.z-p.z) > 1e-6:
+        if side_box.transverse_hex(obj.code, obj.shape) and getattr(scan, 'reason', '') != 'buffer_repick':
+            # Only an independently measured H3 plateau may replace scan Z.
+            # Bind the diagnostic to both poses and the planner's table frame.
+            measured = info.get('h3_height')
+            if not (isinstance(measured, dict) and info.get('aligned')
+                    and all(isinstance(measured.get(k), (int, float)) for k in ('points', 'scan_z', 'top_z'))):
+                return i, 'H3 누움 근접 높이 확인 실패 · 인식 노드와 패널 버전을 확인하세요.'
+            if not (measured['points'] >= H3_SECTIONS * H3_MIN_SECTION_POINTS
+                    and abs(measured['scan_z'] - p.z) <= 1e-6
+                    and abs(measured['top_z'] - q.z) <= 1e-6
+                    and abs(q.z - pd.TABLE_Z - obj.height) <= 1e-6
+                    and abs(q.z - pd.TABLE_Z - side_box.part_of(obj).height) <= H3_HEIGHT_TOLERANCE):
+                return i, 'H3 누움 근접 높이 확인 실패 · 실측점 또는 스캔·근접 높이 불일치'
+            width_info = info.get('h3_width') or {}
+            widths = width_info.get('sections', [])
+            offset = width_info.get('offset', math.inf)
+            if not (isinstance(offset, (int, float)) and 0 <= offset
+                    and len(widths) == H3_SECTIONS and all(isinstance(w, (float, int))
+                    and math.isfinite(w) for w in widths) and max(widths)-min(widths) <= .004
+                    and abs(max(widths)-obj.width) <= 1e-6
+                    and abs(obj.width-obj.grasp_width) <= .006001
+                    and max(obj.width, obj.grasp_width) + 2*(pd.MIN_MARGIN + offset) <= ba_tip.MAX_OPENING):
+                return i, 'H3 누움 근접 폭 확인 실패 · 윤곽 또는 팁 개방 여유 부족'
+        elif not abs(q.z-p.z) <= 1e-6:
             return i, '근접 정렬이 스캔 윗면 높이를 바꿨습니다.'
         return i, ''
     p = scan.pose.position
@@ -413,6 +443,69 @@ def close_match(scan, seen, entries, radius):
     return i, ''
 
 
+class NoSlotBeforePick(Failure):
+    """The verified part has no destination. The gripper is still empty."""
+
+
+class H3Contact:
+    """Confirm the observed low stroke only on the first close of a transverse H3."""
+    CENTRE = .069
+    TOLERANCE = .001
+    STROKES = (CENTRE - TOLERANCE, CENTRE, CENTRE + TOLERANCE)
+    MAX_AGE_NS = 200_000_000
+
+    def __init__(self, start_ns):
+        self.start = start_ns
+        self.last = self.first = 0
+        self.sequence = None
+        self.count = 0
+        self.failure = ''
+        self.stroke = None
+
+    @classmethod
+    def in_range(cls, gap):
+        return abs(gap - cls.CENTRE) <= cls.TOLERANCE + 1e-9
+
+    def observe(self, msg, now_ns):
+        stamp = Time.from_msg(msg.header.stamp).nanoseconds
+        if stamp <= self.start or stamp <= self.last or not 0 <= now_ns - stamp <= self.MAX_AGE_NS:
+            return
+        try:
+            joint = msg.interface_values[msg.joint_names.index('left_outer_knuckle_joint')]
+            data = dict(zip(joint.interface_names, joint.values, strict=True))
+            state, sequence = data['grip_state'], data['grip_sample']
+            # The DH joint is linear in nominal stroke, unlike the MoveIt joint.
+            stroke = .095 * (1. - data['position'] / .93)
+        except (IndexError, KeyError, ValueError):
+            self.failure = 'AG95 드라이버 grip_state 또는 grip_sample 확인 필요'
+            return
+        # 0x0201 == 2 means object caught. A repeated controller broadcast
+        # must not count as another poll or refresh the last good timestamp.
+        if self.failure:
+            return
+        if state != 2:
+            self.failure = f'AG95 물체 감지 실패 (상태 {state:g})'
+            return
+        if not self.in_range(stroke):
+            self.failure = f'파지 폭 변화 {stroke*1000:.1f} mm'
+            return
+        if (not math.isfinite(sequence) or sequence <= 0
+                or (self.sequence is not None and sequence < self.sequence)):
+            self.failure = 'AG95 응답 순번 오류'
+            return
+        if sequence == self.sequence:
+            return
+        if not self.count or stamp - self.last > self.MAX_AGE_NS:
+            self.first, self.count = stamp, 0
+        self.sequence, self.last, self.stroke = sequence, stamp, stroke
+        self.count += 1
+
+    def confirmed(self, gap, now_ns):
+        return (not self.failure and self.count >= 3 and self.last - self.first >= 100_000_000
+                and 0 <= now_ns - self.last <= self.MAX_AGE_NS and self.in_range(gap)
+                and abs(gap - self.stroke) <= .0005)
+
+
 class ArmStillness:
     """Track uninterrupted joint feedback, including motion between camera calls."""
 
@@ -442,6 +535,7 @@ class ArmStillness:
 
 
 class RealVertical(RealPick):
+    SERIES_PANEL = False
     NODE_NAME = 'pbl_real_vertical'
     MANUAL_FEED = False
     INSPECTION_PREVIEWS = ('inspection_preview', 'inspection_path_preview')
@@ -521,7 +615,8 @@ class RealVertical(RealPick):
             raise ValueError('reset_pallet is only available in stationary check mode')
         if self.target and self.target not in CATALOG:
             raise ValueError(f'unknown target {self.target}')
-        if self.count < 1 or not self.pallet.max_layers:
+        series_board = self.MANUAL_FEED and self.SERIES_PANEL and self.pallet.max_layers == 0
+        if self.count < 1 or (not self.pallet.max_layers and not series_board):
             raise ValueError('count and max_layers must be positive')
         if not (0 < self.speed <= .15 and 0 < self.slow <= .10 and 0 < self.carry_speed <= .10
                 and 0 < self.wrist_speed <= .8):
@@ -549,7 +644,8 @@ class RealVertical(RealPick):
             self.create_subscription(Image, '/front_camera/camera/color/image_raw',
                                      self.on_front_image, qos_profile_sensor_data)
         if self.MANUAL_FEED and (self.mode != 'load' or self.inspection_pose != 'front90' or
-                                 self.target or self.count != 1 or not 1 <= self.pallet.max_layers <= 2 or
+                                 self.target or self.count != 1 or
+                                 (not series_board and not 1 <= self.pallet.max_layers <= 2) or
                                  self.default_label != '?' or self.code_labels or self.inspect_views != 1 or
                                  not self.refine or not self.full_open or self.drop_region):
             raise ValueError('manual feed requires single-part front90 loading on the deck')
@@ -760,8 +856,11 @@ class RealVertical(RealPick):
         """Display a late final frame without returning it to the motion planner."""
 
     @contextmanager
-    def close_detector(self, *, targeted=False):
+    def close_detector(self, *, targeted=False, buffer=False):
         service = 'verify_top' if targeted else 'detect_close_top'
+        if buffer:
+            service = 'verify_buffer_top'
+            targeted = True
         client = self.create_client(VerifyTop if targeted else pd.Trigger, '/pbl/perception/'+service)
         try:
             if not client.wait_for_service(timeout_sec=2.):
@@ -860,16 +959,18 @@ class RealVertical(RealPick):
             joints = self.solve_ik(test_pose, avoid_collisions=True, seed=joints)
             if joints is None or self.posture_issues(np.asarray(joints)):
                 raise Failure(f'{code} no valid raised pose for closed-gripper preflight')
-        self._check_closed_state(code, nominal, joints, [attachment(grasp)])
+        extra = H3Contact.STROKES if side_box.transverse_hex(code, getattr(grasp.obj, 'shape', '')) else ()
+        self._check_closed_state(code, nominal, joints, [attachment(grasp)], extra)
 
-    def _check_closed_state(self, code, nominal, joints, attached):
+    def _check_closed_state(self, code, nominal, joints, attached, extra=()):
         request = pd.GetStateValidity.Request()
         state = request.robot_state
         state.is_diff = True
         state.attached_collision_objects = attached
         state.joint_state.name = [*pd.ARM_JOINTS, gripper.JOINT]
-        for offset in (0., -.002, .002, -pd.GAP_TOLERANCE, pd.GAP_TOLERANCE):
-            angle = gripper.angle_for_gap(nominal + offset)
+        strokes = [nominal + offset for offset in (0., -.002, .002, -pd.GAP_TOLERANCE, pd.GAP_TOLERANCE)]
+        for stroke in (*strokes, *extra):
+            angle = gripper.angle_for_gap(stroke)
             state.joint_state.position = [*joints, angle]
             result = self.wait(self.validity.call_async(request), 3., f'closed {code} clearance')
             if not result.valid:
@@ -935,6 +1036,44 @@ class RealVertical(RealPick):
             raise Failure(f'AG95 stroke {gap*1000:.1f} mm, expected {expected*1000:.1f} mm')
         return gap
 
+    _h3_contact = None
+    _h3_subscription = None
+
+    def end_h3_contact(self):
+        if self._h3_subscription is not None:
+            self.destroy_subscription(self._h3_subscription)
+        self._h3_subscription = self._h3_contact = None
+
+    def check_held_gap(self, obj, *, initial=False):
+        expected = self.expected_gap(obj)
+        if not side_box.transverse_hex(obj.code, getattr(obj, 'shape', '')):
+            return self.check_gap(expected)
+        # A stroke change between the two ranges after lift is a failed hold.
+        if not initial and self._h3_contact is None:
+            return self.check_gap(expected, .004)
+        gap = self.settled_opening()
+        self.check_feedback()
+        if initial:
+            if abs(gap - expected) <= .004:
+                return gap
+            if not H3Contact.in_range(gap):
+                raise Failure(f'H3 누움 AG95 {gap*1000:.1f} mm · 파지 폭 범위 밖')
+            contact = self._h3_contact = H3Contact(self.get_clock().now().nanoseconds)
+            self._h3_subscription = self.create_subscription(
+                DynamicJointState, '/gripper/dynamic_joint_states',
+                lambda msg: contact.observe(msg, self.get_clock().now().nanoseconds), qos_profile_sensor_data)
+            self.pause(.4)
+            self.check_feedback()
+            gap = self.opening
+        if not self._h3_contact.confirmed(gap, self.get_clock().now().nanoseconds):
+            reason = self._h3_contact.failure or 'AG95 새 응답 부족 또는 파지 폭 불일치'
+            raise Failure(f'H3 누움 AG95 {gap*1000:.1f} mm · {reason}')
+        if initial:
+            message = f'H3 누움 · AG95 {gap*1000:.1f} mm · 물체 감지 확인 · 68~70 mm 유지 검사'
+            self.status(message)
+            self.get_logger().info(message)
+        return gap
+
     def supply_scene(self):
         request = pd.GetPlanningScene.Request()
         request.components.components = pd.PlanningSceneComponents.WORLD_OBJECT_NAMES
@@ -961,13 +1100,13 @@ class RealVertical(RealPick):
                  for o in scene.world.collision_objects if o.id.startswith(SUPPLY) and o.id not in keep]
         self.apply_objects(stale + current)
 
-    def pick(self, grasp):
+    def pick(self, grasp, *, buffer_id=None):
         obj = grasp.obj
         x, y = obj.pose.position.x, obj.pose.position.y
         clearance = grasp.tcp_z - pd.TABLE_Z - ba_tip.TIP_SWEEP
         if not clearance >= ba_tip.FLOOR_CLEARANCE - 1e-9:
             raise Failure('B_A fingertip sweep too low above supply')
-        if side_box.part_of(obj).shape == 'hex':
+        if side_box.part_of(obj).shape == 'hex' or side_box.transverse_hex(obj.code, getattr(obj, 'shape', '')):
             self.get_logger().info(ba_tip.hex_grasp_summary(grasp))
         self.get_logger().info(
             f'{obj.code} B_A TCP above supply {1000*(grasp.tcp_z-pd.TABLE_Z):.1f} mm, '
@@ -978,19 +1117,23 @@ class RealVertical(RealPick):
         if stroke - 2*ba_tip.LIP_INSET < max(ba_tip.approach_span(obj), obj.width) + 2*pd.MIN_MARGIN:
             raise Failure('insufficient measured B_A opening before descent')
         self.move_to(grasp.above_joints, f'above {obj.code}')
-        self.apply_objects([CollisionObject(id=SUPPLY + str(self.source_index), operation=CollisionObject.REMOVE)])
+        source = buffer_id or SUPPLY + str(self.source_index)
+        self.apply_objects([CollisionObject(id=source, operation=CollisionObject.REMOVE)])
         self.straight(tool_pose(x, y, grasp.tcp_z, grasp.yaw), True, 'descend')
         # Leave evidence of an interrupted cycle even if the task or MoveIt restarts.
         self.pending.write_text(obj.code + '\n')
+        self.end_h3_contact()
         self.set_gripper(self.FINGERS.CLOSED_ANGLE, 'grasp')
-        self.check_gap(self.expected_gap(obj))
+        self.check_held_gap(obj, initial=True)
         # Separate from the support before introducing the part as collision geometry.
         self.straight(tool_pose(x, y, grasp.tcp_z + .005, grasp.yaw), True, 'break contact')
+        if self._h3_contact is not None:
+            self.check_held_gap(obj)
         self.apply_objects([], [attachment(grasp)])
         if self.attached() != {HELD}:
             raise Failure('MoveIt did not attach the held part')
         self.straight(tool_pose(x, y, self.carry_height(grasp), grasp.yaw), True, 'lift')
-        self.check_gap(self.expected_gap(obj))
+        self.check_held_gap(obj)
 
     def transfer_plan(self, grasp, spot):
         """Check both the carry and the complete upright descent before moving."""
@@ -1030,10 +1173,17 @@ class RealVertical(RealPick):
                 reason = str(error)
         raise pd.BlockedDescent(reason)
 
-    def deliver(self, grasp, label=None):
+    def report_placement(self, grasp, spot, *, area=None, label='?'):
+        """Panel hook. A destination is provisional until a transfer plan succeeds."""
+
+    def deliver(self, grasp, label=None, *, from_buffer=None):
         """A None label means a pick or inspection trial, returned to its source."""
         item = self.item(grasp, label)
         area = getattr(self, 'destination', 'pallet') if label else None
+        if from_buffer is not None:
+            if area != 'pallet' or from_buffer.get('area') not in ('N', 'F'):
+                raise Failure('invalid buffer transfer')
+            item.name = from_buffer['name']
         skip = []
         for attempt in range(7):
             if area in ('N', 'F'):
@@ -1051,14 +1201,16 @@ class RealVertical(RealPick):
                 self.get_logger().warning(f'blocked placement ({spot.x:.3f}, {spot.y:.3f}): {error}')
                 skip.append((spot.x, spot.y, spot.closing))
 
-        self.check_gap(self.expected_gap(grasp.obj))
+        self.report_placement(grasp, spot, area=area, label=label)
+        self.check_held_gap(grasp.obj)
         if self.attached() != {HELD}:
             raise Failure('held part missing before transfer')
         if path is not None:
             self.execute_straight(path, 'carry')
-        self.check_gap(self.expected_gap(grasp.obj))
+        self.check_held_gap(grasp.obj)
         self.straight(release, True, 'vertical release approach')
-        self.check_gap(self.expected_gap(grasp.obj))
+        self.check_held_gap(grasp.obj)
+        self.end_h3_contact()
         self.set_gripper(grasp.open_angle, 'release')
         self.check_gap(gripper.gap_for_angle(grasp.open_angle), .002)
 
@@ -1074,14 +1226,21 @@ class RealVertical(RealPick):
             name = (f'buffer_{area}_' if buffer else 'pallet_') + item.name.replace('#', '_')
             world.append(self.scene_object(name, item.shape, spot, item.height))
             (self.buffers if buffer else self.pallet).add(item.name, label, spot, item.height, item.shape)
+            if from_buffer is not None:
+                self.buffers.remove(item.name)
+                self.saved.remove(from_buffer)
             self.saved.append(dict(name=item.name, label=label, height=item.height, shape=item.shape,
                                    scene_id=name, placement=asdict(spot)))
             if buffer:
                 self.saved[-1]['area'] = area
             if self.MANUAL_FEED:
-                self.saved[-1]['inspection_file'] = self.inspection_file
+                # The packing shape alone loses the side face of a box or hexagon.
+                self.saved[-1]['stl_pose'] = getattr(grasp.obj, 'shape', item.shape)
+                self.saved[-1]['inspection_file'] = (from_buffer.get('inspection_file') if from_buffer
+                                                      else self.inspection_file)
                 # Which camera read the label: 'top' (wrist close view) or 'front' (front90).
-                self.saved[-1]['label_view'] = getattr(self, 'label_view', None)
+                self.saved[-1]['label_view'] = (from_buffer.get('label_view') if from_buffer
+                                                else getattr(self, 'label_view', None))
             self.save_pallet(self.saved)
             where = f'buffer {area}' if buffer else f'layer {spot.layer}'
             self.get_logger().info(f'{item.name} {label} {where}, '
@@ -1100,26 +1259,36 @@ class RealVertical(RealPick):
         """Hook for the feed: more views of a part whose label is still unknown."""
         return grasp, label
 
+    def destination_option(self, grasp, label):
+        """Use the same routing rules for the empty-hand check and after inspection."""
+        if self.use_buffers and label == 'F':
+            spot = self.spot(grasp, 'F', label)
+            if spot:
+                return 'F', spot
+        spot = self.placement(self.item(grasp, label))
+        if spot:
+            return 'pallet', spot
+        if self.use_buffers:
+            spot = self.spot(grasp, 'N', label)
+            if spot:
+                return 'N', spot
+        return None, None
+
     def destination_for(self, grasp, label):
-        """'pallet', 'F' or 'N' for the held part, or None if nothing is free."""
-        if not self.use_buffers:
-            return 'pallet' if self.placement(self.item(grasp, label)) else None
-        if label == 'F' and self.spot(grasp, 'F', label):
-            return 'F'
-        if self.placement(self.item(grasp, label)):
-            return 'pallet'
-        return 'N' if self.spot(grasp, 'N', label) else None
+        return self.destination_option(grasp, label)[0]
 
     def has_destination(self, grasp, label):
-        """Before the label is read: any place the part could go."""
-        if self.placement(self.item(grasp, label)):
-            return True
-        return self.use_buffers and any(self.spot(grasp, area, label) for area in ('N', 'F'))
+        """A '?' must have a deck or N-buffer fallback before lifting for front inspection."""
+        area, spot = self.destination_option(grasp, label)
+        self.report_placement(grasp, spot, area=None if area == 'pallet' else area, label=label)
+        return spot is not None
 
     def placement(self, item, skip=()):
         if not self.drop_region:
-            # With two layers, fill the deck first. Stacking rules stay in packing.
-            return vertical_packing.choose(self.pallet, item, skip, deck_first=self.pallet.max_layers > 1)
+            # In batches, save deck space for later H and unread labels.
+            stack = self.use_buffers and item.label in ('N', 'F')
+            return vertical_packing.choose(self.pallet, item, skip,
+                                           deck_first=self.pallet.max_layers > 1 and not stack)
         # Constrain the whole footprint, including retries after a blocked descent.
         spot = vertical_packing.find(self.pallet, item, region=self.drop_region, skip=skip,
                                      skip_distance=.015)
@@ -1165,11 +1334,11 @@ class RealVertical(RealPick):
     def look_at_held(self, grasp):
         if self.MANUAL_FEED or self.show_before_load or (
                 self.mode == 'inspect' and not self.count_publishers(self.label_topic)):
-            self.check_gap(self.expected_gap(grasp.obj))
+            self.check_held_gap(grasp.obj)
             since = self.get_clock().now()
             self.status(f'{grasp.obj.code} presented for visual inspection')
             self.pause(self.view_hold)
-            self.check_gap(self.expected_gap(grasp.obj))
+            self.check_held_gap(grasp.obj)
             if not self.front_ready(since):
                 self.presentation_ok = False
                 self.get_logger().warning('No new front image at the inspection pose')
@@ -1226,7 +1395,7 @@ class RealVertical(RealPick):
             return
         label = self.label_for(code) if self.mode == 'load' else None
         if label and not self.has_destination(grasp, label):
-            raise Failure('no placement after refinement')
+            raise NoSlotBeforePick(f'{code} 근접 확인 후 적재 가능한 자리 없음')
         # A label already read from the close top view replaces the front90 trip.
         front = self.front_needed() if self.MANUAL_FEED else True
         present = (self.MANUAL_FEED or self.show_before_load or self.mode == 'inspect') and front
@@ -1311,7 +1480,7 @@ class RealVertical(RealPick):
         from .vertical_preview import tcp_pose
         if self.attached() != {HELD}:
             raise Failure(f'{view} requires the held part in MoveIt')
-        self.check_gap(self.expected_gap(grasp.obj))
+        self.check_held_gap(grasp.obj)
         start = np.asarray(self.arm())
         home = tcp_pose(self, start)
         target, joints, _ = self.inspection_plan(grasp, closing)
@@ -1326,7 +1495,7 @@ class RealVertical(RealPick):
             if not np.allclose(q, goal, atol=.005, rtol=0.):
                 raise Failure(f'{name}: endpoint mismatch')
         for i, (name, path, expected, goal) in enumerate(legs):
-            self.check_gap(self.expected_gap(grasp.obj))
+            self.check_held_gap(grasp.obj)
             if self.attached() != {HELD} or not np.allclose(self.arm(), expected, atol=.005, rtol=0.):
                 raise Failure(f'{name}: start state changed')
             self.execute_straight(path, name)
@@ -1336,7 +1505,7 @@ class RealVertical(RealPick):
                 raise Failure(f'{name}: measured endpoint mismatch')
             if i == 0:
                 seen = self.look_at_held(grasp)
-        self.check_gap(self.expected_gap(grasp.obj))
+        self.check_held_gap(grasp.obj)
         return seen
 
     def check_front90(self, code=None, shape=''):

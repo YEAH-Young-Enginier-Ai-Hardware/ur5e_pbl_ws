@@ -275,3 +275,107 @@ def test_panel_switches_camera_and_clears_old_result(preview_panel):
     view.tabs[yolo_view.BOTH].invoke()
     assert set(view.photos) == {fy.WRIST}
     assert view.live_frames[fy.FRONT] is not front_slot
+
+
+def test_pallet_preview_commit_reset_and_camera_coexistence(preview_panel):
+    panel, _ = preview_panel
+    view = panel.pallet
+    bounds = (.19, .49, .30, .50)
+    entry = dict(name='C4#1', height=.045, label='N', stl_pose='cylinder',
+                 placement=dict(x=.24, y=.35, base=.025, layer=1, box=[.2, .31, .28, .39]))
+
+    def send(kind, data):
+        panel.events.put((kind, data))
+        panel.poll()
+        panel.root.update_idletasks()
+
+    def texts():
+        c = view.canvas
+        return [c.itemcget(i, 'text') for i in c.find_all() if c.type(i) == 'text']
+
+    send('pallet', (bounds, .025, ()))
+    send('placement', entry)
+    assert '0개 적재' in view.count['text'] and '배치 후보   C4#1' in texts()
+    assert 'C4' in texts() and view.photo
+    send('placement', dict(entry, area='F'))
+    assert 'C4' not in texts() and 'F 버퍼   ·   라벨 N' in texts()
+    send('pallet', (bounds, .025, (entry, dict(entry, area='F', name='C4#2'))))
+    assert view.pending is None and view.count['text'] == '1개 적재  ·  버퍼 1'
+    assert texts().count('C4') == 1
+    view.filter.invoke()
+    view.filter.invoke()
+    assert view.layer == 2 and 'C4' not in texts()
+    view.expand.invoke()
+    panel.root.update_idletasks()
+    assert view.large and view.card.winfo_height() == panel.viewer.canvas.winfo_height()
+    view.fold.invoke()
+    panel.root.update_idletasks()
+    assert view.folded and not view.large and panel.camera.card.winfo_ismapped()
+    view.fold.invoke()
+    send('placement', entry)
+    send('clear', '스캔 초기화')
+    assert view.pending is None and 'C4' in texts()
+    send('pallet', (bounds, .025, ()))
+    assert '빈 팔레트' in texts() and 'C4' not in texts()
+
+
+def test_series_panel_never_starts_the_next_round_from_an_event(preview_panel):
+    panel, _ = preview_panel
+    panel.thread = Mock()
+
+    def show(kind, event):
+        panel.events.put((kind, event))
+        panel.poll()
+        panel.root.update_idletasks()
+
+    try:
+        show('pallet', ((.19, .49, .30, .50), .025, ()))
+        show('ready', '작업 대기')
+        assert panel.series['text'] == '전체 적재 시작'
+        panel.series.invoke()
+        panel.series.invoke()
+        assert panel.commands.get_nowait()[0] == 'series_start' and panel.commands.empty()
+        show('refill', (1, 2, True, '잔여 2개'))
+        assert '2개 재시도' in panel.series['text']
+        assert str(panel.pallet_reset['state']) == str(panel.load['state']) == 'disabled'
+        assert panel.commands.empty()
+        panel.series.invoke()
+        assert panel.commands.get_nowait()[0] == 'series_next'
+        show('refill', (2, 4, False, '4개 공급 대기'))
+        assert '공급 완료' in panel.series['text'] and '2차' in panel.series['text']
+        assert panel.commands.empty()
+        panel.multi_batch.invoke()
+        assert panel.commands.get_nowait()[0] == 'series_end'
+        show('batch_only', '2층 가능')
+        assert str(panel.series['state']) == 'normal' and str(panel.load['state']) == 'disabled'
+        show('full', '만재')
+        assert str(panel.series['state']) == 'disabled'
+    finally:
+        panel.thread = None
+
+
+def test_panel_buffer_retry_at_22_and_upper_layer_filter(preview_panel):
+    panel, _ = preview_panel
+    panel.thread = Mock()
+    try:
+        entries = [dict(name=f'B1#{i+1}', label='N', height=.04, stl_pose='box',
+                        placement=dict(x=.23+.08*(i//8), y=.35,
+                                       box=[.20, .32, .27, .365], base=.025+.04*(i%8),
+                                       layer=1+i%8)) for i in range(22)]
+        entries[-1]['area'] = 'N'
+        panel.events.put(('pallet', ((.19, .49, .30, .50), .025, entries)))
+        panel.events.put(('pending', '팔레트 21/22 · 버퍼 1개 남음'))
+        panel.poll()
+        assert '재시도' in panel.series['text'] and str(panel.multi_batch['state']) == 'disabled'
+        assert panel.commands.empty()
+        for layer in (*range(1, 9), 0):
+            panel.pallet.filter.invoke()
+            assert panel.pallet.layer == layer
+            if layer == 8:
+                canvas = panel.pallet.canvas
+                assert '● 8층 2개' in [canvas.itemcget(i, 'text') for i in canvas.find_all()
+                                     if canvas.type(i) == 'text']
+        panel.series.invoke()
+        assert panel.commands.get_nowait()[0] == 'drain'
+    finally:
+        panel.thread = None

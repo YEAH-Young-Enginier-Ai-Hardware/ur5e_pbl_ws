@@ -1,0 +1,140 @@
+"""Reacquire a recorded temporary placement and move it onto the single pallet."""
+import math
+
+from pbl_interfaces.msg import DetectedObject
+from pbl_perception import side_box
+from pbl_perception.catalog import CATALOG, HEIGHT_TOLERANCE
+
+from . import ba_tip, pick_demo as pd, real_vertical as rv, series_packing
+from .real_pick import RealPick
+
+
+def reference(node, entry):
+    """Reconstruct the nominal top for the wrist camera, never a blind pickup."""
+    code, serial = entry['name'].split('#')
+    area, site = entry['area'], entry['placement']
+    shape = entry.get('stl_pose', entry['shape'])
+    if (area not in ('N', 'F') or code not in CATALOG or not serial.isdecimal()
+            or entry['scene_id'] != f'buffer_{area}_{code}_{serial}'
+            or entry['label'] not in ('N', 'F', 'H', '?')
+            or site['closing'] not in ('x', 'y') or site['layer'] != 1
+            or abs(site['base']-pd.TABLE_Z) > 1e-6):
+        raise pd.Failure('버퍼 기록과 실물 배치를 확인하세요.')
+    obj = DetectedObject(code=code, shape=shape, accepted=True)
+    part = side_box.part_of(obj)
+    if (shape not in (CATALOG[code].shape, *side_box.POSES) or entry['shape'] != part.shape
+            or not math.isclose(entry['height'], part.height, abs_tol=1e-6)):
+        raise pd.Failure(f'{code} 버퍼 자세 기록 불일치')
+    obj.height, obj.length, obj.width, obj.grasp_width = part.height, part.length, part.width, part.grip
+    obj.yaw_symmetry = side_box.symmetry_of(obj)
+    p = obj.pose.position
+    p.x, p.y, p.z = float(site['x']), float(site['y']), pd.TABLE_Z + part.height
+    yaw = math.pi/2 if site['closing'] == 'y' else 0.
+    if part.shape == 'hex':
+        yaw -= ba_tip.HEX_YAW_OFFSET
+    obj.pose.orientation.z, obj.pose.orientation.w = math.sin(yaw/2), math.cos(yaw/2)
+    grasp = pd.Grasp(obj, yaw, site['open_angle'], pd.TABLE_Z + site['tcp_above_bottom'], None)
+    item = node.item(grasp, entry['label'])
+    item.name = entry['name']
+    dx, dy = item.along_closing/2, item.along_other/2
+    if site['closing'] == 'y':
+        dx, dy = dy, dx
+    x0, x1, y0, y1 = node.areas[area]
+    expected = (p.x-dx, p.y-dy, p.x+dx, p.y+dy)
+    if (not (x0+dx <= p.x <= x1-dx and y0+dy <= p.y <= y1-dy)
+            or any(abs(a-b) > 1e-6 for a, b in zip(expected, site['box'], strict=True))):
+        raise pd.Failure(f'{code} 버퍼 크기 또는 위치 불일치')
+    return grasp, item
+
+
+def verify(node, entry, initial):
+    """Require a fresh, aligned depth silhouette, with its own height and obstacle measurements."""
+    with node.close_detector(buffer=True) as client:
+        if not .26 <= node.refine_height <= .34:
+            raise pd.Failure('버퍼 손목 촬영 거리 확인 필요')
+        node.move_for_close(initial)
+        seen = node.capture_at_rest(client=client, target=initial.obj)
+    index, problem = rv.close_match(initial.obj, seen, node.close_entries, node.refine_match)
+    if problem or index is None:
+        raise pd.Failure(f"{entry['name']} 버퍼 재확인 실패 · {problem}")
+    obj = seen[index]
+    info = node.close_entries[index]['close']
+    if (info.get('method') != 'top_iou' or not info.get('aligned') or info.get('reclassified')
+            or info.get('clearance_error') or obj.code != initial.obj.code or obj.shape != initial.obj.shape
+            or not abs(info.get('buffer_dz', math.inf)) <= HEIGHT_TOLERANCE
+            or not abs(obj.grasp_width-initial.obj.grasp_width) <= .001):
+        raise pd.Failure(f"{entry['name']} 버퍼 실측 자세 또는 장애물 확인 실패")
+    x0, x1, y0, y1 = node.areas[entry['area']]
+    if not all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in pd.outline(obj)):
+        raise pd.Failure('버퍼 실측 외곽이 지정 영역 밖입니다.')
+    if rv.lift_blocked(obj, seen):
+        raise pd.Failure(rv.LIFT_COLLISION_REASON)
+    # The staging-area check in RealVertical.plan_grasp applies only to supply picks.
+    # Here the source is bounded by the verified buffer, with the same B_A and IK checks.
+    minimum = ba_tip.min_tcp_z(pd.TABLE_Z + max(0., info['buffer_dz']))
+    grasp, reason = RealPick.plan_grasp(node, obj, seen, minimum_tcp_z=minimum)
+    if grasp is None:
+        raise pd.Failure(f"{entry['name']} 버퍼 파지 불가 · {reason}")
+    return grasp
+
+
+def drain(node, heavy, progress, *, final):
+    """Replan after each successful release. No automatic retry on a motion or vision fault."""
+    moved = 0
+    while True:
+        waiting = {e['name']: e for e in node.saved if e.get('area') in ('F', 'N')}
+        if not waiting:
+            return moved
+        node.require_scan()
+        if (node.buffers.check() or node.pallet.check()
+                or {p.name for p in node.buffers.placed} != set(waiting)):
+            raise pd.Failure('버퍼와 팔레트 기록 확인 필요')
+        refs = {name: reference(node, e) for name, e in waiting.items()}
+        move = series_packing.next_buffer(node.pallet, [it for _, it in refs.values()], heavy, final=final)
+        # Searching transfer orders can outlast a joint-state update.
+        node.pause(.1)
+        node.require_scan()
+        if not move:
+            progress(f'버퍼 {len(waiting)}개 대기 · 현재 옮길 수 있는 팔레트 자리 없음' if final else
+                     f'버퍼 {len(waiting)}개 임시 보관 · 다음 묶음에서 다시 배치 계산')
+            if final:
+                placed_h = series_packing.heavy_on_deck(node.pallet)
+                for name, entry in waiting.items():
+                    if entry['label'] == 'N' and placed_h < heavy:
+                        reason = f'1층 H {placed_h}/{heavy} · N은 1층 대기 중 · 조건을 만족하는 상층 없음'
+                    elif entry['label'] in ('H', '?'):
+                        reason = '1층에 놓을 공간 또는 그리퍼 여유 부족'
+                    else:
+                        reason = '바닥과 상층에 지지·간격·그리퍼 조건을 모두 만족하는 자리 없음'
+                    progress(f"{name} ({entry['label']}) · {reason}")
+            return moved
+        item, target = move
+        entry = waiting[item.name]
+        node.supply_scene()
+        progress(f'버퍼 재검증 · {item.name} ({item.label}) → 팔레트 {target.layer}층 후보')
+        node.moving_cycle = True
+        node.buffer_source = entry
+        node.buffer_target = target
+        try:
+            grasp = verify(node, entry, refs[item.name][0])
+            if node.placement(node.item(grasp, item.label)) is None:
+                raise pd.Failure('버퍼 재검증 후 배치 후보 없음 · 파지 보류')
+            node.check_closed_grasp(grasp)
+            node.require_empty()
+            node.supply_scene()
+            node.destination = 'pallet'
+            node.pick(grasp, buffer_id=entry['scene_id'])
+            node.deliver(grasp, item.label, from_buffer=entry)
+            node.go_to_scan()
+        finally:
+            node.buffer_source = None
+            node.buffer_target = None
+            node.moving_cycle = False
+        node.pause(.3)
+        node.require_scan()
+        node.supply_scene()
+        if (node.pallet.check() or node.buffers.check() or len(node.buffers.placed) != len(waiting)-1
+                or node.saved[-1]['name'] != item.name or node.saved[-1].get('area')):
+            raise pd.Failure('버퍼 이송 후 기록 불일치')
+        moved += 1
+        progress(f'{item.name} 버퍼 이송 완료 · 팔레트 {len(node.pallet.placed)}개')

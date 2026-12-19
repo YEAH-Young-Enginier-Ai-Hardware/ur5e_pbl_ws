@@ -9,6 +9,18 @@ from pbl_task import feed_panel as panel
 from pbl_task.real_feed import RealFeed
 
 
+def test_panel_forwards_deferred_parts_after_wrist_destination_veto():
+    with patch.object(panel.real_vertical, 'main') as main:
+        panel.worker('standard', 'yolo', Queue(), Queue())
+    cls = main.call_args.args[0]
+    node = cls.__new__(cls)
+    node.report_scene = Mock()
+    with patch.object(panel, 'report_detections'), patch.object(
+            RealFeed, 'select_part', return_value=None) as select:
+        node.select_part([], deferred=[(.6, .1)])
+    select.assert_called_once_with([], preview=False, deferred=[(.6, .1)])
+
+
 def test_panel_displays_only_fixed_preview_matching_the_current_scan():
     import numpy as np
     from pbl_interfaces.msg import DetectedObjectArray
@@ -280,6 +292,8 @@ def test_pallet_reset_is_available_when_full_and_requests_no_motion():
     n = Mock(saved=[{'scene_id': 'pallet_C1_1'}])
     n.pallet.check.return_value = False
     n.deck_available.side_effect = [False, True]
+    n.series_available.return_value = False
+    n.batch_available.return_value = False
     n.clear_pallet_records.side_effect = lambda _: n.saved.clear()
     actions = iter(('pallet_reset', 'quit'))
 
@@ -308,3 +322,173 @@ def test_panel_summarises_fragments_but_keeps_other_obstacles_and_raw_data(close
     assert len(messages) == 2
     assert '불안정' in messages[0] and '조각 2개' in messages[1] and status in messages[1]
     assert len(objects) == 3 and not any(o.accepted for o in objects)
+
+
+def series_node():
+    n = Mock(saved=[], registration_error='')
+    n.at_scan.return_value = n.deck_available.return_value = True
+    n.pallet.check.return_value = []
+    return n
+
+
+def run_actions(n, actions, queue=None):
+    queue = queue or Queue()
+    events = []
+    actions = iter(actions)
+
+    def event(kind, text):
+        events.append((kind, text))
+        if kind in ('ready', 'refill', 'full', 'batch_only', 'complete', 'pending', 'series_only'):
+            queue.put((next(actions), time.monotonic()))
+
+    with patch.object(panel.rclpy, 'ok', return_value=True), patch.object(
+            panel.rclpy, 'spin_once', side_effect=[None]*20):
+        assert panel.operate(n, queue, event)
+    return events
+
+
+def test_series_requires_new_confirmation_for_each_four_and_keeps_records():
+    n, queue = series_node(), Queue()
+
+    def batch(count, progress):
+        assert count == 4
+        queue.put(('series_next', time.monotonic()))   # pressed during motion
+        n.saved.extend([{}, {'area': 'F'}, {'area': 'N'}, {}])
+        return count
+
+    n.feed_batch.side_effect = batch
+    events = run_actions(n, ['series_start', 'series_next', 'series_end', 'quit'], queue)
+    waits = [data for kind, data in events if kind == 'refill']
+    assert [data[:3] for data in waits] == [(2, 4, False), (3, 4, False)]
+    assert '4개 공급 대기' in waits[-1][-1]
+    assert n.feed_batch.call_count == 2
+    assert any('이번 작업 8개' in line and '팔레트 4개 · F 버퍼 2개 · N 버퍼 2개' in line
+               for kind, line in events if kind == 'log')
+    n.clear_pallet_records.assert_not_called()
+    n.scan_step.assert_not_called()
+
+
+def test_series_zero_and_partial_results_retry_only_outstanding_count():
+    n = series_node()
+    outcomes = iter([0, 2, 2])
+
+    def batch(count, progress):
+        done = next(outcomes)
+        n.saved.extend({} for _ in range(done))
+        return done
+
+    n.feed_batch.side_effect = batch
+    events = run_actions(n, ['series_start', 'series_next', 'series_next', 'series_end', 'quit'])
+    assert [c.args[0] for c in n.feed_batch.call_args_list] == [4, 4, 2]
+    assert [text[:3] for k, text in events if k == 'refill'] == [
+        (1, 4, True), (1, 2, True), (2, 4, False)]
+
+
+def test_series_no_pallet_floor_still_runs_with_buffer_then_stops_when_full():
+    n = series_node()
+    n.deck_available.return_value = False
+    n.series_available.return_value = False
+    n.batch_available.side_effect = [True, False]
+    n.feed_batch.return_value = 0
+    events = run_actions(n, ['series_start', 'quit'])
+    assert [k for k, _ in events if k != 'log'] == ['batch_only', 'full']
+    n.feed_batch.assert_called_once()
+
+
+@pytest.mark.parametrize('command', ['pallet_reset', 'series_start', 'multi_batch', 'load', 'scan_30'])
+def test_series_disallows_other_motion_and_reset_during_refill(command):
+    n = series_node()
+    n.feed_batch.return_value = 0
+    with pytest.raises(panel.Failure, match='입력이 만료'):
+        run_actions(n, ['series_start', command])
+    n.feed_batch.assert_called_once()
+    n.clear_pallet_records.assert_not_called()
+    n.feed_step.assert_not_called()
+    n.scan_step.assert_not_called()
+
+
+def test_series_never_offers_refill_after_fault_or_record_mismatch():
+    n = series_node()
+    n.feed_batch.return_value = 4
+    with pytest.raises(panel.Failure, match='수량'):
+        run_actions(n, ['series_start'])
+    n.feed_batch.side_effect = panel.Failure('motion stopped')
+    with pytest.raises(panel.Failure, match='motion stopped'):
+        run_actions(n, ['series_start'])
+    n.go_to_scan.assert_not_called()
+
+
+@pytest.mark.parametrize('existing,counts', [
+    (0, [4, 4, 4, 4, 4, 2]), (1, [3, 4, 4, 4, 4, 2]), (18, [2, 2]), (21, [1])])
+def test_series_stops_at_22_including_buffer_and_restored_parts(existing, counts):
+    n = series_node()
+    records = [dict(label=k, area='F' if k == 'F' else None) for k in 'NHNF'*5+'NN']
+    n.saved = records[:existing]
+
+    def batch(count, progress):
+        n.saved.extend(records[len(n.saved):len(n.saved)+count])
+        return count
+
+    n.feed_batch.side_effect = batch
+    events = run_actions(n, ['series_start'] + ['series_next']*(len(counts)-1) + ['quit'])
+    assert [c.args[0] for c in n.feed_batch.call_args_list] == counts
+    assert [e[1] for k, e in events if k == 'refill'] == counts[1:]
+    assert events[-1][0] == 'pending'
+    assert panel.label_totals(n.saved) == '공급 22/22   H 5/5   F 5/5   N 12/12   ? 0'
+    with pytest.raises(panel.Failure, match='목표 수량'):
+        run_actions(n, ['series_start'])
+    assert n.feed_batch.call_count == len(counts)
+
+
+def test_series_does_not_adjust_uncertain_labels_to_match_targets():
+    n = series_node()
+    n.saved = [dict(label='H') for _ in range(21)]
+
+    def batch(count, progress):
+        n.saved.append(dict(label='?', area='N'))
+        return 1
+
+    n.feed_batch.side_effect = batch
+    events = run_actions(n, ['series_start', 'quit'])
+    assert any('라벨 목표 수량 초과' in e for k, e in events if k == 'log')
+    assert panel.label_totals(n.saved) == '공급 22/22   H 21/5   F 0/5   N 0/12   ? 1'
+
+
+def test_series_done_requires_all_22_on_the_pallet_and_no_new_supply_after_22():
+    n = series_node()
+    n.saved = [dict(label='N') for _ in range(21)] + [dict(label='F', area='F')]
+
+    def drain(progress):
+        assert n.series_active
+        n.saved[-1].pop('area')
+
+    n.finish_buffers.side_effect = drain
+    events = run_actions(n, ['drain', 'quit'])
+    assert [kind for kind, _ in events if kind != 'log'] == ['pending', 'complete']
+    n.feed_batch.assert_not_called()
+    assert not n.series_active
+    with pytest.raises(panel.Failure, match='버퍼 이송'):
+        run_actions(n, ['drain'])
+
+
+def test_series_available_above_two_layers():
+    n = series_node()
+    n.deck_available.return_value = n.batch_available.return_value = False
+    n.series_available.return_value = True
+    n.feed_batch.return_value = 0
+    events = run_actions(n, ['series_start', 'series_end', 'quit'])
+    assert [kind for kind, _ in events if kind != 'log'] == ['series_only', 'refill', 'series_only']
+    assert not n.series_active
+
+
+def test_side_hex_too_wide_is_reported_separately_from_pallet_capacity():
+    part = SimpleNamespace(code='H3', shape='hex_side', width=.090, grasp_width=.090)
+    log = []
+    with patch.object(panel.real_vertical, 'collision_supply', return_value=[]):
+        panel.report_grasp_skip(SimpleNamespace(closed_world=True), part,
+                                'insufficient clearance at the 89 mm B_A tip opening',
+                                [part], lambda k, msg: log.append(msg))
+    message, = log
+    assert all(word in message for word in ('누운 육각기둥', '개구 부족', '90.0 mm', '89.0 mm'))
+    assert '세운 자세의 파지 폭 79.7 mm' in message and '재촬영' in message
+    assert '빈자리' not in message

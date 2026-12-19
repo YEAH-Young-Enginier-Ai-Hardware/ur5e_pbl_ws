@@ -230,9 +230,8 @@ class RealPick(PickDemo):
         seen = self.observe_close(grasp)
         if any((entry.get('close') or {}).get('method') == 'top_iou'
                for entry in (getattr(self, 'close_entries', None) or ())):
-            # The scan supplies identity, dimensions and the top height. The
-            # close top outline, aligned within a bounded move of the scan
-            # pose (verified in close_match), supplies the grasp XY and yaw.
+            # The close outline supplies XY and yaw. Only a depth-verified
+            # lying H3 may replace the scan's top Z and measured width.
             index = next(i for i, entry in enumerate(self.close_entries) if entry.get('close'))
             close, info = seen[index], self.close_entries[index]['close']
             target = obj
@@ -243,14 +242,18 @@ class RealPick(PickDemo):
                 target.pose.orientation = deepcopy(close.pose.orientation)
             changed = info.get('reclassified')
             if changed:
-                # The close outline identified another catalog top of the same
-                # height. Take its identity, posed shape and catalog size.
+                # Preserve the scan object for the original scene and history.
                 from .real_vertical import RECLASSIFIED_REASON
                 for field in ('code', 'shape', 'length', 'width', 'grasp_width', 'yaw_symmetry'):
                     setattr(target, field, getattr(close, field))
                 target.accepted, target.reason = True, RECLASSIFIED_REASON
                 self.get_logger().warning(f"close top outline: {changed['scan']} -> {changed['close']}")
                 self.status(f"근접 윗면 형상으로 판정 변경 · {changed['scan']} → {changed['close']}")
+            if side_box.transverse_hex(close.code, close.shape):
+                if not (info.get('aligned') and info.get('h3_height') and info.get('h3_width')):
+                    raise Failure('H3 누움 근접 높이·폭 재검증 결과 없음')
+                target.pose.position.z = close.pose.position.z
+                target.height, target.width = close.height, close.width
             obstacles = [o for o, entry in zip(seen, self.close_entries, strict=True)
                          if not entry.get('close')]
             # The scan copy of the target must not remain as its own neighbour.

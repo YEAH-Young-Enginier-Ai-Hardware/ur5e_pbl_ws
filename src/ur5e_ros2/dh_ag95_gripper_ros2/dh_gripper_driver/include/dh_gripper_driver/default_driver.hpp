@@ -70,6 +70,7 @@ public:
    * @return uint8_t A value between 0x00 (fully open) and 0xFF (fully closed).
    */
   uint16_t get_gripper_position() override;
+  uint16_t get_grip_state() override;
 
   /**
    * @brief Returns true if the gripper is currently moving, false otherwise.
@@ -109,6 +110,7 @@ private:
    * @throw serial::IOException on failure to successfully communicate with gripper port
    */
   void update_status();
+  uint16_t read_register(uint16_t address);
 
   std::unique_ptr<Serial> serial_ = nullptr;
   uint8_t slave_address_;

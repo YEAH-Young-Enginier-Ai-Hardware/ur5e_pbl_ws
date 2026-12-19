@@ -151,7 +151,18 @@ protected:
   std::atomic<uint16_t> write_command_;
   std::atomic<uint8_t> write_force_;
   std::atomic<uint16_t> write_speed_;
-  std::atomic<uint16_t> gripper_current_state_;
+  // Publish one coherent serial poll, even though controller_manager reads
+  // this snapshot at a much higher rate than the device replies.
+  struct GripperSample
+  {
+    uint16_t position;
+    int16_t grip_state;
+    uint32_t sequence;
+  };
+  std::atomic<GripperSample> sample_{GripperSample{0, -1, 0}};
+  bool report_grip_state_ = false;
+  double grip_state_ = -1.0;
+  double grip_sample_ = 0.0;
 
   double reactivate_gripper_cmd_ = 0.0;
   std::atomic<bool> reactivate_gripper_async_cmd_;

@@ -91,17 +91,23 @@ def footprint(code, pose):
 # along the former vertical axis instead (local +X of footprint()).
 
 # A hexagonal prism lying on a flat face (side_hex.SHAPE). Its top view is
-# axis length x corner-to-corner, its height the across-flats size. The only
-# parallel faces the jaws can hold are the two hexagonal ends, so it is
-# gripped along its axis.
+# axis length x corner-to-corner, its height the across-flats size.
 HEX_SIDE = 'hex_side'
 POSES = (*SHAPES, HEX_SIDE)
+
+
+def transverse_hex(code, pose):
+    """H3 spans 90 mm along its axis. Close across its longitudinal ridges."""
+    return code == 'H3' and pose == HEX_SIDE
 
 
 def posed(code, pose):
     """Catalog item of a part lying on a side face, as it stands now."""
     part = CATALOG[code]
     if pose == HEX_SIDE:
+        if transverse_hex(code, pose):
+            return part._replace(shape='box', length=part.height, width=part.length,
+                                 height=part.width, grip=part.length)
         return part._replace(shape='box', length=part.length, width=part.height,
                              height=part.width, grip=part.height)
     along, across, height = dimensions(code, pose)
@@ -112,7 +118,7 @@ def posed(code, pose):
 def closing_yaw(code, pose, yaw):
     """Side-estimate yaw (former vertical axis) to the closing direction."""
     if pose == HEX_SIDE:
-        return yaw            # the jaws close along the prism axis
+        return yaw + math.pi/2 if transverse_hex(code, pose) else yaw
     along, across, _ = dimensions(code, pose)
     return yaw if along <= across else yaw + math.pi/2
 
@@ -120,7 +126,7 @@ def closing_yaw(code, pose, yaw):
 def axis_yaw(code, pose, closing):
     """Inverse of closing_yaw(): back to the frame of footprint() and from_stl()."""
     if pose == HEX_SIDE:
-        return closing
+        return closing - math.pi/2 if transverse_hex(code, pose) else closing
     along, across, _ = dimensions(code, pose)
     return closing if along <= across else closing - math.pi/2
 

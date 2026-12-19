@@ -202,6 +202,7 @@ class ObjectEstimator(Node):
                                     partial(self.on_detect, close=True))
             self.create_service(VerifyTop, '/pbl/perception/verify_top',
                                 lambda req, res: self.on_detect(req, res, close=True, target=req.target))
+            self.create_service(VerifyTop, '/pbl/perception/verify_buffer_top', self.verify_buffer_top)
         if self.debug_image:
             self.debug_pub = self.create_publisher(Image, '/pbl/perception/debug_image', 2)
             # Sticker YOLO boxes published by the real task, per processed frame.
@@ -394,6 +395,10 @@ class ObjectEstimator(Node):
             markers = self.to_markers(header, estimates)
         self.markers.publish(markers)
         return estimates, used, header
+
+    def verify_buffer_top(self, request, response):
+        request.target.reason = 'buffer_repick'
+        return self.on_detect(request, response, close=True, target=request.target)
 
     def on_detect(self, request, response, *, close=False, stage=None, target=None):
         try:

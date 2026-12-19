@@ -1,5 +1,6 @@
-"""Operator panel for one wrist observation or one front90 cycle per click."""
-from collections import deque
+"""Operator panel for individual observations, picks and confirmed supply rounds."""
+from collections import Counter, deque
+from dataclasses import asdict
 import math
 from pathlib import Path
 from queue import Empty, Queue
@@ -13,13 +14,14 @@ from sensor_msgs.msg import PointCloud2
 from std_srvs.srv import Trigger
 from tf2_ros import TransformException
 
+from pbl_perception import side_box
 from pbl_perception.cad import STL_TOLERANCE_MM
 from pbl_perception.catalog import CATALOG, RESIDUAL_BOX
 from pbl_perception.fragments import FRAGMENT_REASONS, MERGE_DISTANCE_MM, fragment_groups, from_messages
 
 from . import ba_tip, pick_demo, real_vertical, wrist_scan
 from .labels import rotation_matrix
-from .real_feed import BATCH_COUNT, Failure, RealFeed, task_args
+from .real_feed import BATCH_COUNT, LABEL_TARGETS, SERIES_COUNT, Failure, RealFeed, series_batch, task_args
 
 SCAN_LABELS = {view: f'{angle}°' if angle else '수직' for view, angle in wrist_scan.VIEWS.items()}
 SCAN_LABELS.update({name: f'{p[2]*1000:.0f} mm' for name, p in wrist_scan.NEAR_VIEWS.items()})
@@ -187,6 +189,15 @@ def report_grasp_skip(node, obj, reason, objects, report):
         'no free deck position': '팔레트 빈자리 부족',
         real_vertical.CENTRE_OUTSIDE_REASON: '중심이 공급 영역 밖 (팔레트 등)',
     }.get(reason, reason)
+    if reason == 'insufficient clearance at the 89 mm B_A tip opening':
+        span = max(obj.width, obj.grasp_width, ba_tip.approach_span(obj))
+        message = (f'그리퍼 개구 부족 · 파지 폭 {span*1000:.1f} mm + 양쪽 여유 '
+                   f'{2*pick_demo.MIN_MARGIN*1000:.1f} mm · 팁 최대 {ba_tip.MAX_OPENING*1000:.1f} mm')
+        if obj.shape == 'hex_side':
+            message += ' · 누운 육각기둥 · 현장 정지 절차 후 공급 자세 확인'
+            upright = CATALOG[obj.code]
+            if upright.length + 2*pick_demo.MIN_MARGIN <= ba_tip.MAX_OPENING:
+                message += f' · 세운 자세의 파지 폭 {upright.length*1000:.1f} mm · 자세 변경 시 재촬영 필요'
     target = f'{index:02} {obj.code}'
     report('log', f'{target} 파지 보류 · {message}')
     indexed = real_vertical.collision_supply(objects, node.closed_world)
@@ -251,22 +262,61 @@ def report_close_obstacles(seen, index, report):
                ' · 윗면 검증과 별도 판정')
 
 
+def load_totals(entries):
+    f = sum(e.get('area') == 'F' for e in entries)
+    n = sum(e.get('area') == 'N' for e in entries)
+    return f'팔레트 {len(entries)-f-n}개 · F 버퍼 {f}개 · N 버퍼 {n}개'
+
+
+def label_totals(entries):
+    counts = Counter(e.get('label') for e in entries)
+    unknown = len(entries) - sum(counts[k] for k in LABEL_TARGETS)
+    text = '   '.join(f'{k} {counts[k]}/{v}' for k, v in LABEL_TARGETS.items())
+    return f'공급 {len(entries)}/{SERIES_COUNT}   {text}   ? {unknown}'
+
+
 def operate(node, commands, report):
     """Wait with an empty gripper. Only the upright view allows loading."""
+    series_start = None
+    retry = False
     while rclpy.ok():
         node.require_empty()
         if node.pallet.check():
             raise Failure('팔레트 기록을 확인하세요.')
         upright = node.at_scan()
-        can_load = upright and node.deck_available()
+        number, remaining = series_batch(len(node.saved))
+        buffered = sum(e.get('area') in ('F', 'N') for e in node.saved)
+        can_load = upright and remaining and node.deck_available()
+        can_batch = can_load or (upright and remaining and node.batch_available())
+        can_series = can_batch or (upright and remaining and node.series_available())
+        pending = upright and buffered and not can_series
+        if series_start is not None and not remaining:
+            report('log', '공급 종료 · ' + load_totals(node.saved))
+            series_start = None
+        elif series_start is not None and not can_series:
+            report('log', '전체 적재 종료 · 사용 가능한 적재 위치 또는 수직 자세 확인 필요 · '
+                   + load_totals(node.saved))
+            series_start = None
         while not commands.empty():
             commands.get_nowait()
-        if can_load:
-            buffered = sum(1 for e in node.saved if e.get('area'))
+        waiting_since = time.monotonic()
+        if series_start is not None:
+            state = (f'{number}차 · 잔여 {remaining}개 확인 · 추가 공급 보류' if retry else
+                     f'{number}차 · {remaining}개 공급 대기 · 퇴장 확인 후 시작')
+            report('refill', (number, remaining, retry, state))
+        elif pending:
+            report('pending', f'팔레트 {len(node.saved)-buffered}/{SERIES_COUNT} · 버퍼 {buffered}개 남음 · 공급 보류')
+        elif not remaining and upright:
+            report('complete', f'팔레트 {len(node.saved)}개 적재 완료 · 버퍼 비움')
+        elif can_load:
             report('ready', f'팔레트 {len(node.saved)-buffered}개' + (f' · 버퍼 {buffered}개' if buffered else '')
                    + f' · 다음 {len(node.saved)+1}번째')
+        elif can_batch:
+            report('batch_only', '1층 빈자리 부족 · 2층 또는 버퍼 사용 가능')
+        elif can_series:
+            report('series_only', '전체 적재 상층 후보 확인 가능')
         elif upright:
-            report('full', '1층이 가득 찼습니다. 인식만 가능합니다.')
+            report('full', f'팔레트·버퍼 빈자리 부족 · 미처리 {SERIES_COUNT-len(node.saved)}개')
         elif node.at_near_scan():
             report('near', '근거리 관찰 중 · 다른 촬영과 적재 전 수직 스캔으로 복귀하세요.')
         else:
@@ -282,12 +332,33 @@ def operate(node, commands, report):
             return False
         if action == 'quit':
             return True
-        if action not in ('check', 'close_check', 'load', 'save', 'save_multi', 'reset', 'pallet_reset',
-                          'multi', 'multi_load', 'multi_batch',
-                          *SCAN_LABELS) or not 0 <= time.monotonic() - stamp <= 2:
+        allowed = (('series_next', 'series_end', 'save_multi') if series_start is not None else
+                   ('check', 'close_check', 'load', 'save', 'save_multi', 'reset', 'pallet_reset',
+                    'multi', 'multi_load', 'multi_batch', 'series_start', 'drain', *SCAN_LABELS))
+        if action not in allowed or stamp < waiting_since or not 0 <= time.monotonic() - stamp <= 2:
             raise Failure('입력이 만료됐습니다. 다시 연결하세요.')
-        if action in ('load', 'multi_load', 'multi_batch') and not can_load:
+        if not remaining and action in ('load', 'multi_load', 'series_start', 'multi_batch'):
+            raise Failure('목표 수량 도달 · 적재 기록을 확인하세요.')
+        if action in ('load', 'multi_load') and not can_load:
             raise Failure('수직 스캔 자세와 팔레트 빈자리를 확인하세요.')
+        if action == 'series_end':
+            report('log', f'전체 적재 종료 · 이번 작업 {len(node.saved)-series_start}개 · '
+                   + load_totals(node.saved))
+            series_start = None
+            continue
+        if action == 'drain':
+            if not pending:
+                raise Failure('버퍼 이송 대기 상태를 확인하세요.')
+            previous = len(node.saved)
+            node.series_active = True
+            try:
+                node.finish_buffers(lambda text: report('log', text))
+            finally:
+                node.series_active = False
+            if len(node.saved) != previous:
+                raise Failure('버퍼 이송 수량 불일치')
+            report('log', load_totals(node.saved))
+            continue
         if action == 'reset':
             wrist_scan.reset_views(node)
             report('clear', '촬영 데이터 초기화 완료 · 팔레트 기록 유지')
@@ -320,7 +391,7 @@ def operate(node, commands, report):
             report_detections(node, objects, report)
             report('log', '근접 윗면 확인 완료 · 이동 및 파지 없음')
             continue
-        if action in SCAN_LABELS or (action == 'check' and not can_load):
+        if action in SCAN_LABELS or (action == 'check' and (not can_load or not remaining)):
             if action == 'check':
                 objects, tilt = wrist_scan.detect_at_rest(node)
             else:
@@ -344,17 +415,36 @@ def operate(node, commands, report):
             finally:
                 node.destroy_client(client)
             continue
-        if action == 'multi_batch':
-            report('log', f'연속 적재 시작 · 다각도 1회 후 최대 {BATCH_COUNT}개 · F → F 버퍼 · 자리 없으면 N 버퍼')
-            done = node.feed_batch(BATCH_COUNT, progress=lambda text: report('log', text))
+        if action in ('multi_batch', 'series_start', 'series_next'):
+            if not (can_batch if action == 'multi_batch' else can_series):
+                raise Failure('수직 스캔 자세와 팔레트·버퍼 빈자리를 확인하세요.')
+            if action == 'series_start':
+                series_start = len(node.saved)
+            previous = len(node.saved)
+            if series_start is None:
+                title, count = '연속 적재', min(BATCH_COUNT, SERIES_COUNT-previous)
+            else:
+                title, count = f'전체 적재 {number}차', remaining
+            report('log', f'{title} 시작 · 다각도 1회 후 최대 {count}개 · 작업 중 공급 금지')
+            node.series_active = series_start is not None
+            try:
+                done = node.feed_batch(count, progress=lambda text: report('log', text))
+            finally:
+                node.series_active = False
+            if not 0 <= done <= count or len(node.saved) != previous + done:
+                raise Failure('처리 수량과 적재 기록 불일치 · 현장 확인 필요')
             if getattr(node, 'registration_error', ''):
                 node.report_scene()
                 report_detections(node, [], report)
                 report('log', '정합 보류 · 연속 적재 취소 · 다각도 저장 가능')
             else:
-                buffered = sum(1 for e in node.saved if e.get('area'))
-                report('log', f'연속 적재 종료 · {done}개 처리 · 팔레트 {len(node.saved)-buffered}개 · '
-                              f'버퍼 {buffered}개')
+                report('log', f'{title} · 이번 촬영 {done}/{count}개 처리 · ' + load_totals(node.saved))
+            report('log', '라벨 집계 · ' + label_totals(node.saved))
+            if any(sum(e.get('label') == k for e in node.saved) > v for k, v in LABEL_TARGETS.items()):
+                report('log', '라벨 목표 수량 초과 · 판정 유지 · 실물과 기록을 확인하세요.')
+            retry = done < count
+            if series_start is not None and retry:
+                report('log', f'추가 공급 보류 · 남은 {count-done}개 확인 후 재촬영 또는 전체 적재 종료')
             continue
         preview = action == 'check'
         found = (node.feed_step(multiview=True) if action == 'multi_load'
@@ -377,6 +467,8 @@ def worker(speed, inspection, commands, events):
         events.put((kind, text))
 
     class PanelFeed(RealFeed):
+        SERIES_PANEL = True
+
         def __init__(self):
             super().__init__()
             if self.front_yolo:
@@ -410,36 +502,53 @@ def worker(speed, inspection, commands, events):
             report('close', (*scene_event(self), self.close_entries, self.source_index, index, problem))
 
         def run_feed(self):
+            self.report_board(self.saved)
             report('log', '라벨 검사 · ' + ('YOLO H/F/N · 윗면 우선' if self.front_yolo else '사진만 · 미확인 (?)'))
             return operate(self, commands, report)
+
+        def report_board(self, entries):
+            # No ROS handles or live packing lists cross into the Tk thread.
+            report('pallet', (self.pallet_area, self.pallet.top, tuple(entries)))
+
+        def save_pallet(self, entries):
+            super().save_pallet(entries)
+            self.report_board(entries)
+
+        def report_placement(self, grasp, spot, *, area=None, label='?'):
+            if spot is None:
+                report('placement', None)
+                return
+            obj = grasp.obj
+            report('placement', dict(name=self.item(grasp, label).name, stl_pose=obj.shape,
+                                     placement=asdict(spot), area=area, label=label))
 
         def report_skip(self, obj, reason, objects):
             super().report_skip(obj, reason, objects)
             report_grasp_skip(self, obj, reason, objects, report)
 
-        def select_part(self, objects, *, preview=False):
+        def select_part(self, objects, *, preview=False, deferred=()):
             self.report_scene()
             report_detections(self, objects, report)
             if preview:
                 report_clearance(self, objects, report)
-            grasp = super().select_part(objects, preview=preview)
+            grasp = super().select_part(objects, preview=preview, deferred=deferred)
             if grasp:
                 report('log', f'선택한 물체  {grasp.obj.code}')
-                if grasp.obj.shape == 'hex':
+                if grasp.obj.shape == 'hex' or side_box.transverse_hex(grasp.obj.code, grasp.obj.shape):
                     report('log', '스캔 계획 · ' + ba_tip.hex_grasp_summary(grasp))
             return grasp
 
-        def pick(self, grasp):
-            if grasp.obj.shape == 'hex':
+        def pick(self, grasp, *, buffer_id=None):
+            if grasp.obj.shape == 'hex' or side_box.transverse_hex(grasp.obj.code, grasp.obj.shape):
                 report('log', '최종 계획 · ' + ba_tip.hex_grasp_summary(grasp))
-            return super().pick(grasp)
+            return super().pick(grasp, buffer_id=buffer_id)
 
         def run_action(self, client, goal, timeout, what):
             report('log', what)
             return super().run_action(client, goal, timeout, what)
 
     # real_vertical.main owns the shared task lock and handles shutdown.
-    options = SimpleNamespace(speed=speed, inspection=inspection, execute=True, detector=False)
+    options = SimpleNamespace(speed=speed, inspection=inspection, execute=True, detector=False, panel=True)
     try:
         real_vertical.main(PanelFeed, task_args(options), on_error=lambda text: report('log', text))
     except SystemExit as exc:
@@ -451,17 +560,24 @@ def worker(speed, inspection, commands, events):
 
 
 class Panel:
+    refill = None
+    can_batch = False
+    series_only = False
+    pending = False
+
     def __init__(self, root, *, preview=Path('data/analysis/front_preview.json')):
         import tkinter as tk
         from tkinter import ttk
         from tkinter.scrolledtext import ScrolledText
 
         from pbl_perception.cad_viewer import BAD, CYAN, DIM, INK, NAVY, PANEL, Viewer, label
+        from .pallet_stl import PalletView
         from .yolo_view import YoloView
 
         self.root = root
         self.viewer = Viewer(root, SimpleNamespace(snapshot=None, preview=preview), operator=True)
         self.camera = YoloView(self.viewer)
+        self.pallet = PalletView(self.viewer, self.camera)
         self.viewer.on_change = self.update_buttons
         root.protocol('WM_DELETE_WINDOW', self.close)
         frame = tk.Frame(self.viewer.sidebar, bg=PANEL)
@@ -536,7 +652,7 @@ class Panel:
             button.pack(side='left', fill='x', expand=True, padx=(0, 2),
                         ipadx=10 if home else (8 if view in wrist_scan.NEAR_VIEWS else 0))
             self.scans.append(button)
-        label(frame, '585 mm · 좌우 35° + 정면 30° · 추가 45° / 480 mm · 최대 8%', 9, DIM).pack(anchor='w', pady=(7, 0))
+        label(frame, '585 mm · 좌우 35° · 정면 30°/45° · 최대 8%', 9, DIM).pack(anchor='w', pady=(7, 0))
         line = row(3)
         self.multi = control(line, '다각도 3D 스캔만', lambda: self.submit('multi'), 'Move')
         self.multi.pack(side='left', fill='x', expand=True, padx=(0, 4), ipadx=14)
@@ -550,12 +666,15 @@ class Panel:
         self.load.pack(side='left', fill='x', expand=True, padx=(0, 4))
         self.multi_load = control(line, '다각도 촬영 + 적재', lambda: self.submit('multi_load'), 'Load')
         self.multi_load.pack(side='left', fill='x', expand=True)
-        label(frame, f'연속 {BATCH_COUNT}개  ·  다각도 1회 · F → F 버퍼 · 자리 없으면 N 버퍼', 10, INK,
-              True).pack(anchor='w', pady=(8, 0))
+        self.batch_hint = label(frame, '', 10, INK, True)
+        self.batch_hint.pack(anchor='w', pady=(8, 0))
         line = row(3)
-        self.multi_batch = control(line, f'다각도 촬영 + {BATCH_COUNT}개 연속 적재',
-                                   lambda: self.submit('multi_batch'), 'Load')
-        self.multi_batch.pack(side='left', fill='x', expand=True)
+        self.multi_batch = control(line, '', lambda: self.submit(
+            'series_end' if self.refill else 'multi_batch'))
+        self.multi_batch.pack(side='left', fill='x', expand=True, padx=(0, 4))
+        self.series = control(line, '', lambda: self.submit(
+            'drain' if self.pending else 'series_next' if self.refill else 'series_start'), 'Load')
+        self.series.pack(side='left', fill='x', expand=True, ipadx=8)
         line = row(10)
         label(line, '작업 기록', 11, INK, True).pack(side='left', pady=(0, 4))
         self.pallet_reset = control(line, '팔레트 초기화', self.confirm_pallet_reset, 'Reset')
@@ -571,21 +690,43 @@ class Panel:
 
     def update_buttons(self):
         idle = self.thread is None
-        ready = self.ready and not self.viewer.busy
+        waiting = self.ready and not self.viewer.busy
+        ready = waiting and not self.refill
         self.viewer.take.config(state='normal' if not self.viewer.busy and (self.ready or idle) else 'disabled')
         self.connect.configure(text='로봇 연결' if idle else '연결 종료',
-                               state='normal' if ready or (idle and not self.viewer.busy) else 'disabled')
+                               state='normal' if waiting or (idle and not self.viewer.busy) else 'disabled')
         for widget in self.modes:
             widget.configure(state='normal' if idle else 'disabled')
-        for widget in (self.preview, self.close_check, self.save, self.save_multi, self.reset, self.pallet_reset):
+        self.save_multi.configure(state='normal' if waiting else 'disabled')
+        for widget in (self.preview, self.close_check, self.save, self.reset, self.pallet_reset):
             widget.configure(state='normal' if ready else 'disabled')
         for view, button in zip(SCAN_LABELS, self.scans):
             allowed = (ready and (view not in wrist_scan.NEAR_VIEWS or self.upright)
                        and (not self.near or view == 'vertical_compact'))
             button.configure(state='normal' if allowed else 'disabled')
         self.multi.configure(state='normal' if ready and self.upright else 'disabled')
-        for button in (self.load, self.multi_load, self.multi_batch):
+        for button in (self.load, self.multi_load):
             button.configure(state='normal' if ready and self.can_load else 'disabled')
+        entries = self.pallet.entries
+        number, count = series_batch(len(entries))
+        self.batch_hint.configure(text=label_totals(entries))
+        if self.pending:
+            title = '버퍼 → 팔레트 재시도'
+        elif self.refill and self.ready:
+            number, count, retry = self.refill
+            title = f'남은 {count}개 재시도' if retry else f'{count}개 공급 완료 · {number}차 시작'
+        elif not count:
+            title = '버퍼 이송 대기' if any(e.get('area') for e in entries) else '전체 적재 완료'
+        elif self.ready and entries:
+            title = f'전체 적재 · {number}차 {count}개 이어서'
+        else:
+            title = '전체 적재 중' if self.refill else '전체 적재 시작'
+        once = min(BATCH_COUNT, SERIES_COUNT-len(entries))
+        self.multi_batch.configure(text='전체 적재 종료' if self.refill else
+                                   (f'{once}개 1회 적재' if once > 0 else '공급 종료'),
+                                   state='normal' if waiting and (self.refill or self.can_batch) else 'disabled')
+        allowed = self.can_batch or self.series_only or self.pending
+        self.series.configure(text=title, state='normal' if waiting and allowed else 'disabled')
 
     def start(self):
         if self.viewer.busy:
@@ -605,20 +746,36 @@ class Panel:
 
         if self.ready and not self.viewer.busy and messagebox.askyesno(
                 '팔레트 초기화',
-                '실물 팔레트와 그리퍼가 비어 있습니까?\n\n'
-                '초기화하면 저장된 적재 기록과 MoveIt의 적재물 모델을 지웁니다.',
+                '실물 팔레트, F·N 버퍼와 그리퍼가 모두 비어 있습니까?\n\n'
+                '초기화하면 전체 적재 기록과 MoveIt의 적재물 모델을 지웁니다.',
                 icon='warning', default='no', parent=self.root):
             self.submit('pallet_reset')
 
     def submit(self, action):
         if not self.ready or self.viewer.busy:
             return
+        if self.refill and action not in ('series_next', 'series_end', 'save_multi'):
+            return
+        if not self.refill and action in ('series_next', 'series_end'):
+            return
         if action in ('multi', *wrist_scan.NEAR_VIEWS) and not self.upright:
             return
-        if action in ('load', 'multi_load', 'multi_batch') and not self.can_load:
+        if action in ('load', 'multi_load') and not self.can_load:
+            return
+        if action == 'drain' and not self.pending:
+            return
+        if action == 'multi_batch' and not self.can_batch:
+            return
+        if action in ('series_start', 'series_next') and not (self.can_batch or self.series_only):
             return
         self.ready = False
-        if action in SCAN_LABELS:
+        if action == 'multi_batch':
+            count = min(BATCH_COUNT, SERIES_COUNT-len(self.pallet.entries))
+            self.state.set(f'다각도 촬영과 최대 {count}개 연속 적재 중 · 접근 금지')
+        elif action in ('series_start', 'series_next'):
+            number, count = series_batch(len(self.pallet.entries))
+            self.state.set(f'전체 적재 {number}차 · 최대 {count}개 · 작업 중 접근 금지')
+        elif action in SCAN_LABELS:
             self.state.set(f'{SCAN_LABELS[action]} 이동 및 인식 중 · 접근 금지')
         else:
             self.state.set({'load': '실물 작업 진행 중 · 접근 금지', 'check': '정지 인식 중',
@@ -627,7 +784,8 @@ class Panel:
                             'pallet_reset': '팔레트 적재 기록 초기화 중',
                             'multi': '다각도 촬영 이동 중 · 접근 금지',
                             'multi_load': '다각도 촬영과 실물 적재 중 · 접근 금지',
-                            'multi_batch': f'다각도 촬영과 {BATCH_COUNT}개 연속 적재 중 · 접근 금지',
+                            'series_end': '전체 적재 종료 중 · 적재 기록 유지',
+                            'drain': '버퍼 확인과 팔레트 이송 중 · 접근 금지',
                             'save_multi': '최근 다각도 원본 저장 중',
                             'save': '직전 3D 데이터 저장 중'}[action])
         self.update_buttons()
@@ -651,11 +809,19 @@ class Panel:
     def poll(self):
         while not self.events.empty():
             kind, text = self.events.get_nowait()
+            if kind == 'pallet':
+                self.pallet.set_board(*text)
+                self.batch_hint.configure(text=label_totals(self.pallet.entries))
+                continue
+            if kind == 'placement':
+                self.pallet.preview(text)
+                continue
             if kind == 'yolo':
                 self.camera.start(*text)
                 continue
             if kind in ('clear', 'scene', 'done'):
                 self.camera.clear()
+                self.pallet.preview(None)
             if kind == 'clear':
                 self.viewer.clear_task()
             if kind == 'scene':
@@ -664,17 +830,25 @@ class Panel:
             if kind == 'close':
                 self.viewer.show_close(*text)
                 continue
-            if kind in ('ready', 'observe', 'near', 'full', 'done'):
+            if kind in ('ready', 'observe', 'near', 'full', 'batch_only', 'refill', 'complete',
+                        'pending', 'series_only', 'done'):
+                self.refill = None
+                if kind == 'refill':
+                    number, remaining, retry, text = text
+                    self.refill = (number, remaining, retry)
                 if kind == 'done':
                     self.thread.join()
                     self.thread = None
                     if self.closing:
                         self.root.destroy()
                         return
-                self.ready = kind in ('ready', 'observe', 'near', 'full')
+                self.ready = kind != 'done'
                 self.near = kind == 'near'
                 self.can_load = kind == 'ready'
-                self.upright = kind in ('ready', 'full')
+                self.can_batch = kind in ('ready', 'batch_only', 'refill')
+                self.series_only = kind == 'series_only'
+                self.pending = kind == 'pending'
+                self.upright = kind in ('ready', 'full', 'batch_only', 'refill', 'complete', 'pending', 'series_only')
                 self.state.set(text)
                 self.update_buttons()
             self.log.configure(state='normal')

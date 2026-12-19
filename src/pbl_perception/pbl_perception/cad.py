@@ -918,11 +918,27 @@ def close_summary(e):
             aligned = (f" (스캔 위치 {info['scan_iou']:.1%}) · 근접 정렬 이동 {info['shift_mm']:.1f} mm"
                        f" · 회전 {info['turn_deg']:+.1f}°")
         key = info.get('identity', e.code)
-        rivals = sorted(((k, v) for k, v in info['top_iou'].items() if k != key), key=lambda kv: -kv[1])
-        rival = f' · 2순위 {rivals[0][0]} {rivals[0][1]:.1%}' if rivals else ''
+        scores = info['top_iou']
+        if info.get('top_shape') == 'sloped':
+            # The scan's box score is diagnostic only on a sloped surface.
+            comparisons = [f'{code} {scores[name]:.1%}' for code, part in CATALOG.items()
+                           if part.shape == 'hex' and (name := f'{code} 누움') in scores]
+            rival = ' · 누움 비교 ' + ' / '.join(comparisons) if comparisons else ''
+        else:
+            rivals = sorted(((k, v) for k, v in scores.items() if k != key), key=lambda kv: -kv[1])
+            rival = f' · 2순위 {rivals[0][0]} {rivals[0][1]:.1%}' if rivals else ''
         changed = info.get('reclassified')
         if changed:
             rival += f" · 판정 변경 {changed['scan']} → {changed['close']}"
+        if 'h3_height' in info:
+            measured = info['h3_height']
+            scan_height = e.height + measured['scan_z'] - measured['top_z']
+            rival += (f" · H3 누움 높이 재검증 {scan_height*1000:.1f} → {e.height*1000:.1f} mm"
+                      f" · 윗면 실측 {measured['points']}점")
+            if 'h3_width' in info:
+                rival += f" · 닫힘 방향 실측 폭 {e.width*1000:.1f} mm"
+        elif e.reason.startswith('H3 누움 높이 재검증 실패'):
+            rival += ' · ' + e.reason
         if info.get('top_flat') is not None:
             rival += f" · 윗면 {'비스듬' if info['top_shape'] == 'sloped' else '평평'} {info['top_flat']:.0%}"
         return (f"근접 윗면 겹침률 {key} {info['top_iou'][key]:.1%}{aligned}{rival} · "

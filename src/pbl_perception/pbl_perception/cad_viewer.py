@@ -154,6 +154,10 @@ def analyse(wrist, front, calibration, *, close=False, top_only=False, reference
 def task_scene(objects, cloud):
     """Use the estimator's decisions and its matching cloud, without a second detection."""
     estimates = from_messages(objects.objects)
+    # Accepted H3 targets report jaw yaw. The mesh and axis label use prism yaw.
+    for e in estimates:
+        if e.ok and side_box.transverse_hex(e.code, e.shape):
+            e.yaw = side_box.axis_yaw(e.code, e.shape, e.yaw)
     # Layout of cad_runtime.cloud_message. Never draw a cloud from a previous scan.
     if (cloud is None or cloud.header != objects.header or cloud.header.frame_id != 'world'
             or cloud.is_bigendian or cloud.point_step != 16 or cloud.height != 1
