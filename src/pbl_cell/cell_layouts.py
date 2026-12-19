@@ -68,6 +68,22 @@ for name, pallet in FORWARD_PALLETS.items():
     VERTICAL_POSES[name] = list(VERTICAL_POSES['vertical_compact'])
     LAYOUTS[name] = dict(LAYOUTS['vertical_compact'], pallet=pallet)
 
+# Keep the old strip in the occupancy map for previously recorded pickups.
+PREVIOUS_N_X340 = (.025, .550, .550, .670)
+LAYOUTS['vertical_x340']['buffers'] = {
+    'N': (-.140, .140, .305, .655),  # left deck, 50 mm from the pallet on its -X side
+    'F': (.285, .430, -.225, .250),
+}
+
+
+def buffer_bounds(name, areas):
+    """Grid extents including saved objects. Only active areas accept new placements."""
+    regions = list(areas.values())
+    if name == 'vertical_x340':
+        regions.append(PREVIOUS_N_X340)
+    x0, x1, y0, y1 = zip(*regions)
+    return min(x0), max(x1), min(y0), max(y1)
+
 
 def selected(name=None):
     """The layout named, or the one PBL_CELL_LAYOUT names ('current' when unset)."""

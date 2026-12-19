@@ -91,6 +91,7 @@ class Placed:
 
 class Pallet:
     CELL = .005      # grid (m)
+    REPICK_MARGIN = .003  # extra room around the open gripper on a buffer
     GAP = .006       # between neighbouring footprints
     MARGIN = .003    # footprint inside the deck edge
     PAD = 20         # cells around the deck (the gripper may reach past the edge)
@@ -170,7 +171,7 @@ class Pallet:
     # ---- search --------------------------------------------------------
     def find(self, along_closing, along_other, height, label, open_angle, tcp_above_bottom, shape='box',
              prefer='low', region=None, upper=False, min_layer=1, skip=(), skip_distance=.01,
-             *, accept=None):
+             *, accept=None, preferred_closing=None):
         """Best Placement for an object, or None.
 
         along_closing / along_other: footprint (m) across / along the fingers.
@@ -183,15 +184,17 @@ class Pallet:
         direction within skip_distance (metres) on both axes.
         accept can reject a finished placement and continue the search,
         including the other jaw direction.
+        preferred_closing searches one jaw direction first and uses the
+        other only if there is no feasible placement in that direction.
         """
         best = None
         directions = ('y', 'x')
-        if self.check_repick and shape == 'cylinder' and region is not None:
+        if preferred_closing is not None:
+            directions = (preferred_closing, {'x': 'y', 'y': 'x'}[preferred_closing])
+        elif self.check_repick and shape == 'cylinder' and region is not None:
             # Grasp a large cylinder across a narrow buffer. Closing along
             # the row can occupy the space needed to retrieve a second one.
-            row = region[3] - region[2]
-            need = 1.5 * along_closing + self.repick_reach(open_angle) + 2*self.MARGIN + .003
-            if row > region[1] - region[0] and need > row:
+            if region[3] - region[2] > region[1] - region[0]:
                 directions = ('x', 'y')
         for closing in directions:
             half_x, half_y = ((along_other / 2, along_closing / 2) if closing == 'y'
@@ -219,6 +222,8 @@ class Pallet:
                                       self.under(x, y, half_x, half_y, base), open_angle, tcp_above_bottom)
                 if accept is not None and not accept(candidate):
                     continue
+                if preferred_closing is not None:
+                    return candidate
                 best = (key, candidate)
                 break
         return None if best is None else best[1]
@@ -315,7 +320,7 @@ class Pallet:
         reach = extent(open_angle)   # widest, highest parts
         # Heights are sampled at cell centres. Reserve the near half of
         # a cell when checking the second pickup in a compact buffer.
-        margin = .003 + (self.CELL/2 if self.check_repick else 0.)
+        margin = self.REPICK_MARGIN + self.CELL/2 if self.check_repick else .003
         side = self.side_half_width + margin
         zone_x, zone_y = (side, reach + margin) if closing == 'y' else (reach + margin, side)
         rows, cols = self.window(x, y, zone_x, zone_y)

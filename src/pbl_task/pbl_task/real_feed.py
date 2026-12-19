@@ -60,6 +60,21 @@ def task_args(options):
     return args
 
 
+def buffer_radius(tcp_z):
+    """Outer reach of the elbow-up vertical approach, in world metres.
+
+    UR5e + AG95 workspace export (robot.json, DH + post transform).
+    Reserve 5 mm at full extension. MoveIt still checks the actual motion.
+    """
+    shoulder_z, shoulder_offset, wrist_offset = .1625, .1333, .0997
+    wrist_to_tcp = .0996 + .1911
+    arm = .425 + .3922 - .005
+    dz = tcp_z + wrist_to_tcp - shoulder_z
+    if abs(dz) >= arm:
+        return 0.
+    return math.hypot(math.sqrt(arm*arm - dz*dz) + wrist_offset, shoulder_offset)
+
+
 def request_cycle(node, number):
     """Accept input only at rest. Discard commands typed during the previous move."""
     fd = sys.stdin.fileno()
@@ -579,6 +594,30 @@ class RealFeed(RealVertical):
         return any(series_packing.choose(self.pallet, self.item(g, label))
                    for g in self.nominal_grasps() for label in labels)
 
+    def spot(self, grasp, area, label=None, prefer='low', upper=False, min_layer=1, skip=()):
+        if self.using_series_packing and area in ('N', 'F') and not upper and min_layer == 1:
+            # Keep the open jaws across the narrow dimension of the buffer.
+            # This leaves the long row available for more independent repicks.
+            x0, x1, y0, y1 = self.areas[area]
+            axis = 'y' if x1-x0 > y1-y0 else 'x'
+            item = self.item(grasp, 'N')
+            # transfer_plan clears the current pallet even for a buffer drop.
+            high = max(self.buffers.top + .003 + item.tcp_above_bottom + pd.APPROACH,
+                       self.carry_height(grasp, 'pallet'))
+            radius = buffer_radius(high)
+            if math.hypot(max(x0, 0., -x1), max(y0, 0., -y1)) > radius:
+                return None
+            board = self.buffers
+            if area == 'N' and self.areas[area] == pd.CELL_LAYOUTS['vertical_x340']['buffers']['N']:
+                # Leave room for close-view corrections like B2#16 (5 mm and
+                # 6.5 degrees at ~80 mm reach), including earlier neighbours.
+                board = copy(board)
+                board.REPICK_MARGIN += .015
+            return vertical_packing.find(board, item, region=self.areas[area], skip=skip,
+                                         prefer=prefer, preferred_closing=axis,
+                                         accept=lambda p: math.hypot(p.x, p.y) <= radius)
+        return super().spot(grasp, area, label, prefer, upper, min_layer, skip)
+
     @property
     def using_series_packing(self):
         return self.series_active and self.pallet.max_layers == series_packing.UNLIMITED
@@ -762,17 +801,29 @@ class RealFeed(RealVertical):
         objects = [*objects, *getattr(self, 'multiview_context', ())]
         done = 0
         deferred = []
+        rescan = False
         self.use_buffers = True
         try:
-            while done + len(deferred) < count:
-                self.wait_for_front()
-                self.require_scan()
-                if done or deferred:
-                    objects, origin = self.with_identities(self.capture_at_rest(), known)
-                self.relax(objects)
-                self.sync_supply(objects)
-                grasp = self.select_part(objects, deferred=deferred) if deferred else self.select_part(objects)
+            while done < count:
+                grasp = None
+                if done + len(deferred) < count:
+                    self.wait_for_front()
+                    self.require_scan()
+                    if rescan:
+                        objects, origin = self.with_identities(self.capture_at_rest(), known)
+                    self.relax(objects)
+                    self.sync_supply(objects)
+                    grasp = self.select_part(objects, deferred=deferred) if deferred else self.select_part(objects)
+                rescan = True
                 if grasp is None:
+                    # A completed transfer frees a slot. No new supply or
+                    # multiview scan is needed to reconsider this same batch.
+                    if self.using_series_packing and buffer_transfer.drain(
+                            self, LABEL_TARGETS['H'], progress, final=True):
+                        self.require_empty()
+                        deferred.clear()
+                        progress(f'버퍼 이송 후 잔여 {count-done}개 수직 재촬영 · 추가 공급 금지')
+                        continue
                     progress(f'연속 적재 · 남은 파지 후보 없음 · {done}/{count}개 처리')
                     break
                 previous = len(self.saved)
@@ -804,12 +855,16 @@ class RealFeed(RealVertical):
                 if index is not None:
                     known[index] = None
                 last = self.saved[-1]
+                if self.using_series_packing and deferred and not last.get('area'):
+                    # A new support or the last H/N may unlock a deferred part.
+                    deferred.clear()
+                    progress('팔레트 배치 변경 · 자리 부족으로 보류한 물체 다시 확인')
                 where = {'F': 'F 버퍼', 'N': 'N 버퍼'}.get(last.get('area'),
                                                          f"팔레트 {last['placement']['layer']}층")
                 progress(f"연속 적재 {done}/{count} · {last['name']} ({last['label']}) → {where}")
-            if self.using_series_packing:
+            if self.using_series_packing and done == count:
                 buffer_transfer.drain(self, LABEL_TARGETS['H'], progress,
-                                      final=len(self.saved) >= SERIES_COUNT or done < count)
+                                      final=len(self.saved) >= SERIES_COUNT)
         finally:
             self.use_buffers = False
             self.destination = 'pallet'

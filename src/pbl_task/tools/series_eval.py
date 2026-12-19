@@ -19,13 +19,13 @@ def trial(seed, *, codes=None, verbose=False, deck_records=None, mixed_poses=Fal
     rng.shuffle(labels)
     order = [(rng.choice(codes or tuple(CATALOG)), label) for label in labels]
     node = RealFeed.__new__(RealFeed)
+    node.series_active = True
     layout = pd.CELL_LAYOUTS['vertical_x340']
     node.saved, node.areas = [], layout['buffers']
     deck = node.pallet = Pallet(*layout['pallet'], top=.025, max_layers=sp.UNLIMITED,
                                 fingers=ba_tip, carry_support=sp.MIN_CARRY)
     deck.MARGIN, deck.GAP = .006, .010
-    a, b = node.areas.values()
-    buf = node.buffers = Pallet(min(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), max(a[3], b[3]),
+    buf = node.buffers = Pallet(*pd.buffer_bounds('vertical_x340', node.areas),
                                 top=pd.TABLE_Z, max_layers=1, keep_grip=True, fill='rows',
                                 check_repick=True, fingers=ba_tip)
     grasps = {(g.obj.code, g.obj.shape): g for g in node.nominal_grasps()}
@@ -41,7 +41,7 @@ def trial(seed, *, codes=None, verbose=False, deck_records=None, mixed_poses=Fal
             x0, y0, x1, y1 = spot.box
             assert min(x0-deck.x_min, deck.x_max-x1, y0-deck.y_min, deck.y_max-y1) >= sp.MARGIN-1e-8
             assert vp.descent_gap(deck, item, spot) >= sp.GAP-1e-8
-            assert sp.centred(deck, spot) and vp.supported(deck, item, spot)
+            assert sp.centred(deck, spot) and sp.placement_support(deck, item, spot) >= deck.min_support
             assert deck.fingers_clear(spot.x, spot.y, (x1-x0)/2, (y1-y0)/2, spot.closing,
                                       spot.base, item.open_angle, item.tcp_above_bottom)
         board.add(item.name, item.label, spot, item.height, item.shape)

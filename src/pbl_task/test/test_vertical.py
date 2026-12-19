@@ -200,7 +200,12 @@ class TestVertical(unittest.TestCase):
             first, second = (p.placement for p in board.placed)
             self.assertEqual(first.closing, 'y')
             pad = pd.gripper.gap_for_angle(first.open_angle)/2 + pd.gripper.PAD_THICKNESS
-            self.assertGreaterEqual(second.box[1] - first.y - pad, .003)
+            # Where the row spans Y=0 the next slot may be on either side.
+            clearance = max(second.box[1] - first.y, first.y - second.box[3]) - pad
+            lateral = max(second.box[0] - first.x, first.x - second.box[2]) - board.side_half_width
+            self.assertGreaterEqual(max(clearance, lateral), .003)
+            self.assertTrue(board.fingers_clear(first.x, first.y, .033, .033, first.closing, first.base,
+                                                first.open_angle, first.tcp_above_bottom, ignore=0))
 
     def test_buffer_fingers_cover_the_sloped_link_and_near_edge_of_a_cell(self):
         # MuJoCo convex hull at a gap of 82 mm, 0/20/35/50 mm above TCP.

@@ -71,7 +71,7 @@ from geometry_msgs.msg import Pose, PoseStamped
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
 from moveit_msgs.msg import Constraints, JointConstraint, PlanningSceneComponents
 from moveit_msgs.srv import GetCartesianPath, GetPlanningScene, GetPositionIK, GetStateValidity
-from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS as CELL_LAYOUTS, VERTICAL_POSES
+from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS as CELL_LAYOUTS, VERTICAL_POSES, buffer_bounds
 from pbl_interfaces.msg import DetectedObjectArray
 from pbl_perception import side_box
 from pbl_perception.catalog import CATALOG, RESIDUAL_BOX
@@ -397,9 +397,7 @@ class PickDemo(Node):
         # so -0.25 was used. The left-table buffers (2026-12-09) are all in reach: no cut.
         n_reach = float(self.declare_parameter('n_buffer_x_min_used', -1.).value)
         self.areas = {'N': (max(n_buffer[0], n_reach),) + tuple(n_buffer[1:]), 'F': tuple(f_buffer)}
-        corners = list(n_buffer) + list(f_buffer)
-        self.buffers = Pallet(min(corners[0:2] + corners[4:6]), max(corners[0:2] + corners[4:6]),
-                              min(corners[2:4] + corners[6:8]), max(corners[2:4] + corners[6:8]),
+        self.buffers = Pallet(*buffer_bounds(self.cell_layout, {'N': n_buffer, 'F': f_buffer}),
                               top=TABLE_Z, max_layers=1, keep_grip=True, fill='rows',
                               check_repick=self.cell_layout in COMPACT_LAYOUTS, fingers=self.FINGERS)
         self.buffered = 0   # names of the buffer entries

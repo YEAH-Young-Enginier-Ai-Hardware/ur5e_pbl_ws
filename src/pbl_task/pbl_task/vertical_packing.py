@@ -80,7 +80,34 @@ def supported(board, item, spot):
     return verified_support(board, item, spot) > 0.
 
 
-def verified_support(board, item, spot):
+def lying_prism(name, shape):
+    part = CATALOG.get(name.split('#')[0])
+    return part if part and part.shape == 'hex' and shape == 'box' else None
+
+
+def contact_outline(item, spot):
+    """Horizontal contact face in mm. Keep the full envelope for collision checks."""
+    part = lying_prism(item.name, item.shape)
+    if part is None:
+        return outline(spot, item.shape)
+    # Lying prisms have opposite flat faces one edge wide. Determine the
+    # longitudinal axis from the saved envelope, including transverse H3 grasps.
+    x0, y0, x1, y1 = spot.box
+    dx, dy = x1-x0, y1-y0
+    if not math.isclose(item.height, part.width, abs_tol=1e-6):
+        return None
+    if math.isclose(dx, part.height, abs_tol=1e-6) and math.isclose(dy, part.length, abs_tol=1e-6):
+        dy = part.length/2
+    elif math.isclose(dy, part.height, abs_tol=1e-6) and math.isclose(dx, part.length, abs_tol=1e-6):
+        dx = part.length/2
+    else:
+        return None
+    x, y = spot.x, spot.y
+    return np.array([(x+dx/2, y+dy/2), (x-dx/2, y+dy/2),
+                     (x-dx/2, y-dy/2), (x+dx/2, y-dy/2)], dtype=np.float32) * 1000
+
+
+def verified_support(board, item, spot, *, nominal_min=.82, shifted_min=.80):
     """Check centred overlap and 3 mm placement uncertainty on each axis.
 
     Return nominal contact fraction or zero on failure. The 5 mm grid alone
@@ -92,15 +119,15 @@ def verified_support(board, item, spot):
     for p in board.placed:
         if p.name not in spot.on:
             continue
-        # A lying hexagon is transported as a box. Its sloped sides cannot
-        # support the rectangular footprint represented in the height map.
-        part = CATALOG.get(p.name.split('#')[0])
-        if part and part.shape == 'hex' and p.shape == 'box':
+        face = contact_outline(p, p.placement)
+        if face is None or p.label not in ('H', 'N'):
             return 0.
-        supports.append(outline(p.placement, p.shape))
+        supports.append(face)
     if not supports:
         return 0.
-    footprint = outline(spot, item.shape)
+    footprint = contact_outline(item, spot)
+    if footprint is None:
+        return 0.
     full = cv2.contourArea(footprint)
     if not full:
         return 0.
@@ -110,7 +137,7 @@ def verified_support(board, item, spot):
         if not any(cv2.pointPolygonTest(p, centre, False) >= 0 for p in supports):
             return 0.
         area = sum(cv2.intersectConvexConvex(test, p)[0] for p in supports)
-        if area < full * (.82 if dx == dy == 0. else .80):
+        if area < full * (nominal_min if dx == dy == 0. else shifted_min):
             return 0.
         if dx == dy == 0.:
             nominal = min(1., area / full)
@@ -150,7 +177,10 @@ def choose(board, item, skip=(), *, deck_first=False):
     options = []
 
     def consider(spot, preferred):
-        if spot is None or not supported(board, item, spot) or descent_gap(board, item, spot) < board.GAP-1e-9:
+        if spot is None:
+            return
+        spot.support = verified_support(board, item, spot)
+        if spot.support < board.min_support or descent_gap(board, item, spot) < board.GAP-1e-9:
             return
         upper = spot.layer != 1 if deck_first else spot.layer == 1
         cost = (upper, not preferred, -spot.support, -math.hypot(spot.x, spot.y))

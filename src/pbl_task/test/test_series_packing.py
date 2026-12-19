@@ -3,6 +3,8 @@ from dataclasses import replace
 
 import pytest
 
+from pbl_perception import side_box
+from pbl_perception.catalog import CATALOG
 from pbl_task import ba_tip, gripper, series_packing as sp, vertical_packing as vp
 from pbl_task.packing import Item, Pallet, Placement
 
@@ -172,6 +174,40 @@ def heavy_deck(count=5):
     return board
 
 
+def test_lower_support_only_for_low_caps_after_five_heavies():
+    item = square(.072)
+    assert sp.choose(heavy_deck(4), item, upper=True) is None
+    board = deck()
+    for i, (x, y) in enumerate([(.34, .40), (.23, .34), (.23, .46), (.45, .34), (.45, .46)]):
+        board.add(f'base#{i}', 'H', site(board, .065, x, y), .04)
+    target = sp.choose(board, item, upper=True)
+    assert target.support == pytest.approx((65/72)**2)
+    assert not vp.verified_support(board, item, target)
+    assert sp.choose(board, square(.073), upper=True) is None
+    assert sp.choose(board, square(.072, .09), upper=True) is None
+    assert sp.choose(board, square(.072, label='F'), upper=True) is None
+    board.add('cap', 'N', target, item.height)
+    assert board.no_stack[board.footprint(target, item.shape)[:2]].any()
+
+
+def test_lower_support_still_checks_shift_and_rejects_a_second_layer_on_it():
+    board = deck()
+    board.add('base', 'H', site(board, .065), .04)
+    item = square(.065)
+
+    def offset(dx):
+        return replace(site(board, .065, x=.34+dx, y=.402),
+                       layer=2, on=['base'], base=board.top+.04)
+
+    cap = offset(.0095)
+    assert not vp.verified_support(board, item, cap)
+    assert sp._fits(board, item, cap, fallback=True)
+    assert cap.support > .82
+    assert not sp._fits(board, item, offset(.010), fallback=True)
+    board.add('cap', 'N', cap, item.height)
+    assert sp.choose(board, square(.050), upper=True) is None
+
+
 def test_one_broad_normal_base_after_fifth_heavy_even_when_upper_available():
     board = heavy_deck(4)
     normal = square(.060)
@@ -238,3 +274,67 @@ def test_save_large_top_for_a_later_item_if_temporary_space_is_available():
     area, spot = sp.route(board, small, lambda area: None, 5)
     assert area == 'pallet' and spot.on == ['base']
     assert sp.route(board, square(.075), lambda area: temporary, 5)[0] == 'pallet'
+
+
+def prism_deck(code, axis, label='H'):
+    board = deck()
+    part = side_box.posed(code, side_box.HEX_SIDE)
+    w, d = (part.width, part.length) if axis == 'x' else (part.length, part.width)
+    spot = Placement(.34, .40, axis, board.top, 1, 1.,
+                     (.34-w/2, .40-d/2, .34+w/2, .40+d/2))
+    board.add(f'{code}#1', label, spot, part.height, part.shape)
+    return board
+
+
+@pytest.mark.parametrize('axis', ['x', 'y'])
+@pytest.mark.parametrize('code,top,expected', [
+    ('H1', 'C1', None), ('H2', 'C1', .826), ('H3', 'B2', .949), ('H3', 'C4', None)])
+def test_lying_hex_contact_uses_only_the_flat_and_keeps_the_collision_box(axis, code, top, expected):
+    board = prism_deck(code, axis)
+    base, = board.placed
+    original = base.placement.box
+    part = CATALOG[top]
+    item = Item(top+'#2', 'N', part.width, part.length, part.height, gripper.OPEN_ANGLE, .021, part.shape)
+    target = sp.choose(board, item, upper=True)
+    assert base.placement.box == original
+    if expected is None:
+        assert target is None
+        return
+    assert target.on == [base.name] and target.layer == 2
+    assert target.support == pytest.approx(expected, abs=.001)
+    assert sp.route(board, item, lambda area: None, 5) == ('pallet', target)
+    assert sp.next_buffer(board, [item], 5) == (item, target)
+    if code == 'H3':
+        # A 7 mm lateral error puts too much of the base over the slope.
+        dx, dy = (.007, 0.) if axis == 'x' else (0., .007)
+        moved = replace(target, x=target.x+dx, y=target.y+dy,
+                        box=tuple(v+d for v, d in zip(target.box, (dx, dy, dx, dy))))
+        assert not vp.supported(board, item, moved)
+
+
+@pytest.mark.parametrize('code', ['H1', 'H2', 'H3'])
+def test_matching_lying_prisms_use_both_contact_faces(code):
+    board = prism_deck(code, 'x', 'N')
+    part = side_box.posed(code, side_box.HEX_SIDE)
+    item = Item(code+'#2', 'N', part.width, part.length, part.height, gripper.OPEN_ANGLE, .021)
+    target = sp.choose(board, item, upper=True)
+    assert target.support == pytest.approx(1., abs=1e-5)
+    for label in ('F', '?'):
+        assert sp.choose(prism_deck(code, 'x', label), item, upper=True) is None
+    board.placed[0].height += .005
+    assert not vp.supported(board, item, target)
+
+
+def test_buffer_search_preserves_the_only_support_for_two_transfers():
+    board = deck()
+    board.slender_base = 1.5
+    for i in range(8):
+        base = square(.065, .100 if i < 7 else .060, 'H' if i < 5 else 'N')
+        board.add(f'base#{i}', base.label, sp.choose(board, base), base.height)
+    short = replace(square(.060), name='short')
+    tall = replace(square(.061, .100), name='tall')
+    assert sp.choose(board, tall).layer == 2
+    item, spot = sp.next_buffer(board, [tall, short], 5)
+    assert item == short
+    board.add(item.name, item.label, spot, item.height)
+    assert sp.next_buffer(board, [tall], 5)[1].layer == 3

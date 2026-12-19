@@ -1,12 +1,26 @@
 """Reacquire a recorded temporary placement and move it onto the single pallet."""
 import math
 
+from pbl_cell.cell_layouts import PREVIOUS_N_X340
 from pbl_interfaces.msg import DetectedObject
 from pbl_perception import side_box
 from pbl_perception.catalog import CATALOG, HEIGHT_TOLERANCE
 
 from . import ba_tip, pick_demo as pd, real_vertical as rv, series_packing
 from .real_pick import RealPick
+
+
+def source_region(node, entry):
+    """Resolve a saved pickup by its entire footprint, never move a recorded pose."""
+    area = entry['area']
+    active = node.areas[area]
+    if area == 'N' and node.cell_layout == 'vertical_x340':
+        x0, y0, x1, y1 = entry['placement']['box']
+        for a, b, c, d in (active, PREVIOUS_N_X340):
+            if a <= x0 < x1 <= b and c <= y0 < y1 <= d:
+                return a, b, c, d
+        raise pd.Failure(f"{entry['name']} 저장 위치가 신·구 N 버퍼 밖입니다.")
+    return active
 
 
 def reference(node, entry):
@@ -39,7 +53,7 @@ def reference(node, entry):
     dx, dy = item.along_closing/2, item.along_other/2
     if site['closing'] == 'y':
         dx, dy = dy, dx
-    x0, x1, y0, y1 = node.areas[area]
+    x0, x1, y0, y1 = source_region(node, entry)
     expected = (p.x-dx, p.y-dy, p.x+dx, p.y+dy)
     if (not (x0+dx <= p.x <= x1-dx and y0+dy <= p.y <= y1-dy)
             or any(abs(a-b) > 1e-6 for a, b in zip(expected, site['box'], strict=True))):
@@ -65,7 +79,7 @@ def verify(node, entry, initial, *, neighbours=()):
             or not abs(info.get('buffer_dz', math.inf)) <= HEIGHT_TOLERANCE
             or not abs(obj.grasp_width-initial.obj.grasp_width) <= .001):
         raise pd.Failure(f"{entry['name']} 버퍼 실측 자세 또는 장애물 확인 실패")
-    x0, x1, y0, y1 = node.areas[entry['area']]
+    x0, x1, y0, y1 = source_region(node, entry)
     if not all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in pd.outline(obj)):
         raise pd.Failure('버퍼 실측 외곽이 지정 영역 밖입니다.')
     # Match against the complete observation first. Use the same closed-world

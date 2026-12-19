@@ -15,6 +15,8 @@ MARGIN = .005
 GAP = .007
 MIN_CARRY = .82
 TALL_CARRY = .85
+LOW_SUPPORT = .80
+LOW_SHIFTED_SUPPORT = .78
 MIN_AREA_USE = .75  # prefer to save a broad support if a buffer is free
 BASE_MIN_SPAN = .055
 BASE_MAX_HEIGHT = .060
@@ -22,9 +24,8 @@ MIN_HEIGHT = min(min(p.length, p.width, p.height) for p in CATALOG.values())
 
 
 def _broad_base(name, shape, span, height):
-    part = CATALOG.get(name.split('#')[0])
     # A lying hexagon's rectangular transport envelope overstates its flat top.
-    if part and part.shape == 'hex' and shape == 'box':
+    if vp.lying_prism(name, shape):
         return False
     return span >= BASE_MIN_SPAN - 1e-8 and height <= min(BASE_MAX_HEIGHT, span) + 1e-8
 
@@ -95,7 +96,20 @@ def _finger_space(board, item, spot):
     return True
 
 
-def _fits(board, item, spot):
+def low_top(item):
+    """Only low parts with a flat footprint can use the last-resort placement."""
+    return (item.label in ('N', 'F') and not vp.lying_prism(item.name, item.shape)
+            and item.height <= min(item.along_closing, item.along_other))
+
+
+def placement_support(board, item, spot):
+    if low_top(item) and len(spot.on) == 1:
+        return vp.verified_support(board, item, spot, nominal_min=LOW_SUPPORT,
+                                   shifted_min=LOW_SHIFTED_SUPPORT)
+    return vp.verified_support(board, item, spot)
+
+
+def _fits(board, item, spot, *, fallback=False):
     """Same tests for edge-aligned, centred and fallback grid positions."""
     if board.max_layers and spot.layer > board.max_layers:
         return False
@@ -129,7 +143,8 @@ def _fits(board, item, spot):
     rows, cols, mask = board.footprint(spot, item.shape)
     if board.no_stack[rows, cols][mask].any():
         return False
-    spot.support = vp.verified_support(board, item, spot)
+    spot.support = (placement_support(board, item, spot) if fallback
+                    else vp.verified_support(board, item, spot))
     return (spot.support >= board.min_support and vp.descent_gap(board, item, spot) >= GAP-1e-8
             and _finger_space(board, item, spot))
 
@@ -171,7 +186,7 @@ def _sites(board, item, upper):
             yield key, closing, hx, hy, x, y, base, q.layer+1, [part.name]
 
 
-def _grid_site(board, item, skip, upper, preferred=None):
+def _grid_site(board, item, skip, upper, preferred=None, *, fallback=False):
     # Keep manual placements and both buffers on their original margins.
     grid = copy(board)
     grid.MARGIN, grid.GAP = MARGIN, GAP
@@ -185,7 +200,7 @@ def _grid_site(board, item, skip, upper, preferred=None):
                           or abs(spot.x-preferred.x) > 1e-6 or abs(spot.y-preferred.y) > 1e-6
                           or abs(spot.base-preferred.base) > 1e-6):
             return False
-        return _fits(board, item, spot)
+        return _fits(board, item, spot, fallback=fallback)
 
     return vp.find(grid, item, prefer='high', accept=accept, region=region,
                    upper=upper, skip=skip, skip_distance=.015)
@@ -209,6 +224,15 @@ def choose(board, item, skip=(), *, upper=False, preferred=None, heavy=HEAVY_COU
     """Apply label order even on final transfers and alternate descent plans."""
     if item.label == 'F' and not fragile_ready(board, heavy):
         return None
+    spot = _regular_site(board, item, skip, upper, preferred, heavy)
+    if spot or heavy_on_deck(board) < heavy or not low_top(item):
+        return spot
+    # Only after exhausting the regular sites, including any permitted floor
+    # sites. Do not lower the thresholds for carrying another layer.
+    return _choose(board, item, skip, True, preferred, fallback=True)
+
+
+def _regular_site(board, item, skip, upper, preferred, heavy):
     if item.label == 'N':
         if not board.placed and heavy:
             return None
@@ -220,13 +244,17 @@ def choose(board, item, skip=(), *, upper=False, preferred=None, heavy=HEAVY_COU
             if spot:
                 return spot
             return _choose(board, item, skip, True, preferred)
+        if not upper and preferred and preferred.layer == 1 and heavy_on_deck(board) >= heavy:
+            # Replay a floor alternative that frees an upper support for another
+            # buffered part. Recheck it with the actual grasp and descent exclusions.
+            return _choose(board, item, skip, False, preferred)
         spot = _choose(board, item, skip, True, preferred)
         if spot or upper or heavy_on_deck(board) < heavy:
             return spot
     return _choose(board, item, skip, upper, preferred)
 
 
-def _choose(board, item, skip, upper, preferred):
+def _choose(board, item, skip, upper, preferred, *, fallback=False):
     """Use exact edges and stack centres before searching the full grid."""
     def order(site):
         key, closing, _, _, x, y, base, layer, _ = site
@@ -241,7 +269,7 @@ def _choose(board, item, skip, upper, preferred):
     # The transfer search may have picked an interior location after skipping
     # a competing stack. Regenerate and verify it with the live grasp.
     if preferred and (not sites or order(sites[0])[0] != -1):
-        spot = _grid_site(board, item, skip, upper, preferred)
+        spot = _grid_site(board, item, skip, upper, preferred, fallback=fallback)
         if spot:
             return spot
     for _, closing, hx, hy, x, y, base, layer, on in sites:
@@ -249,11 +277,11 @@ def _choose(board, item, skip, upper, preferred):
             continue
         spot = Placement(x, y, closing, base, layer, 1., (x-hx, y-hy, x+hx, y+hy),
                          on, item.open_angle, item.tcp_above_bottom)
-        if (_fits(board, item, spot)
+        if (_fits(board, item, spot, fallback=fallback)
                 and board.fingers_clear(x, y, hx, hy, closing, base, item.open_angle, item.tcp_above_bottom)):
             return spot
 
-    return _grid_site(board, item, skip, upper)
+    return _grid_site(board, item, skip, upper, fallback=fallback)
 
 
 def should_wait(board, item, spot):
@@ -265,6 +293,10 @@ def should_wait(board, item, spot):
     if support is None:
         return False
     x0, y0, x1, y1 = support.placement.box
+    # A lying prism has a narrow flat, not a broad top worth reserving.
+    # Its usable contact and the offset tests have already passed in _fits.
+    if vp.lying_prism(support.name, support.shape):
+        return False
     return item.area < MIN_AREA_USE * (x1-x0) * (y1-y0)
 
 
@@ -284,15 +316,13 @@ def route(board, item, find_buffer, heavy):
     return ('pallet', spot) if spot else (None, None)
 
 
-def _options(board, items, heavy, final):
+def _options(board, items, heavy, reserve):
     """Choose the next legal repick from known poses. Replan after every actual release."""
     options = []
     seek_base = normal_base_pending(board, heavy)
     for item in items:
         spot = choose(board, item, heavy=heavy)
-        if not spot:
-            continue
-        if not final and should_wait(board, item, spot):
+        if not spot or (reserve and should_wait(board, item, spot)):
             continue
         new_base = seek_base and spot.layer == 1 and _base_candidate(item)
         rank = (item.label not in ('H', '?'), item.label == 'F', not new_base, -item.area, item.height)
@@ -314,8 +344,16 @@ def _after(board, item, spot):
 def next_buffer(board, items, heavy, *, final=False):
     """Compare transfer orders on copies. Only execute one move before replanning."""
     items = tuple(items)
+    # Locked F parts cannot contribute to the best attainable count this round.
+    known_n = normal_on_pallet(board) + sum(i.label == 'N' for i in items)
+    reserve = not final and known_n < NORMAL_COUNT
+    if heavy_on_deck(board) + sum(i.label == 'H' for i in items) < heavy or known_n < NORMAL_COUNT:
+        items = tuple(i for i in items if i.label != 'F')
     best = []
-    budget = 24
+    # While waiting for H keep the broadest support first. More floor sites
+    # will open up at the fifth H and change the best order for buffered N.
+    budget = 24 if final else (8 if heavy_on_deck(board) >= heavy else 1)
+    seen = set()
 
     def search(state, remaining, moves):
         nonlocal budget, best
@@ -323,12 +361,14 @@ def next_buffer(board, items, heavy, *, final=False):
             best = moves
         if not remaining or budget <= 0 or len(best) == len(items):
             return
+        # Independent transfers in the opposite order reach the same layout.
+        key = tuple(sorted((it.name, s.x, s.y, s.base, s.closing) for it, s in moves))
+        if key in seen:
+            return
+        seen.add(key)
         budget -= 1
-        options = _options(state, remaining, heavy, final)
+        options = _options(state, remaining, heavy, reserve)
         for item, spot in options:
-            if not final:
-                best = [(item, spot)]
-                return
             rest = tuple(it for it in remaining if it is not item)
             search(_after(state, item, spot), rest, moves + [(item, spot)])
             if budget <= 0 or len(best) == len(items):
@@ -340,7 +380,7 @@ def next_buffer(board, items, heavy, *, final=False):
             for item, spot in options:
                 skip = [(spot.x, spot.y, axis) for axis in ('x', 'y')]
                 alternate = choose(state, item, skip, heavy=heavy)
-                if alternate is not None:
+                if alternate is not None and not (reserve and should_wait(state, item, alternate)):
                     rest = tuple(it for it in remaining if it is not item)
                     search(_after(state, item, alternate), rest, moves + [(item, alternate)])
                     if budget <= 0 or len(best) == len(items):
