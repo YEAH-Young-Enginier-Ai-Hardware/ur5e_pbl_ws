@@ -69,7 +69,7 @@ from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Pose, PoseStamped
 from moveit_msgs.action import ExecuteTrajectory, MoveGroup
-from moveit_msgs.msg import Constraints, JointConstraint, PlanningSceneComponents
+from moveit_msgs.msg import Constraints, JointConstraint, MoveItErrorCodes, PlanningSceneComponents
 from moveit_msgs.srv import GetCartesianPath, GetPlanningScene, GetPositionIK, GetStateValidity
 from pbl_cell.cell_layouts import COMPACT_LAYOUTS, LAYOUTS as CELL_LAYOUTS, VERTICAL_POSES, buffer_bounds
 from pbl_interfaces.msg import DetectedObjectArray
@@ -132,6 +132,10 @@ BUFFER_TALLEST = .110  # tallest object that may stand in a buffer (m)
 
 class Failure(Exception):
     """A step failed; the current object is put back and tried again later."""
+
+
+class PathRejected(Failure):
+    """A geometric or joint-limit rejection before any execution request."""
 
 
 class WristFramesUnavailable(Failure):
@@ -535,6 +539,10 @@ class PickDemo(Node):
         r.timeout = Duration(sec=0, nanosec=200_000_000)
         response = self.wait(self.ik.call_async(request), 5., 'IK')
         if response.error_code.val != SUCCESS:
+            if (getattr(self, 'buffer_source', None) is not None
+                    and response.error_code.val not in (MoveItErrorCodes.NO_IK_SOLUTION,
+                                                        MoveItErrorCodes.GOAL_IN_COLLISION)):
+                raise Failure(f'buffer IK: MoveIt error {response.error_code.val}')
             return None
         solution = dict(zip(response.solution.joint_state.name, response.solution.joint_state.position))
         return [solution[name] for name in ARM_JOINTS]
@@ -646,16 +654,16 @@ class PickDemo(Node):
             previous_best = np.minimum.accumulate(excess, axis=0)[:-1]
             outside = excess[1:] > previous_best + .001
         elif self.vertical and not self.vertical_branch(waypoints).all():
-            raise Failure(f'{what}: path leaves the vertical arm configuration')
+            raise PathRejected(f'{what}: path leaves the vertical arm configuration')
         if outside.any():
             _, joint, _ = np.argwhere(outside)[0]
-            raise Failure(f'{what}: cable range exceeded at {ARM_JOINTS[joint]} '
-                          f'(limit {self.cable_limit_text(joint)})')
+            raise PathRejected(f'{what}: cable range exceeded at {ARM_JOINTS[joint]} '
+                               f'(limit {self.cable_limit_text(joint)})')
         travel = np.degrees(np.abs(np.diff(waypoints, axis=0)).sum(axis=0))
         joint = int(travel.argmax())
         if travel[joint] > self.cable_travel:
-            raise Failure(f'{what}: cable travel exceeded at {ARM_JOINTS[joint]} '
-                          f'({travel[joint]:.0f}° > {self.cable_travel:g}° in one move)')
+            raise PathRejected(f'{what}: cable travel exceeded at {ARM_JOINTS[joint]} '
+                               f'({travel[joint]:.0f}° > {self.cable_travel:g}° in one move)')
         return travel
 
     def move_to(self, joints, what, scaling=None, attempts=PLAN_ATTEMPTS, planning_time=10.):
@@ -690,6 +698,8 @@ class PickDemo(Node):
                     try:
                         self.validate_arm_trajectory(trajectory.joint_trajectory, what)
                     except Failure as error:
+                        if getattr(self, 'buffer_source', None) is not None and not isinstance(error, PathRejected):
+                            raise
                         rejection = error
                         self.get_logger().warning(str(error))
                         continue
@@ -705,7 +715,13 @@ class PickDemo(Node):
                                       f'replanning ({attempt + 1}/{attempts})')
         if result.error_code.val == SUCCESS and rejection is not None:
             raise rejection
-        raise Failure(f'{what}: MoveIt error {result.error_code.val}' + (f'; {rejection}' if rejection else ''))
+        code = result.error_code.val
+        message = f'{what}: MoveIt error {code}' + (f'; {rejection}' if rejection else '')
+        if goal.planning_options.plan_only and code in (
+                MoveItErrorCodes.PLANNING_FAILED, MoveItErrorCodes.INVALID_MOTION_PLAN,
+                MoveItErrorCodes.GOAL_IN_COLLISION, MoveItErrorCodes.GOAL_VIOLATES_PATH_CONSTRAINTS):
+            raise PathRejected(message)
+        raise Failure(message)
 
     def plan_straight(self, pose, avoid_collisions, what, scaling=None, max_duration=30., expect=None, start=None,
                       via=(), acceleration_scaling=None):
@@ -724,8 +740,12 @@ class PickDemo(Node):
         request.max_acceleration_scaling_factor = (request.max_velocity_scaling_factor
                                                    if acceleration_scaling is None else acceleration_scaling)
         response = self.wait(self.cartesian.call_async(request), 10., what)
+        if getattr(self, 'buffer_source', None) is not None and response.error_code.val != SUCCESS:
+            if response.error_code.val in (MoveItErrorCodes.PLANNING_FAILED, MoveItErrorCodes.INVALID_MOTION_PLAN):
+                raise PathRejected(f'{what}: Cartesian path error {response.error_code.val}')
+            raise Failure(f'{what}: Cartesian path error {response.error_code.val}')
         if response.fraction < .999 or not response.solution.joint_trajectory.points:
-            raise Failure(f'{what}: straight path only {100 * response.fraction:.0f}% feasible')
+            raise PathRejected(f'{what}: straight path only {100 * response.fraction:.0f}% feasible')
         last = response.solution.joint_trajectory.points[-1]
         if expect is not None:
             ends = dict(zip(response.solution.joint_trajectory.joint_names, last.positions))
@@ -737,7 +757,7 @@ class PickDemo(Node):
         duration = end.sec + end.nanosec * 1e-9
         if duration > max_duration:
             # Near a singularity the time scaling crawls; better to plan in joint space.
-            raise Failure(f'{what}: straight path would take {duration:.0f} s')
+            raise PathRejected(f'{what}: straight path would take {duration:.0f} s')
         return response.solution
 
     def straight(self, pose, avoid_collisions, what, scaling=None, max_duration=30., expect=None):

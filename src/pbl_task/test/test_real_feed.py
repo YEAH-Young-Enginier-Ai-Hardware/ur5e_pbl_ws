@@ -1923,6 +1923,116 @@ def buffer_test_node(tmp_path, area='F', label=None):
     return n
 
 
+def buffer_view_node(tmp_path):
+    n = real_cables(buffer_test_node(tmp_path, 'N'))
+    del n.move_for_close
+    n.check_cables = n.vertical = True
+    n.cable_travel = 180.
+    n.buffer_source = n.saved[0]
+    n.tf, n.cartesian, n.move, n.execute = Mock(), Mock(), Mock(), Mock()
+    n.tf.lookup_transform.return_value = NS(transform=NS(
+        translation=NS(x=0., y=.1, z=0.), rotation=NS(x=0., y=2**-.5, z=0., w=2**-.5)))
+    n.solve_ik = Mock(return_value=[0.] * 6)
+    n.wait = Mock(return_value=NS(fraction=.80, error_code=NS(val=pd.SUCCESS)))
+    return n
+
+
+def test_buffer_view_replans_after_collision_and_vertical_branch_rejection(tmp_path):
+    from pbl_task import buffer_transfer as bt
+    from moveit_msgs.msg import RobotTrajectory
+    n = buffer_view_node(tmp_path)
+    g, _ = bt.reference(n, n.saved[0])
+    bad = RobotTrajectory()
+    bad.joint_trajectory.joint_names = pd.ARM_JOINTS
+    bad.joint_trajectory.points = [pd.JointTrajectoryPoint(positions=[0.] * 6)]
+    invalid = NS(error_code=NS(val=-2))
+    n.run_action = Mock(side_effect=[invalid, NS(error_code=NS(val=1), planned_trajectory=bad), invalid])
+    n.straight = Mock(side_effect=[pd.PathRejected('80% feasible'), None])
+    n.move_for_close(g)
+    assert len(n.run_action.call_args_list) == 3
+    assert all(c.args[0] is n.move and c.args[1].planning_options.plan_only
+               for c in n.run_action.call_args_list)
+    a, b = [c.args[0].position for c in n.solve_ik.call_args_list]
+    p = g.obj.pose.position
+    assert (b.x-p.x, b.y-p.y, b.z) == pytest.approx((p.y-a.y, a.x-p.x, p.z+.3))
+    assert n.straight.call_count == 2
+    assert all(c.args[1] for c in n.straight.call_args_list)
+
+
+@pytest.mark.parametrize('failure', ['execution', 'feedback', 'tf', 'start_collision'])
+def test_buffer_view_does_not_retry_faults(tmp_path, failure):
+    from pbl_task import buffer_transfer as bt
+    n = buffer_view_node(tmp_path)
+    n.buffer_source = None
+    load_test_pallet(n, 'H'*5)
+    n.run_action = Mock(return_value=NS(error_code=NS(val=-10)))
+    if failure == 'execution':
+        n.straight = Mock(side_effect=RuntimeError('execution failed'))
+    if failure == 'feedback':
+        n.wait.side_effect = pd.Failure('feedback missing')
+    if failure == 'tf':
+        n.tf.lookup_transform.side_effect = RuntimeError('TF failed')
+    with pytest.raises((pd.Failure, RuntimeError), match='execution failed|feedback missing|no TF|MoveIt error -10'):
+        bt.drain(n, 5, Mock(), final=True)
+    assert n.solve_ik.call_count <= 1
+    n.pick.assert_not_called()
+    assert not n.moving_cycle and n.buffer_source is n.buffer_target is None
+
+
+def test_all_buffer_view_angles_blocked_holds_record_and_stops_retrying(tmp_path):
+    from pbl_task import buffer_transfer as bt
+    n = buffer_view_node(tmp_path)
+    n.buffer_source = None
+    load_test_pallet(n, 'H'*5)
+    n.solve_ik.side_effect = [None, [0.]*6, None, [0.]*6]
+    n.run_action = Mock(return_value=NS(error_code=NS(val=-2)))
+    n.capture_at_rest = Mock()
+    progress = Mock()
+    assert bt.drain(n, 5, progress, final=True) == 0
+    assert n.solve_ik.call_count == 4 and n.run_action.call_count == 6
+    assert '기록 유지' in progress.call_args.args[0]
+    assert len(n.buffers.placed) == 1 and n.saved[0]['area'] == 'N'
+    n.capture_at_rest.assert_not_called()
+    n.go_to_scan.assert_not_called()
+    n.pick.assert_not_called()
+    assert not n.moving_cycle and n.buffer_source is n.buffer_target is None
+
+
+@pytest.mark.parametrize('blocked', [pd.BlockedBufferApproach, pd.BlockedDescent])
+def test_buffer_deferral_keeps_neighbour_then_retries_after_other_release(tmp_path, blocked):
+    from dataclasses import asdict
+    from pbl_task import buffer_transfer as bt
+    n = buffer_test_node(tmp_path, 'N')
+    g = n.plan_grasp(obj('B1'), [])[0]
+    item, spot = n.item(g, 'N'), n.spot(g, 'N', 'N')
+    n.buffers.add(item.name, item.label, spot, item.height, item.shape)
+    n.saved.append(dict(n.saved[0], name=item.name, scene_id='buffer_N_B1_2', placement=asdict(spot)))
+    load_test_pallet(n, 'H'*5)
+    attempts = []
+
+    def verify(node, entry, initial, *, neighbours):
+        attempts.append(entry['name'])
+        if len(attempts) == 1:
+            raise blocked('blocked')
+        if len(attempts) == 2:
+            assert len(neighbours) == 1
+            assert neighbours[0].pose.position.x == n.saved[0]['placement']['x']
+        return initial
+
+    def deliver(grasp, label, *, from_buffer):
+        n.buffers.remove(from_buffer['name'])
+        n.pallet.add(from_buffer['name'], label, n.buffer_target, from_buffer['height'], from_buffer['shape'])
+        n.saved.remove(from_buffer)
+        n.saved.append(dict(from_buffer, area=None))
+
+    n.deliver = deliver
+    with patch.object(bt, 'verify', side_effect=verify):
+        assert bt.drain(n, 5, Mock(), final=True) == 2
+    assert attempts == ['B1#1', 'B1#2', 'B1#1']
+    assert [c.kwargs['buffer_id'] for c in n.pick.call_args_list] == ['buffer_N_B1_2', 'buffer_N_B1_1']
+    assert n.go_to_scan.call_count == 2 + (blocked is pd.BlockedDescent)
+
+
 @pytest.mark.parametrize('start, expected', [(-143.4, -89.5), (-120., -89.5), (40., 90.5)])
 def test_b3_buffer_repick_uses_short_j6_turn_from_close_view(tmp_path, monkeypatch, start, expected):
     from pathlib import Path

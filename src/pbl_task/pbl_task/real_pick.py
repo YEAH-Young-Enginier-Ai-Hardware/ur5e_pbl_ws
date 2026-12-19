@@ -196,9 +196,14 @@ class RealPick(PickDemo):
                            camera.transform.translation.z])
         q = camera.transform.rotation
         axis = np.array([2 * (q.x * q.z + q.y * q.w), 2 * (q.y * q.z - q.x * q.w), 1 - 2 * (q.x * q.x + q.y * q.y)])
-        pose = joints = None
+        buffer = getattr(self, 'buffer_source', None)
+        what = f'look at {obj.code} from close'
         # The camera sits beside the TCP: try the closing yaw first, then quarter turns.
         for k in range(4):
+            if buffer is not None:
+                if k:
+                    self.require_scan()
+                self.status(f"{buffer['name']} 버퍼 근접 촬영 · 기준 대비 {90*k}° · {k+1}/4")
             yaw = grasp.yaw + k * math.pi / 2
             rotation = pd.down(yaw)
             view = rotation @ axis   # optical axis in the world
@@ -208,16 +213,27 @@ class RealPick(PickDemo):
             camera_at = top - view * (self.refine_height / -view[2])
             pose = pd.pose_of(rotation, camera_at - rotation @ offset)
             joints = self.solve_ik(pose, True)
-            if joints is not None:
-                break
-        if joints is None:
-            raise Failure(f'no reachable pose with the wrist camera {self.refine_height * 1000:.0f} mm above {obj.code}')
-        what = f'look at {obj.code} from close'
-        try:
-            self.straight(pose, True, what, self.speed, max_duration=20.)
-        except Failure as error:
-            self.get_logger().info(f'{error}; planning instead')
-            self.move_to(joints, what)
+            if joints is None:
+                if buffer is not None:
+                    self.status(f"{buffer['name']} · {90*k}° 촬영 자세 IK 불가")
+                continue
+            try:
+                self.straight(pose, True, what, self.speed, max_duration=20.)
+                return
+            except Failure as error:
+                if buffer is not None and not isinstance(error, pd.PathRejected):
+                    raise
+                self.get_logger().info(f'{error}; planning instead')
+            try:
+                self.move_to(joints, what)
+                return
+            except pd.PathRejected as error:
+                if buffer is None:
+                    raise
+                self.status(f"{buffer['name']} · {90*k}° 촬영 경로 불가 · {error}")
+        if buffer is not None:
+            raise pd.BlockedBufferApproach('근접 촬영 4방향 모두 접근 불가')
+        raise Failure(f'no reachable pose with the wrist camera {self.refine_height * 1000:.0f} mm above {obj.code}')
 
     def observe_close(self, grasp):
         self.move_for_close(grasp)

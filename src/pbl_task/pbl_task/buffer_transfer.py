@@ -101,6 +101,8 @@ def verify(node, entry, initial, *, neighbours=()):
     # Here the source is bounded by the verified buffer, with the same B_A and IK checks.
     minimum = ba_tip.min_tcp_z(pd.TABLE_Z + max(0., info['buffer_dz']))
     grasp, reason = RealPick.plan_grasp(node, obj, obstacles, minimum_tcp_z=minimum)
+    if grasp is None and reason == pd.FINGER_COLLISION_REASON:
+        raise pd.BlockedDescent(reason)
     if grasp is None:
         raise pd.Failure(f"{entry['name']} 버퍼 파지 불가 · {reason}")
     return grasp
@@ -109,6 +111,7 @@ def verify(node, entry, initial, *, neighbours=()):
 def drain(node, heavy, progress, *, final):
     """Replan after each successful release. No automatic retry on a motion or vision fault."""
     moved = 0
+    deferred = set()
     while True:
         waiting = {e['name']: e for e in node.saved if e.get('area') in ('F', 'N')}
         if not waiting:
@@ -118,11 +121,18 @@ def drain(node, heavy, progress, *, final):
                 or {p.name for p in node.buffers.placed} != set(waiting)):
             raise pd.Failure('버퍼와 팔레트 기록 확인 필요')
         refs = {name: reference(node, e) for name, e in waiting.items()}
-        move = series_packing.next_buffer(node.pallet, [it for _, it in refs.values()], heavy, final=final)
+        # A deferred part is still a physical neighbour. Only exclude it from
+        # selection until a successful transfer changes the scene.
+        candidates = [item for name, (_, item) in refs.items() if name not in deferred]
+        move = series_packing.next_buffer(node.pallet, candidates, heavy, final=final)
         # Searching transfer orders can outlast a joint-state update.
         node.pause(.1)
         node.require_scan()
         if not move:
+            if deferred:
+                progress(f"버퍼 접근·파지 보류 {', '.join(sorted(deferred))} · "
+                         "현재 이송 가능한 다른 물체 없음 · 버퍼 기록 유지")
+                return moved
             held_f = sum(e['label'] == 'F' for e in waiting.values())
             locked = held_f and not series_packing.fragile_ready(node.pallet, heavy)
             if locked:
@@ -156,7 +166,19 @@ def drain(node, heavy, progress, *, final):
         node.buffer_target = target
         try:
             neighbours = [other.obj for name, (other, _) in refs.items() if name != item.name]
-            grasp = verify(node, entry, refs[item.name][0], neighbours=neighbours)
+            try:
+                grasp = verify(node, entry, refs[item.name][0], neighbours=neighbours)
+            except (pd.BlockedBufferApproach, pd.BlockedDescent) as error:
+                # Only a finger conflict after imaging requires a return move.
+                # Execution, feedback and perception failures must propagate.
+                if isinstance(error, pd.BlockedDescent):
+                    node.require_empty()
+                    node.go_to_scan()
+                    node.pause(.3)
+                node.require_scan()
+                deferred.add(item.name)
+                progress(f'{item.name} 버퍼 이송 보류 · {error} · 다른 버퍼 물체 우선 검토')
+                continue
             if node.placement(node.item(grasp, item.label)) is None:
                 raise pd.Failure('버퍼 재검증 후 배치 후보 없음 · 파지 보류')
             node.check_closed_grasp(grasp)
@@ -177,4 +199,5 @@ def drain(node, heavy, progress, *, final):
                 or node.saved[-1]['name'] != item.name or node.saved[-1].get('area')):
             raise pd.Failure('버퍼 이송 후 기록 불일치')
         moved += 1
+        deferred.clear()
         progress(f'{item.name} 버퍼 이송 완료 · 팔레트 {len(node.pallet.placed)}개')
