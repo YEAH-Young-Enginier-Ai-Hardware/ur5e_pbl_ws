@@ -327,7 +327,11 @@ def _verify_rgb(wrist, reference):
     # Keep insertion order so exact ties favour the scan, then catalog order.
     # A small lead is enough, but the winning outline must still meet the IoU floor.
     eligible = [k for k in scores if flat is None or lying_hex[k] == sloped] or list(scores)
+    # A sub-threshold upright rival cannot displace a valid side pose.
     best = max(eligible, key=scores.get)
+    if (scores[best] < cad.MIN_TOP_IOU and scan_key in eligible
+            and scores[scan_key] >= cad.top_iou_min(scan.get('pose'))):
+        best = scan_key
     reclassified = None
     if best != scan_key and scores[best] >= cad.MIN_TOP_IOU:
         reclassified = dict(scan=scan_key, close=best)
@@ -341,7 +345,8 @@ def _verify_rgb(wrist, reference):
     code = reference['code']
     part = _part(reference)
     x, y, w, h = cv2.boundingRect((model | face).astype(np.uint8))
-    ok = key == best and score >= cad.MIN_TOP_IOU
+    minimum = cad.top_iou_min(reference.get('pose'), reclassified)
+    ok = key == best and score >= minimum
     obj = Estimate(reference.get('pose') or part.shape, (x, y, x+w, y+h), ok=ok, code=code,
                    center=np.asarray(reference['center'], float), yaw=float(reference['yaw']), grip=part.grip,
                    height=reference['height'], length=reference['length'], width=reference['width'],
@@ -354,8 +359,8 @@ def _verify_rgb(wrist, reference):
                      max_turn_deg=math.degrees(MAX_TURN))
     if reclassified:
         obj.close['reclassified'] = reclassified
-    if score < cad.MIN_TOP_IOU:
-        obj.reason = f'{key} 윗면 겹침률 {score:.1%} · 기준 {cad.MIN_TOP_IOU:.0%} 미만'
+    if score < minimum:
+        obj.reason = f'{key} 윗면 겹침률 {score:.1%} · 기준 {minimum:.0%} 미만'
         if best != key:
             obj.reason += f' · 최고 {best} {scores[best]:.1%}'
     elif key not in eligible:
@@ -383,7 +388,7 @@ def _slope_center(obj, axis, nominal_top, scan_xy, face, camera):
         score = np.count_nonzero(face & model) / np.count_nonzero(face | model)
         if score > best:
             best, xy, mask = score, candidate, model
-    if best < cad.MIN_TOP_IOU:
+    if best < cad.top_iou_min(obj.shape, obj.close.get('reclassified')):
         raise ValueError('경사면 중심 정렬 시 윤곽 겹침률 부족')
     return xy, mask
 
@@ -484,8 +489,9 @@ def _verify_hex_height(obj, wrist, xyz, valid, face, model, table_z, scan_xy):
         return reject('근접 높이에서 물체 외곽이 화면을 벗어남')
     corrected = _fill(pixels, face.shape)
     overlap = float(np.count_nonzero(face & corrected) / np.count_nonzero(face | corrected))
-    if overlap < cad.MIN_TOP_IOU:
-        return reject(f'근접 높이에서 겹침률 {overlap:.1%} · 기준 {cad.MIN_TOP_IOU:.0%} 미만')
+    minimum = cad.top_iou_min(obj.shape, obj.close.get('reclassified'))
+    if overlap < minimum:
+        return reject(f'근접 높이에서 겹침률 {overlap:.1%} · 기준 {minimum:.0%} 미만')
     obj.close['hex_height'] = dict(scan_z=float(obj.center[2]), top_z=top, **evidence)
     obj.close['shift_mm'] = float(np.linalg.norm(center_xy - scan_xy) * 1000)
     obj.close['top_iou'][obj.close['identity']] = overlap

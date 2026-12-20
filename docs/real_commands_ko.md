@@ -1,0 +1,101 @@
+# UR5e · AG95 실물 적재 명령어
+
+ROS 2 Humble, `vertical_x340`, 초록 천, 손목·고정 RGB-D 카메라, 내장 YOLO 기준이다. 실물 런치가 같은 설정으로 이미 실행 중이면 중복 실행하지 않는다.
+
+## 1. 새 터미널마다 환경 불러오기
+
+```bash
+cd ~/ur5e_pbl_ws
+source /opt/ros/humble/setup.bash
+source ~/realsense_ws/install/local_setup.bash
+source install/local_setup.bash
+```
+
+작업 패키지 코드를 변경했을 때만 기존 작업을 정상 종료한 뒤 빌드한다. 빌드 후 다른 터미널에서도 환경을 다시 불러온다.
+
+```bash
+colcon build --packages-select pbl_task
+source install/local_setup.bash
+```
+
+## 2. 터미널 1에서 장치와 기록 확인
+
+```bash
+ls -l /dev/robot/dh_ag95_gripper
+rs-enumerate-devices -s
+cat data/real/pallet_state_vertical_x340.json
+```
+
+손목은 `263822070496`, 고정은 `243622071580`이다. 그리퍼가 비어 있고 완전히 열렸는지, 팁·케이블 및 실제 팔레트·버퍼 배치가 기록과 일치하는지 확인한다. 불일치하면 [중단 및 재시작 절차](real_vertical.md#5-중단-및-재시작)를 확인한다.
+
+## 3. 터미널 1에서 실물 런치
+
+**이 명령은 실물 드라이버와 그리퍼를 초기화한다.** 설치된 UR 드라이버의 기본값은 `headless_mode=true`다. 시작 전에 작업 반경을 비우고 접근 차단과 현장 정지 수단을 확인한다. [UR5e 사용자 설명서의 작업 전 주의사항](https://www.universal-robots.com/manuals/EN/PDF/SW5_20/user-manual-UR5e-PDF_online/710-965-00_UR5e_User_Manual_en_Global.pdf#page=28)을 따른다.
+
+```bash
+ros2 launch ur5e_ag95_moveit_config real.launch.py \
+  cell_layout:=vertical_x340 robot_ip:=192.168.0.2 \
+  gripper:=dh gripper_port:=/dev/robot/dh_ag95_gripper \
+  cameras:=true perception:=true cloud_mode:=multi \
+  green_screen:=true cad_local_floor:=true
+```
+
+이 터미널을 유지한다. `multi`에서도 로그에는 `cad_wrist`가 표시될 수 있다. 고정 카메라 정합 여부는 다각도 결과의 **고정 융합** 또는 **고정 제외**로 확인한다.
+
+## 4. 터미널 2에서 연결과 정지 상태 확인
+
+1절의 환경을 불러온 뒤 실행한다.
+
+```bash
+ros2 control list_hardware_components -c /controller_manager
+ros2 control list_controllers -c /controller_manager
+ros2 control list_controllers -c /gripper/controller_manager
+ros2 topic echo /io_and_status_controller/robot_program_running --once
+```
+
+팔의 `scaled_joint_trajectory_controller`와 그리퍼의 `forward_position_controller`가 각각 `active`이고 프로그램이 `data: true`인지 확인한다. 응답이 없거나 비활성이면 터미널 1의 드라이버 로그를 확인하고 진행을 보류한다.
+
+```bash
+ros2 launch pbl_task real_vertical.launch.py \
+  mode:=check cell_layout:=vertical_x340 execute:=false
+```
+
+`stationary check passed`와 저장 수량을 확인한다. 이 점검으로 실제 이동 경로나 파지 유지력을 검증할 수는 없다.
+
+## 5. 터미널 2에서 작업 패널 실행
+
+```bash
+ros2 run pbl_task real_feed --panel --speed standard --inspection yolo
+```
+
+패널이 자동 연결을 시도한다. 내장 YOLO를 사용하므로 별도 YOLO 노드는 필요 없다. 스캔과 적재 버튼은 실제 로봇을 움직인다.
+
+- 수직 자세가 아니면 **수직 스캔**을 선택한다. **정지 인식**은 현재 자세에서 인식한다.
+- 촬영만 하려면 **다각도 3D 스캔만**을 선택하고 필요하면 **다각도 저장**을 누른다.
+- 22개 작업은 **전체 적재 시작**으로 진행한다. 기본 공급량은 4개씩 5회, 마지막 2개다. 회차마다 다각도 촬영을 자체 실행한다. 잔여 물체가 있으면 추가 공급을 보류한다.
+- **상층 중앙 정렬 · 지지율 60% 이상**은 해당 회차 또는 버퍼 이송에서 별도 버튼으로 선택한다. 일반 적재 기본값은 유지된다.
+- 완료 기준은 팔레트 22개, 버퍼 0개다. 판정과 임시 보관 규칙은 [전체 적재 안내](real_feed.md)를 참고한다.
+- 보충 전 현장 정지와 재시작 방지를 확보한다. 대기 중 **전체 적재 종료**를 누르면 기록을 유지한다. 정상 종료는 현장 정지 절차를 마치고 패널 연결을 종료한 뒤 런치 터미널에서 Ctrl+C를 누른다. 창 닫기와 Ctrl+C는 비상 정지 수단이 아니다.
+
+## 6. 촬영 저장과 오프라인 재생
+
+실물 인식 노드가 실행 중이고 작업이 대기 중일 때 직전 판정을 저장한다. 패널에서 이미 저장했다면 생략한다.
+
+```bash
+ros2 service call /pbl/perception/save_cad std_srvs/srv/Trigger '{}'
+ls -lt ~/.ros/pbl_cad/*.npz | head
+```
+
+그림 (e)의 다각도 장면을 실물 런치 없이 확인할 수 있다. 다른 기록을 볼 때는 파일 경로를 변경한다.
+
+```bash
+snapshot="$HOME/.ros/pbl_cad/cad_1797580291389066758.npz"
+ros2 run pbl_perception cad_replay "$snapshot"
+ros2 run pbl_perception cad_viewer --snapshot "$snapshot" --view-only
+```
+
+현재 작업 패널의 옵션은 다음 명령으로 조회한다.
+
+```bash
+ros2 run pbl_task real_feed --help
+```

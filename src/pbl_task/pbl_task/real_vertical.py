@@ -23,7 +23,7 @@ from std_msgs.msg import Bool
 from pbl_cell.cell_layouts import FORWARD_PALLETS
 from pbl_interfaces.srv import VerifyTop
 from pbl_perception import side_box, side_hex
-from pbl_perception.cad import MIN_TOP_IOU
+from pbl_perception.cad import MIN_TOP_IOU, top_iou_min
 from pbl_perception.close_top import (
     FLAT_BAND, HEX_HEIGHT_TOLERANCE, HEX_MIN_SECTION_POINTS, HEX_SECTIONS,
     MAX_SHIFT as CLOSE_SHIFT, MAX_TURN as CLOSE_TURN,
@@ -365,7 +365,7 @@ def close_match(scan, seen, entries, radius, *, buffer=False):
                 or (not changed and (scan.code != obj.code or obj.shape != scan.shape))):
             return i, '스캔 대상과 근접 대조 대상이 다릅니다.'
         score = info.get('top_iou', {}).get(info.get('identity', scan.code))
-        if not isinstance(score, (int, float)) or not MIN_TOP_IOU <= score <= 1. or not obj.accepted:
+        if not isinstance(score, (int, float)) or not top_iou_min(obj.shape, changed) <= score <= 1. or not obj.accepted:
             return i, obj.reason or '스캔 대상의 근접 윗면 겹침률 부족'
         if (side_box.transverse_hex(obj.code, obj.shape)
                 and not abs(obj.grasp_width - side_box.part_of(obj).grip) <= .001):
@@ -455,14 +455,13 @@ class NoSlotBeforePick(Failure):
     """The verified part has no destination. The gripper is still empty."""
 
 
-class H3Contact:
-    """Confirm the observed low stroke only on the first close of a transverse H3."""
-    CENTRE = .069
-    TOLERANCE = .001
-    STROKES = (CENTRE - TOLERANCE, CENTRE, CENTRE + TOLERANCE)
+class GripContact:
+    """Latch the settled stroke of this close and monitor independent AG95 polls."""
     MAX_AGE_NS = 200_000_000
+    TOLERANCE = .001
 
-    def __init__(self, start_ns):
+    def __init__(self, start_ns, baseline):
+        self.baseline = baseline
         self.start = start_ns
         self.last = self.first = 0
         self.sequence = None
@@ -470,9 +469,13 @@ class H3Contact:
         self.failure = ''
         self.stroke = None
 
-    @classmethod
-    def in_range(cls, gap):
-        return abs(gap - cls.CENTRE) <= cls.TOLERANCE + 1e-9
+    @staticmethod
+    def possible(gap):
+        # Reject the empty close stop and the open state independently of part ID.
+        return gripper.gap_for_angle(ba_tip.CLOSED_ANGLE) + .001 < gap < .090
+
+    def in_range(self, gap):
+        return self.possible(gap) and abs(gap - self.baseline) <= self.TOLERANCE + 1e-9
 
     def observe(self, msg, now_ns):
         stamp = Time.from_msg(msg.header.stamp).nanoseconds
@@ -1012,17 +1015,20 @@ class RealVertical(RealPick):
             joints = self.solve_ik(test_pose, avoid_collisions=True, seed=joints)
             if joints is None or self.posture_issues(np.asarray(joints)):
                 raise Failure(f'{code} no valid raised pose for closed-gripper preflight')
-        extra = H3Contact.STROKES if side_box.transverse_hex(code, getattr(grasp.obj, 'shape', '')) else ()
+        extra = (.068, .069, .070) if side_box.transverse_hex(code, getattr(grasp.obj, 'shape', '')) else ()
         self._check_closed_state(code, nominal, joints, [attachment(grasp)], extra)
 
     def _check_closed_state(self, code, nominal, joints, attached, extra=()):
+        strokes = [nominal + offset for offset in (0., -.002, .002, -pd.GAP_TOLERANCE, pd.GAP_TOLERANCE)]
+        self._check_strokes(code, joints, attached, (*strokes, *extra))
+
+    def _check_strokes(self, code, joints, attached, strokes):
         request = pd.GetStateValidity.Request()
         state = request.robot_state
         state.is_diff = True
         state.attached_collision_objects = attached
         state.joint_state.name = [*pd.ARM_JOINTS, gripper.JOINT]
-        strokes = [nominal + offset for offset in (0., -.002, .002, -pd.GAP_TOLERANCE, pd.GAP_TOLERANCE)]
-        for stroke in (*strokes, *extra):
+        for stroke in strokes:
             angle = gripper.angle_for_gap(stroke)
             state.joint_state.position = [*joints, angle]
             result = self.wait(self.validity.call_async(request), 3., f'closed {code} clearance')
@@ -1085,40 +1091,36 @@ class RealVertical(RealPick):
             raise Failure(f'AG95 stroke {gap*1000:.1f} mm, expected {expected*1000:.1f} mm')
         return gap
 
-    _h3_contact = None
-    _h3_subscription = None
+    _grip_contact = None
+    _grip_subscription = None
 
-    def end_h3_contact(self):
-        if self._h3_subscription is not None:
-            self.destroy_subscription(self._h3_subscription)
-        self._h3_subscription = self._h3_contact = None
+    def end_grip_contact(self):
+        if self._grip_subscription is not None:
+            self.destroy_subscription(self._grip_subscription)
+        self._grip_subscription = self._grip_contact = None
 
     def check_held_gap(self, obj, *, initial=False):
-        expected = self.expected_gap(obj)
-        if not side_box.transverse_hex(obj.code, getattr(obj, 'shape', '')):
-            return self.check_gap(expected)
-        # A stroke change between the two ranges after lift is a failed hold.
-        if not initial and self._h3_contact is None:
-            return self.check_gap(expected, .004)
         gap = self.settled_opening()
         self.check_feedback()
         if initial:
-            if abs(gap - expected) <= .004:
-                return gap
-            if not H3Contact.in_range(gap):
-                raise Failure(f'H3 누움 AG95 {gap*1000:.1f} mm · 파지 폭 범위 밖')
-            contact = self._h3_contact = H3Contact(self.get_clock().now().nanoseconds)
-            self._h3_subscription = self.create_subscription(
+            self.end_grip_contact()
+            if not GripContact.possible(gap):
+                raise Failure(f'{obj.code} AG95 실측 {gap*1000:.1f} mm · 빈 닫힘 또는 개방 범위')
+            contact = self._grip_contact = GripContact(self.get_clock().now().nanoseconds, gap)
+            self._grip_subscription = self.create_subscription(
                 DynamicJointState, '/gripper/dynamic_joint_states',
                 lambda msg: contact.observe(msg, self.get_clock().now().nanoseconds), qos_profile_sensor_data)
             self.pause(.4)
             self.check_feedback()
             gap = self.opening
-        if not self._h3_contact.confirmed(gap, self.get_clock().now().nanoseconds):
-            reason = self._h3_contact.failure or 'AG95 새 응답 부족 또는 파지 폭 불일치'
-            raise Failure(f'H3 누움 AG95 {gap*1000:.1f} mm · {reason}')
+        contact = self._grip_contact
+        if contact is None:
+            raise Failure(f'{obj.code} AG95 최초 파지 확인 기록 없음')
+        if not contact.confirmed(gap, self.get_clock().now().nanoseconds):
+            reason = contact.failure or 'AG95 새 응답 부족 또는 파지 폭 변화'
+            raise Failure(f'{obj.code} AG95 {gap*1000:.1f} mm · {reason}')
         if initial:
-            message = f'H3 누움 · AG95 {gap*1000:.1f} mm · 물체 감지 확인 · 68~70 mm 유지 검사'
+            message = f'{obj.code} · AG95 물체 감지 확인 · 실측 {gap*1000:.1f} mm 기준 유지 검사'
             self.status(message)
             self.get_logger().info(message)
         return gap
@@ -1159,8 +1161,7 @@ class RealVertical(RealPick):
             self.get_logger().info(ba_tip.hex_grasp_summary(grasp))
         self.get_logger().info(
             f'{obj.code} B_A TCP above supply {1000*(grasp.tcp_z-pd.TABLE_Z):.1f} mm, '
-            f'min tip above nominal supply {1000*clearance:.1f} mm, '
-            f'expected AG95 stroke {1000*self.expected_gap(obj):.1f} mm')
+            f'min tip above nominal supply {1000*clearance:.1f} mm')
         self.set_gripper(grasp.open_angle, 'open')
         stroke = self.check_gap(gripper.gap_for_angle(grasp.open_angle), .002)
         if stroke - 2*ba_tip.LIP_INSET < max(ba_tip.approach_span(obj), obj.width) + 2*pd.MIN_MARGIN:
@@ -1177,13 +1178,14 @@ class RealVertical(RealPick):
         self.straight(tool_pose(x, y, grasp.tcp_z, grasp.yaw), True, 'descend')
         # Leave evidence of an interrupted cycle even if the task or MoveIt restarts.
         self.pending.write_text(obj.code + '\n')
-        self.end_h3_contact()
         self.set_gripper(self.FINGERS.CLOSED_ANGLE, 'grasp')
-        self.check_held_gap(obj, initial=True)
+        actual = self.check_held_gap(obj, initial=True)
+        # The actual stroke can be outside the sampled preflight range.
+        self._check_strokes(obj.code, grasp.above_joints, [attachment(grasp)], (actual,))
+        self.check_held_gap(obj)
         # Separate from the support before introducing the part as collision geometry.
         self.straight(tool_pose(x, y, grasp.tcp_z + .005, grasp.yaw), True, 'break contact')
-        if self._h3_contact is not None:
-            self.check_held_gap(obj)
+        self.check_held_gap(obj)
         self.apply_objects([], [attachment(grasp)])
         if self.attached() != {HELD}:
             raise Failure('MoveIt did not attach the held part')
@@ -1265,7 +1267,7 @@ class RealVertical(RealPick):
         self.check_held_gap(grasp.obj)
         self.straight(release, True, 'vertical release approach')
         self.check_held_gap(grasp.obj)
-        self.end_h3_contact()
+        self.end_grip_contact()
         self.set_gripper(grasp.open_angle, 'release')
         self.check_gap(gripper.gap_for_angle(grasp.open_angle), .002)
 

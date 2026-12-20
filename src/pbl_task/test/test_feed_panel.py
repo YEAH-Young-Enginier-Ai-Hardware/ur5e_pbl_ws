@@ -338,13 +338,62 @@ def run_actions(n, actions, queue=None):
 
     def event(kind, text):
         events.append((kind, text))
-        if kind in ('ready', 'refill', 'full', 'batch_only', 'complete', 'pending', 'series_only'):
+        if kind in ('ready', 'refill', 'full', 'batch_only', 'complete', 'pending', 'series_only',
+                    'center_only', 'refill_center'):
             queue.put((next(actions), time.monotonic()))
 
     with patch.object(panel.rclpy, 'ok', return_value=True), patch.object(
             panel.rclpy, 'spin_once', side_effect=[None]*20):
         assert panel.operate(n, queue, event)
     return events
+
+
+def test_centered_60_applies_only_to_the_confirmed_round_and_resets_after_errors():
+    n = series_node()
+    modes = []
+
+    def batch(count, progress):
+        assert n.series_active
+        modes.append(n.pallet.centered_60)
+        n.saved.extend([{} for _ in range(count)])
+        return count
+
+    n.feed_batch.side_effect = batch
+    run_actions(n, ['series_center', 'series_next', 'series_center', 'series_end', 'quit'])
+    assert modes == [True, False, True]
+    assert not n.series_active and not n.pallet.centered_60
+    n.feed_batch.side_effect = panel.Failure('motion failure')
+    with pytest.raises(panel.Failure, match='motion failure'):
+        run_actions(n, ['series_center'])
+    assert not n.series_active and not n.pallet.centered_60
+
+
+def test_centered_only_keeps_regular_command_locked():
+    n = series_node()
+    n.deck_available.return_value = n.batch_available.return_value = False
+    n.series_available.side_effect = lambda centered_60=False: centered_60
+    n.feed_batch.return_value = 0
+    events = run_actions(n, ['series_center', 'series_end', 'quit'])
+    assert [kind for kind, _ in events if kind != 'log'] == ['center_only', 'refill_center', 'center_only']
+    with pytest.raises(panel.Failure):
+        run_actions(n, ['series_start'])
+    n.feed_batch.assert_called_once()
+
+
+def test_centered_60_buffer_only_never_starts_supply_after_22():
+    n = series_node()
+    n.saved = [{} for _ in range(21)] + [dict(area='N')]
+
+    def drain(progress):
+        assert n.series_active and n.pallet.centered_60
+        n.saved[-1].clear()
+
+    n.finish_buffers.side_effect = drain
+    run_actions(n, ['drain_center', 'quit'])
+    assert not n.series_active and not n.pallet.centered_60
+    n.feed_batch.assert_not_called()
+    with pytest.raises(panel.Failure):
+        run_actions(n, ['series_center'])
 
 
 def test_series_requires_new_confirmation_for_each_four_and_keeps_records():

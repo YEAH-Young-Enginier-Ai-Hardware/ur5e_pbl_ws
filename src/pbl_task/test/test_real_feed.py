@@ -499,7 +499,7 @@ def closer_node(raw=3, label='N'):
     end = NS(joint_names=pd.ARM_JOINTS, points=[NS(positions=start)])
     n.plan_straight = Mock(return_value=NS(joint_trajectory=end))
     n.check_arm_path, n.execute_straight = Mock(), Mock()
-    n.check_gap, n.expected_gap, n.status, n.get_clock = Mock(), Mock(return_value=.042), Mock(), Mock()
+    n.check_held_gap, n.expected_gap, n.status, n.get_clock = Mock(), Mock(return_value=.042), Mock(), Mock()
     n.front_yolo = NS(raw=raw, cameras={'front': Mock()}, decide=Mock(return_value=label),
                       report='정면 YOLO · B2 · ' + label)
     return n
@@ -614,7 +614,7 @@ def test_stillness_retry_stops_on_repeat_or_lost_hold(monkeypatch, fault, count)
         elif fault == 'attachment':
             n.attached.return_value = set()
         elif fault == 'gap':
-            n.check_gap.side_effect = pd.Failure('invalid stroke')
+            n.check_held_gap.side_effect = pd.Failure('invalid stroke')
         return '?'
 
     n.front_yolo.decide.side_effect = decide
@@ -809,14 +809,22 @@ def detect_node(messages):
     return n
 
 
-def test_missing_still_burst_is_retried_once_at_rest():
+def test_missing_wrist_frames_are_retried_at_rest_after_one_second():
     n = detect_node([(False, pd.STILL_BURST), (True, '1/1 objects accepted')])
     assert n.detect_here(settle=0.) == ['part']
     n.pause.assert_any_call(1.)
-    assert '재촬영' in n.status.call_args.args[0]
-    n = detect_node([(False, pd.STILL_BURST), (False, pd.STILL_BURST)])
-    with pytest.raises(pd.Failure, match='stationary'):
+    assert '재촬영 1/5' in n.status.call_args.args[0]
+    # A still-burst shortage followed by a missing colour/depth pair (the logged
+    # abort) now keeps waiting at rest instead of stopping the job.
+    no_pair = 'No fresh aligned colour/depth pair with camera TF. Check both wrist streams'
+    n = detect_node([(False, pd.STILL_BURST), (False, no_pair), (True, '1/1 objects accepted')])
+    assert n.detect_here(settle=0.) == ['part']
+    assert [c.args[0] for c in n.pause.call_args_list] == [0., 1., 1.]
+    assert '최신 영상·깊이·TF 부족' in n.status.call_args.args[0]
+    n = detect_node([(False, pd.STILL_BURST)] + [(False, no_pair)]*5)
+    with pytest.raises(pd.Failure, match='5회 재시도 후에도 프레임 부족'):
         n.detect_here(settle=0.)
+    assert n.pause.call_count == 1 + pd.FRAME_RETRIES_AT_REST
     n = detect_node([(False, 'other failure')])
     with pytest.raises(pd.Failure, match='other failure'):
         n.detect_here(settle=0.)
@@ -1082,7 +1090,7 @@ def test_buffer_delivery_is_recorded_with_its_area(tmp_path):
     n.pending = tmp_path/'pending'
     n.pending.write_text('B2\n')
     n.inspection_file, n.label_view, n.saved = None, 'top', []
-    for name in ('check_gap', 'execute_straight', 'straight', 'set_gripper', 'apply_objects'):
+    for name in ('check_gap', 'check_held_gap', 'execute_straight', 'straight', 'set_gripper', 'apply_objects'):
         setattr(n, name, Mock())
     n.transfer_plan = Mock(return_value=(None, None, None))
     n.attached = Mock(side_effect=[{rv.HELD}, set()])
@@ -1316,10 +1324,11 @@ def test_lying_h3_closes_across_ridges_and_replans_from_b6(monkeypatch, scan_hei
     assert math_remainder(refined.yaw-g.yaw) == pytest.approx(0.)
     assert refined.tcp_z >= ba_tip.min_tcp_z(pd.TABLE_Z)
     n.settled_opening = Mock(return_value=gripper.MAX_GAP)
-    with pytest.raises(pd.Failure, match='AG95 stroke'):
-        n.check_held_gap(refined.obj)
+    with pytest.raises(pd.Failure, match='개방 범위'):
+        n.check_held_gap(refined.obj, initial=True)
     n.settled_opening.return_value = .086
-    n.check_held_gap(refined.obj)
+    with pytest.raises(pd.Failure, match='최초 파지'):
+        n.check_held_gap(refined.obj)
 
     # An H3 retained from the multi-view scan may still carry the 95 mm
     # spill width. Verify it also gets the measured width before descent.
@@ -1724,7 +1733,7 @@ def test_two_rounds_take_fresh_multiview_and_retain_pallet_and_buffer(tmp_path):
     n.registration_error = ''
     n.front_yolo = object()
     n.refine_grasp = lambda g, objects: (setattr(n, 'top_label', 'F' if g.obj.code == 'C1' else 'N') or g)
-    for name in ('check_gap', 'execute_straight', 'straight', 'set_gripper', 'apply_objects'):
+    for name in ('check_gap', 'check_held_gap', 'execute_straight', 'straight', 'set_gripper', 'apply_objects'):
         setattr(n, name, Mock())
     n.transfer_plan = Mock(return_value=(None, None, None))
     n.expected_gap = Mock(return_value=.042)
@@ -2212,7 +2221,7 @@ def test_buffer_repick_verifies_fresh_depth_and_keeps_the_original_serial_and_la
     n.close_entries = [{'close':dict(method='top_iou', targeted=True, aligned=True,
                                      top_iou={'B1': .99}, identity='B1', buffer_dz=.001)}]
     n.capture_at_rest = Mock(side_effect=lambda **kw: [kw['target']])
-    for name in ('check_gap', 'execute_straight', 'straight', 'set_gripper', 'apply_objects'):
+    for name in ('check_gap', 'check_held_gap', 'execute_straight', 'straight', 'set_gripper', 'apply_objects'):
         setattr(n, name, Mock())
     n.transfer_plan = Mock(return_value=(None, None, None))
     n.expected_gap = Mock(return_value=.045)
@@ -2279,7 +2288,7 @@ def test_buffer_failure_never_picks_or_deletes_the_record(tmp_path, failure):
     (14, ('B1', 'B2'), False, 0, 0), (362, tuple(CATALOG), False, 0, 0),
     (41, tuple(CATALOG), False, 0, 0), (500, tuple(CATALOG), False, 0, 0),
     (4930, tuple(CATALOG), True, 1, 0),
-    (465, tuple(CATALOG), True, 0, 0), (12, tuple(CATALOG), False, 7, 0),
+    (465, tuple(CATALOG), True, 0, 0), (12, tuple(CATALOG), False, 2, 0),
     # Same orders in the smaller legacy buffers must stop without unloading F.
     (465, tuple(CATALOG), True, 4, 8), (12, tuple(CATALOG), False, 5, 9)])
 def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, codes, mixed, remaining, unprocessed):
@@ -2301,7 +2310,7 @@ def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, cod
     n.registration_error, n.series_active, n.front_yolo = '', True, object()
     n.supply_scene, n.close_detector = Mock(), Mock(return_value=nullcontext(Mock()))
     n.transfer_plan = Mock(return_value=(None, None, None))
-    for name in ('check_gap', 'execute_straight', 'straight', 'set_gripper', 'apply_objects'):
+    for name in ('check_gap', 'check_held_gap', 'execute_straight', 'straight', 'set_gripper', 'apply_objects'):
         setattr(n, name, Mock())
     held, supply, returns = set(), [], []
     repicked = {}
@@ -2333,8 +2342,12 @@ def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, cod
     parts = [rng.choice(codes) for _ in labels]
     retries = 0
     def verify(node, entry, initial, *, neighbours):
-        if entry['label'] == 'F':
-            assert sp.fragile_ready(node.pallet)
+        if entry['label'] == 'F' and not sp.fragile_ready(node.pallet):
+            assert len(node.saved) == 22
+            for other in node.saved:
+                if other.get('area') and other['label'] in ('H', 'N'):
+                    _, item = buffer_transfer.reference(node, other)
+                    assert sp.choose(node.pallet, item, heavy=sp.heavy_on_deck(node.pallet)) is None
         return initial
 
     with patch.object(buffer_transfer, 'verify', side_effect=verify):
@@ -2390,7 +2403,7 @@ def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, cod
             if p.placement.layer == 1:
                 assert heavy == 5
         elif p.label == 'F':
-            assert (heavy, normal) == (5, 12)
+            assert (heavy, normal) == (5, 12) or (len(n.saved) == 22 and p.name in repicked)
     if unprocessed:
         assert not sp.fragile_ready(n.pallet)
         assert Counter(p.label for p in n.buffers.placed) == {'F': 2, 'N': remaining-2}
@@ -2413,3 +2426,55 @@ def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, cod
             assert e['area'] in ('N', 'F') and e['scene_id'].startswith('buffer_' + e['area'] + '_')
         else:
             assert e['scene_id'].startswith('pallet_') and not e.get('area')
+
+
+def test_final_buffer_uses_recorded_labels_and_keeps_blocked_heavy_on_floor(tmp_path):
+    from dataclasses import asdict
+    from pbl_task import buffer_transfer as bt
+    n = buffer_test_node(tmp_path, 'F')
+    g = n.plan_grasp(obj('B1'), [])[0]
+    load_test_pallet(n, 'H'*6 + 'N'*10)
+    for label in 'FFFHH':
+        area = 'F' if label == 'F' else 'N'
+        item, spot = n.item(g, label), n.spot(g, area, label)
+        n.buffers.add(item.name, label, spot, item.height, item.shape)
+        n.saved.append(dict(n.saved[0], name=item.name, label=label, area=area,
+                            scene_id=f"buffer_{area}_{item.name.replace('#', '_')}", placement=asdict(spot)))
+    assert len(n.saved) == 22
+    original = n.pallet.fingers_clear
+    n.pallet.fingers_clear = lambda x, y, hx, hy, closing, base, *args: (
+        base > n.pallet.top and original(x, y, hx, hy, closing, base, *args))
+
+    def deliver(grasp, label, *, from_buffer):
+        assert label == 'F'
+        target = n.placement(n.item(grasp, label))
+        assert target.layer > 1 and target == n.buffer_target
+        n.buffers.remove(from_buffer['name'])
+        n.pallet.add(from_buffer['name'], label, target, from_buffer['height'], from_buffer['shape'])
+        n.saved.remove(from_buffer)
+        n.saved.append(dict(from_buffer, area=None))
+
+    n.deliver = deliver
+    progress = Mock()
+    with patch.object(bt, 'verify', side_effect=lambda node, entry, initial, **kw: initial):
+        assert bt.drain(n, 5, progress, final=True) > 0
+    assert sum(p.label == 'H' for p in n.buffers.placed) == 2
+    assert 'H 8 · N 10 · F 4' in progress.call_args_list[0].args[0]
+    assert len(n.saved) == 22 and n.buffer_counts is None
+    assert not feed.series_packing.fragile_ready(n.pallet)
+
+
+@pytest.mark.parametrize('shape, score, ok', [
+    ('box_side_width', .643, True), ('box_side_length', .60, True),
+    ('box_side_width', .599, False), ('hex_side', .60, True),
+    ('box', .725, False), ('box', .75, True)])
+def test_buffer_close_threshold_by_recorded_pose(shape, score, ok):
+    from pbl_task import real_vertical as rv
+    part = obj('H1' if shape == 'hex_side' else 'B2')
+    part.shape, part.reason = shape, ''
+    part.pose.position.z = pd.TABLE_Z + part.height
+    part.pose.orientation = NS(z=0., w=1.)
+    key = part.code if shape == 'box' else part.code + ' 누움'
+    info = dict(method='top_iou', targeted=True, identity=key, top_iou={key: score})
+    index, reason = rv.close_match(part, [part], [{'close': info}], .02, buffer=True)
+    assert index == 0 and (not reason) == ok

@@ -597,14 +597,17 @@ def test_close_top_reidentifies_a_scan_code_another_top_explains_better():
     (.815, .821, 'C1'),
     (.821, .821, 'B2'),
     (.750, .749, 'B2'),
-    (.749, .748, None),
+    (.749, .748, 'B2'),
+    (.643, .725, 'B2'),
+    (.600, .725, 'B2'),
+    (.599, .725, None),
 ])
 def test_close_top_selects_highest_overlap_even_for_small_leads(monkeypatch, b2, c1, winner):
     from pbl_perception import close_top, side_box
 
     view = close_top_view('C1')
     part = side_box.posed('B2', side_box.LENGTH)
-    scan = dict(code='B2', pose=side_box.LENGTH, center=[.646, 0., P.table_z+part.height],
+    scan = dict(code='B2', pose=side_box.LENGTH, center=[.643, 0., P.table_z+part.height],
                 yaw=0., length=part.length, width=part.width, height=part.height)
 
     def align(ref, face, camera, *, full_turn=False):
@@ -615,7 +618,7 @@ def test_close_top_selects_highest_overlap_even_for_small_leads(monkeypatch, b2,
     assert obj.close['top_iou']['B2 누움'] == b2
     assert obj.close['top_iou']['C1'] == c1
     if winner is None:
-        assert not obj.ok and '75%' in obj.reason
+        assert not obj.ok and '60%' in obj.reason
         return
     assert obj.ok and obj.code == winner
     if winner == 'C1':
@@ -918,3 +921,23 @@ def test_buffer_repick_uses_actual_depth_on_non_green_table_and_requires_the_rec
     empty = render([], wrist_z=.33)
     with pytest.raises(ValueError):
         cad.detect_cad(empty, P, W, close=True, top_only=True, reference=reference)
+
+
+def test_buffer_b2_side_keeps_recorded_pose_when_upright_b1_is_below_threshold(monkeypatch):
+    from pbl_perception import close_top, side_box
+
+    part = side_box.posed('B2', side_box.WIDTH)
+    scan = dict(code='B2', pose=side_box.WIDTH, center=[.646, 0., P.table_z+part.height],
+                yaw=0., length=part.length, width=part.width, height=part.height, buffer=True)
+    scores = {'B2 누움': .643, 'B1': .725}
+
+    def align(ref, face, camera, *, full_turn=False):
+        return scores.get(close_top.identity(ref), .3), .009, 0., 0.
+
+    monkeypatch.setattr(close_top, '_align', align)
+    view = close_top_view('B1', yaw=0.)
+    obj, *_ = cad.detect_cad(view, P, W, close=True, top_only=True, reference=scan)
+    assert obj.close['top_iou']['B1'] == .725
+    assert obj.close['top_iou']['B2 누움'] == .643
+    assert obj.ok and obj.shape == side_box.WIDTH and 'reclassified' not in obj.close
+    assert '기준 60%' in cad.close_summary(obj)

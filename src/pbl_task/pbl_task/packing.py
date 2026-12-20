@@ -90,6 +90,7 @@ class Placed:
 
 
 class Pallet:
+    centered_60 = False  # Opt-in for one series command, including its simulated placements.
     CELL = .005      # grid (m)
     REPICK_MARGIN = .003  # extra room around the open gripper on a buffer
     GAP = .006       # between neighbouring footprints

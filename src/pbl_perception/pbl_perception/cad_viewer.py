@@ -17,7 +17,7 @@ from PIL import Image, ImageTk
 
 from . import consensus, side_box, side_hex, supplement
 from .wrist_views import EXTRA, VIEW_RGB
-from .cad import MAX_SKEW, MIN_TOP_IOU, STL_TOLERANCE_MM, View, applied_scan_floor, detect_cad
+from .cad import MAX_SKEW, MIN_SIDE_TOP_IOU, MIN_TOP_IOU, STL_TOLERANCE_MM, View, applied_scan_floor, detect_cad, top_iou_min
 from .catalog import CATALOG, RESIDUAL_BOX
 from .geometry import Params, fuse
 from .scene_alignment import preview
@@ -217,7 +217,7 @@ def close_detail(scan, obj):
         if info.get('reclassified'):
             moved += f"    |    판정 변경 {info['reclassified']['scan']} → {info['reclassified']['close']}"
         return (f"{key}   윗면 겹침률 {info['top_iou'][key]:.1%}{moved}    |    "
-                f"기준 ≥ {MIN_TOP_IOU:.0%}    |    {mode}")
+                f"기준 ≥ {top_iou_min(obj.shape, info.get('reclassified')):.0%}    |    {mode}")
     lines = []
     if scan is not None:
         dx, dy, dz = (obj.center-scan.center)*1000
@@ -627,7 +627,7 @@ class Viewer:
                 if detail else '드래그로 회전   ·   휠로 확대   ·   후보 클릭으로 확대 및 해제   ·   '
                 '비교 촬영과 화면 회전은 실물 제어에 반영되지 않습니다.')
         if any(getattr(e, 'close', {}).get('method') == 'top_iou' for e in self.current[0]):
-            hint = f'윗면 겹침률 ≥ {MIN_TOP_IOU:.0%}   ·   RGB 윤곽 비교   |   파지 경로와 간섭은 별도 검사'
+            hint = f'윗면 겹침률 · 누움 ≥ {MIN_SIDE_TOP_IOU:.0%} / 세움·재분류 ≥ {MIN_TOP_IOU:.0%}   |   파지 경로와 간섭은 별도 검사'
         self.message.config(text=error or hint, fg=BAD if error else DIM)
 
     def toggle_parts(self):
@@ -741,7 +741,7 @@ class Viewer:
                 line(12, 46, f"윗면 겹침률   {e.close['top_iou'][e.close.get('identity', e.code)]:.1%}", DIM)
                 moved = (f"   ·   정렬 {e.close['shift_mm']:.1f} mm {e.close['turn_deg']:+.1f}°"
                          if e.close.get('aligned') else '')
-                line(12, 70, f'통과 기준   {MIN_TOP_IOU:.0%} 이상{moved}')
+                line(12, 70, f"통과 기준   {top_iou_min(e.shape, e.close.get('reclassified')):.0%} 이상{moved}")
                 line(12, 96, reason(e), color, 9)
                 continue
             line(12, 46, f'치수   {e.length*1000:.1f} × {e.width*1000:.1f} × {e.height*1000:.1f} mm', DIM)

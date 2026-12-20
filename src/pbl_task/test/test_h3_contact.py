@@ -36,7 +36,7 @@ def robot(gap=.06897, state=2):
     def report(_):
         for _ in range(4):
             node.ms += 60
-            node.create_subscription.call_args.args[2](sample(node.ms, node.ms, state))
+            node.create_subscription.call_args.args[2](sample(node.ms, node.ms, state, node.opening))
 
     node.pause = report
     return node
@@ -49,9 +49,9 @@ def test_transverse_h3_can_hold_69_only_with_recent_contact():
     n.opening = .0857
     with pytest.raises(rv.Failure):
         n.check_held_gap(H3)
-    n.end_h3_contact()
+    n.end_grip_contact()
     n.destroy_subscription.assert_called_once()
-    assert n._h3_contact is None
+    assert n._grip_contact is None
 
 
 @pytest.mark.parametrize('state', [-1, 0, 1, 3])
@@ -60,27 +60,22 @@ def test_69_needs_object_caught(state):
         robot(state=state).check_held_gap(H3, initial=True)
 
 
-@pytest.mark.parametrize('gap', [.013, .0679, .0701, .077, .090, .095])
+@pytest.mark.parametrize('gap', [.013, .090, .095, float('nan')])
 def test_h3_rejects_empty_open_or_unverified_stroke(gap):
     with pytest.raises(rv.Failure):
         robot(gap).check_held_gap(H3, initial=True)
 
 
-def test_missing_status_cannot_confirm_69_or_change_the_nominal_hold():
-    n = robot()
+@pytest.mark.parametrize('gap', [.069, .0857])
+def test_missing_status_cannot_confirm_any_hold(gap):
+    n = robot(gap)
     n.pause = Mock()
     with pytest.raises(rv.Failure):
         n.check_held_gap(H3, initial=True)
-    n = robot(.0857)
-    n.check_held_gap(H3, initial=True)
-    n.create_subscription.assert_not_called()
-    n.opening = .069
-    with pytest.raises(rv.Failure):
-        n.check_held_gap(H3)
 
 
 def test_duplicate_stale_and_dropped_reports_do_not_count():
-    contact = rv.H3Contact(0)
+    contact = rv.GripContact(0, .069)
     for t in (20, 80, 140, 200):
         contact.observe(sample(t, 1), t*1_000_000)
     assert not contact.confirmed(.069, 200_000_000)
@@ -94,13 +89,22 @@ def test_duplicate_stale_and_dropped_reports_do_not_count():
     assert not contact.confirmed(.069, 660_000_000)
 
 
-def test_69_does_not_change_other_parts():
-    n = robot()
-    n.check_gap = Mock()
-    for obj in (NS(code='H3', shape='hex'), NS(code='H1', shape=side_box.HEX_SIDE)):
-        n.check_held_gap(obj, initial=True)
-        n.check_gap.assert_called_with(n.expected_gap(obj))
-    n.create_subscription.assert_not_called()
+@pytest.mark.parametrize('gap', [.0368, .051])
+def test_b1_uses_caught_stroke_instead_of_prediction(gap):
+    obj = NS(code='B1', shape='box')
+    n = robot(gap)
+    n.expected_gap = Mock(side_effect=AssertionError)
+    assert n.check_held_gap(obj, initial=True) == gap
+    assert n.check_held_gap(obj) == gap
+    n.opening -= .002
+    with pytest.raises(rv.Failure):
+        n.check_held_gap(obj)
+
+
+@pytest.mark.parametrize('state', [-1, 0, 1, 3])
+def test_b1_rejects_missing_contact_even_at_nominal_width(state):
+    with pytest.raises(rv.Failure):
+        robot(.051, state).check_held_gap(NS(code='B1'), initial=True)
 
 
 def test_h3_preflight_checks_new_strokes_with_payload():
@@ -123,6 +127,7 @@ def test_h3_preflight_checks_new_strokes_with_payload():
 def test_69_checks_for_drop_after_breaking_contact_before_lift(state):
     n = robot()
     n.source_index = 0
+    n._check_strokes = Mock()
     n.pending = Mock()
     n.set_gripper = n.move_to = n.apply_objects = Mock()
     n.check_gap = Mock(return_value=.095)
@@ -145,4 +150,5 @@ def test_69_checks_for_drop_after_breaking_contact_before_lift(state):
         assert steps == ['descend', 'break contact']
     else:
         n.pick(grasp)
+        assert n._check_strokes.call_args.args[-1] == (.06897,)
         assert steps == ['descend', 'break contact', 'lift']

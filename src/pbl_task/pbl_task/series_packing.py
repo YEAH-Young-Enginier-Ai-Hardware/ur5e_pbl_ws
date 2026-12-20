@@ -11,12 +11,15 @@ from .packing import Placement
 UNLIMITED = 0  # Pallet uses zero to omit the layer-count filter.
 HEAVY_COUNT = 5
 NORMAL_COUNT = 12
+LABEL_TARGETS = {'H': HEAVY_COUNT, 'F': 5, 'N': NORMAL_COUNT}
+SERIES_COUNT = sum(LABEL_TARGETS.values())
 MARGIN = .005
 GAP = .007
 MIN_CARRY = .82
 TALL_CARRY = .85
 LOW_SUPPORT = .80
 LOW_SHIFTED_SUPPORT = .78
+CENTERED_SUPPORT = .60
 MIN_AREA_USE = .75  # prefer to save a broad support if a buffer is free
 BASE_MIN_SPAN = .055
 BASE_MAX_HEIGHT = .060
@@ -115,6 +118,9 @@ def _fits(board, item, spot, *, fallback=False):
         return False
     if spot.layer > 1 and (item.label not in ('N', 'F') or not centred(board, spot)):
         return False
+    centered = board.centered_60 and spot.layer > 1
+    if centered and len(spot.on) != 1:
+        return False
     width = min(item.along_closing, item.along_other)
     tall = item.height > width
     if board.slender_top and spot.layer >= 3 and tall:
@@ -124,6 +130,8 @@ def _fits(board, item, spot, *, fallback=False):
         q = part.placement
         top = q.base + part.height
         if part.name in spot.on:
+            if centered and math.hypot(spot.x-q.x, spot.y-q.y) > 1e-6:
+                return False
             if (part.label not in ('N', 'H') or q.support < required
                     or (board.narrow_tower and item.height > board.narrow_tower * width and board.is_narrow(part.name))
                     or (board.slender_base and part.height > board.slender_base * min(
@@ -143,9 +151,16 @@ def _fits(board, item, spot, *, fallback=False):
     rows, cols, mask = board.footprint(spot, item.shape)
     if board.no_stack[rows, cols][mask].any():
         return False
-    spot.support = (placement_support(board, item, spot) if fallback
-                    else vp.verified_support(board, item, spot))
-    return (spot.support >= board.min_support and vp.descent_gap(board, item, spot) >= GAP-1e-8
+    if centered:
+        # Only this new contact can use 60%. The supporting column still
+        # needs the normal carry margin, including on a later command.
+        minimum = CENTERED_SUPPORT
+        spot.support = vp.verified_support(board, item, spot, nominal_min=minimum, shifted_min=minimum)
+    else:
+        minimum = board.min_support
+        spot.support = (placement_support(board, item, spot) if fallback
+                        else vp.verified_support(board, item, spot))
+    return (spot.support >= minimum and vp.descent_gap(board, item, spot) >= GAP-1e-8
             and _finger_space(board, item, spot))
 
 
@@ -215,17 +230,17 @@ def normal_on_pallet(board):
     return sum(p.label == 'N' for p in board.placed)
 
 
-def fragile_ready(board, heavy=HEAVY_COUNT):
+def fragile_ready(board, heavy=HEAVY_COUNT, normal=NORMAL_COUNT):
     """Only actual pallet placements unlock F, including after a restart."""
-    return heavy_on_deck(board) >= heavy and normal_on_pallet(board) >= NORMAL_COUNT
+    return heavy_on_deck(board) >= heavy and normal_on_pallet(board) >= normal
 
 
-def choose(board, item, skip=(), *, upper=False, preferred=None, heavy=HEAVY_COUNT):
+def choose(board, item, skip=(), *, upper=False, preferred=None, heavy=HEAVY_COUNT, normal=NORMAL_COUNT):
     """Apply label order even on final transfers and alternate descent plans."""
-    if item.label == 'F' and not fragile_ready(board, heavy):
+    if item.label == 'F' and not fragile_ready(board, heavy, normal):
         return None
     spot = _regular_site(board, item, skip, upper, preferred, heavy)
-    if spot or heavy_on_deck(board) < heavy or not low_top(item):
+    if spot or board.centered_60 or heavy_on_deck(board) < heavy or not low_top(item):
         return spot
     # Only after exhausting the regular sites, including any permitted floor
     # sites. Do not lower the thresholds for carrying another layer.
@@ -272,20 +287,35 @@ def _choose(board, item, skip, upper, preferred, *, fallback=False):
         spot = _grid_site(board, item, skip, upper, preferred, fallback=fallback)
         if spot:
             return spot
-    for _, closing, hx, hy, x, y, base, layer, on in sites:
+    relaxed = None
+    for site in sites:
+        _, closing, hx, hy, x, y, base, layer, on = site
+        if layer == 1 and relaxed is not None:
+            return relaxed
         if any(sc == closing and abs(x-sx) < .015 and abs(y-sy) < .015 for sx, sy, sc in skip):
             continue
         spot = Placement(x, y, closing, base, layer, 1., (x-hx, y-hy, x+hx, y+hy),
                          on, item.open_angle, item.tcp_above_bottom)
         if (_fits(board, item, spot, fallback=fallback)
                 and board.fingers_clear(x, y, hx, hy, closing, base, item.open_angle, item.tcp_above_bottom)):
+            # Preserve an explicitly planned buffer target. Otherwise prefer
+            # full contact checks before settling for a weaker centred site.
+            if (board.centered_60 and layer > 1 and order(site)[0] != -1
+                    and not vp.verified_support(board, item, spot)):
+                if relaxed is None or spot.support > relaxed.support:
+                    relaxed = spot
+                continue
             return spot
 
+    # All exact single-support centres have already been tested in both
+    # directions. An offset grid candidate cannot create a new centre.
+    if relaxed is not None or (board.centered_60 and upper):
+        return relaxed
     return _grid_site(board, item, skip, upper, fallback=fallback)
 
 
 def should_wait(board, item, spot):
-    if item.label != 'N' or spot.layer == 1:
+    if board.centered_60 or item.label != 'N' or spot.layer == 1:
         return False
     # A much narrower part would make this support unusable for later
     # large pieces. Keep it in temporary storage until a closer fit appears.
@@ -316,12 +346,12 @@ def route(board, item, find_buffer, heavy):
     return ('pallet', spot) if spot else (None, None)
 
 
-def _options(board, items, heavy, reserve):
+def _options(board, items, heavy, normal, reserve):
     """Choose the next legal repick from known poses. Replan after every actual release."""
     options = []
     seek_base = normal_base_pending(board, heavy)
     for item in items:
-        spot = choose(board, item, heavy=heavy)
+        spot = choose(board, item, heavy=heavy, normal=normal)
         if not spot or (reserve and should_wait(board, item, spot)):
             continue
         new_base = seek_base and spot.layer == 1 and _base_candidate(item)
@@ -341,13 +371,13 @@ def _after(board, item, spot):
     return trial
 
 
-def next_buffer(board, items, heavy, *, final=False):
+def next_buffer(board, items, heavy, *, final=False, normal=NORMAL_COUNT):
     """Compare transfer orders on copies. Only execute one move before replanning."""
     items = tuple(items)
     # Locked F parts cannot contribute to the best attainable count this round.
     known_n = normal_on_pallet(board) + sum(i.label == 'N' for i in items)
-    reserve = not final and known_n < NORMAL_COUNT
-    if heavy_on_deck(board) + sum(i.label == 'H' for i in items) < heavy or known_n < NORMAL_COUNT:
+    reserve = not final and known_n < normal
+    if heavy_on_deck(board) + sum(i.label == 'H' for i in items) < heavy or known_n < normal:
         items = tuple(i for i in items if i.label != 'F')
     best = []
     # While waiting for H keep the broadest support first. More floor sites
@@ -367,7 +397,7 @@ def next_buffer(board, items, heavy, *, final=False):
             return
         seen.add(key)
         budget -= 1
-        options = _options(state, remaining, heavy, reserve)
+        options = _options(state, remaining, heavy, normal, reserve)
         for item, spot in options:
             rest = tuple(it for it in remaining if it is not item)
             search(_after(state, item, spot), rest, moves + [(item, spot)])
@@ -379,7 +409,7 @@ def next_buffer(board, items, heavy, *, final=False):
         if len(remaining) > 1:
             for item, spot in options:
                 skip = [(spot.x, spot.y, axis) for axis in ('x', 'y')]
-                alternate = choose(state, item, skip, heavy=heavy)
+                alternate = choose(state, item, skip, heavy=heavy, normal=normal)
                 if alternate is not None and not (reserve and should_wait(state, item, alternate)):
                     rest = tuple(it for it in remaining if it is not item)
                     search(_after(state, item, alternate), rest, moves + [(item, alternate)])

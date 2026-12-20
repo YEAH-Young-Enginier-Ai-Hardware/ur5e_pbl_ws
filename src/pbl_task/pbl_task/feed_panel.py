@@ -1,5 +1,6 @@
 """Operator panel for individual observations, picks and confirmed supply rounds."""
 from collections import Counter, deque
+from contextlib import contextmanager
 from dataclasses import asdict
 import math
 from pathlib import Path
@@ -275,6 +276,20 @@ def label_totals(entries):
     return f'공급 {len(entries)}/{SERIES_COUNT}   {text}   ? {unknown}'
 
 
+@contextmanager
+def packing_command(node, report, *, series, centered):
+    """One operator confirmation, including any buffer transfers within it."""
+    node.series_active = series
+    node.pallet.centered_60 = centered
+    try:
+        if centered:
+            report('log', '이번 작업 · 상층 중앙 정렬 · 단일 받침 · 지지율 60% 이상 · ±3 mm 검사')
+        yield
+    finally:
+        node.pallet.centered_60 = False
+        node.series_active = False
+
+
 def operate(node, commands, report):
     """Wait with an empty gripper. Only the upright view allows loading."""
     series_start = None
@@ -289,11 +304,12 @@ def operate(node, commands, report):
         can_load = upright and remaining and node.deck_available()
         can_batch = can_load or (upright and remaining and node.batch_available())
         can_series = can_batch or (upright and remaining and node.series_available())
-        pending = upright and buffered and not can_series
+        can_center = can_series or (upright and remaining and node.series_available(centered_60=True))
+        pending = upright and buffered and not can_center
         if series_start is not None and not remaining:
             report('log', '공급 종료 · ' + load_totals(node.saved))
             series_start = None
-        elif series_start is not None and not can_series:
+        elif series_start is not None and not can_center:
             report('log', '전체 적재 종료 · 사용 가능한 적재 위치 또는 수직 자세 확인 필요 · '
                    + load_totals(node.saved))
             series_start = None
@@ -303,7 +319,7 @@ def operate(node, commands, report):
         if series_start is not None:
             state = (f'{number}차 · 잔여 {remaining}개 확인 · 추가 공급 보류' if retry else
                      f'{number}차 · {remaining}개 공급 대기 · 퇴장 확인 후 시작')
-            report('refill', (number, remaining, retry, state))
+            report('refill' if can_series else 'refill_center', (number, remaining, retry, state))
         elif pending:
             report('pending', f'팔레트 {len(node.saved)-buffered}/{SERIES_COUNT} · 버퍼 {buffered}개 남음 · 공급 보류')
         elif not remaining and upright:
@@ -315,6 +331,8 @@ def operate(node, commands, report):
             report('batch_only', '1층 빈자리 부족 · 2층 또는 버퍼 사용 가능')
         elif can_series:
             report('series_only', '전체 적재 상층 후보 확인 가능')
+        elif can_center:
+            report('center_only', '상층 중앙 정렬 60% 후보만 확인 가능')
         elif upright:
             report('full', f'팔레트·버퍼 빈자리 부족 · 미처리 {SERIES_COUNT-len(node.saved)}개')
         elif node.at_near_scan():
@@ -332,12 +350,13 @@ def operate(node, commands, report):
             return False
         if action == 'quit':
             return True
-        allowed = (('series_next', 'series_end', 'save_multi') if series_start is not None else
+        allowed = (('series_next', 'series_center', 'series_end', 'save_multi') if series_start is not None else
                    ('check', 'close_check', 'load', 'save', 'save_multi', 'reset', 'pallet_reset',
-                    'multi', 'multi_load', 'multi_batch', 'series_start', 'drain', *SCAN_LABELS))
+                    'multi', 'multi_load', 'multi_batch', 'series_start', 'series_center',
+                    'drain', 'drain_center', *SCAN_LABELS))
         if action not in allowed or stamp < waiting_since or not 0 <= time.monotonic() - stamp <= 2:
             raise Failure('입력이 만료됐습니다. 다시 연결하세요.')
-        if not remaining and action in ('load', 'multi_load', 'series_start', 'multi_batch'):
+        if not remaining and action in ('load', 'multi_load', 'series_start', 'series_center', 'multi_batch'):
             raise Failure('목표 수량 도달 · 적재 기록을 확인하세요.')
         if action in ('load', 'multi_load') and not can_load:
             raise Failure('수직 스캔 자세와 팔레트 빈자리를 확인하세요.')
@@ -346,15 +365,12 @@ def operate(node, commands, report):
                    + load_totals(node.saved))
             series_start = None
             continue
-        if action == 'drain':
+        if action in ('drain', 'drain_center'):
             if not pending:
                 raise Failure('버퍼 이송 대기 상태를 확인하세요.')
             previous = len(node.saved)
-            node.series_active = True
-            try:
+            with packing_command(node, report, series=True, centered=action == 'drain_center'):
                 node.finish_buffers(lambda text: report('log', text))
-            finally:
-                node.series_active = False
             if len(node.saved) != previous:
                 raise Failure('버퍼 이송 수량 불일치')
             report('log', load_totals(node.saved))
@@ -415,10 +431,12 @@ def operate(node, commands, report):
             finally:
                 node.destroy_client(client)
             continue
-        if action in ('multi_batch', 'series_start', 'series_next'):
-            if not (can_batch if action == 'multi_batch' else can_series):
+        if action in ('multi_batch', 'series_start', 'series_next', 'series_center'):
+            centered = action == 'series_center'
+            available = can_center if centered else can_series
+            if not (can_batch if action == 'multi_batch' else available):
                 raise Failure('수직 스캔 자세와 팔레트·버퍼 빈자리를 확인하세요.')
-            if action == 'series_start':
+            if series_start is None and action != 'multi_batch':
                 series_start = len(node.saved)
             previous = len(node.saved)
             if series_start is None:
@@ -426,11 +444,8 @@ def operate(node, commands, report):
             else:
                 title, count = f'전체 적재 {number}차', remaining
             report('log', f'{title} 시작 · 다각도 1회 후 최대 {count}개 · 작업 중 공급 금지')
-            node.series_active = series_start is not None
-            try:
+            with packing_command(node, report, series=series_start is not None, centered=centered):
                 done = node.feed_batch(count, progress=lambda text: report('log', text))
-            finally:
-                node.series_active = False
             if not 0 <= done <= count or len(node.saved) != previous + done:
                 raise Failure('처리 수량과 적재 기록 불일치 · 현장 확인 필요')
             if getattr(node, 'registration_error', ''):
@@ -519,6 +534,9 @@ def worker(speed, inspection, commands, events):
                 report('placement', None)
                 return
             obj = grasp.obj
+            if self.pallet.centered_60 and spot.layer > 1:
+                report('log', f'{obj.code} · {spot.layer}층 중앙 정렬 · 받침 {spot.on[0]} · '
+                       f'계산 지지율 {spot.support:.1%}')
             report('placement', dict(name=self.item(grasp, label).name, stl_pose=obj.shape,
                                      placement=asdict(spot), area=area, label=label))
 
@@ -563,6 +581,7 @@ class Panel:
     refill = None
     can_batch = False
     series_only = False
+    center_only = False
     pending = False
 
     def __init__(self, root, *, preview=Path('data/analysis/front_preview.json')):
@@ -675,6 +694,9 @@ class Panel:
         self.series = control(line, '', lambda: self.submit(
             'drain' if self.pending else 'series_next' if self.refill else 'series_start'), 'Load')
         self.series.pack(side='left', fill='x', expand=True, ipadx=8)
+        self.centered = control(row(3), '', lambda: self.submit(
+            'drain_center' if self.pending else 'series_center'), 'Move')
+        self.centered.pack(fill='x')
         line = row(10)
         label(line, '작업 기록', 11, INK, True).pack(side='left', pady=(0, 4))
         self.pallet_reset = control(line, '팔레트 초기화', self.confirm_pallet_reset, 'Reset')
@@ -727,6 +749,9 @@ class Panel:
                                    state='normal' if waiting and (self.refill or self.can_batch) else 'disabled')
         allowed = self.can_batch or self.series_only or self.pending
         self.series.configure(text=title, state='normal' if waiting and allowed else 'disabled')
+        center_title = '버퍼 → 팔레트' if self.pending else '이번 회차 적재'
+        self.centered.configure(text=f'{center_title} · 상층 중앙 정렬 · 지지율 60% 이상',
+                                state='normal' if waiting and (allowed or self.center_only) else 'disabled')
 
     def start(self):
         if self.viewer.busy:
@@ -754,7 +779,7 @@ class Panel:
     def submit(self, action):
         if not self.ready or self.viewer.busy:
             return
-        if self.refill and action not in ('series_next', 'series_end', 'save_multi'):
+        if self.refill and action not in ('series_next', 'series_center', 'series_end', 'save_multi'):
             return
         if not self.refill and action in ('series_next', 'series_end'):
             return
@@ -762,7 +787,9 @@ class Panel:
             return
         if action in ('load', 'multi_load') and not self.can_load:
             return
-        if action == 'drain' and not self.pending:
+        if action in ('drain', 'drain_center') and not self.pending:
+            return
+        if action == 'series_center' and not (self.can_batch or self.series_only or self.center_only):
             return
         if action == 'multi_batch' and not self.can_batch:
             return
@@ -772,9 +799,10 @@ class Panel:
         if action == 'multi_batch':
             count = min(BATCH_COUNT, SERIES_COUNT-len(self.pallet.entries))
             self.state.set(f'다각도 촬영과 최대 {count}개 연속 적재 중 · 접근 금지')
-        elif action in ('series_start', 'series_next'):
+        elif action in ('series_start', 'series_next', 'series_center'):
             number, count = series_batch(len(self.pallet.entries))
-            self.state.set(f'전체 적재 {number}차 · 최대 {count}개 · 작업 중 접근 금지')
+            mode = '중앙 60%' if action == 'series_center' else '전체 적재'
+            self.state.set(f'{mode} {number}차 · 최대 {count}개 · 작업 중 접근 금지')
         elif action in SCAN_LABELS:
             self.state.set(f'{SCAN_LABELS[action]} 이동 및 인식 중 · 접근 금지')
         else:
@@ -786,6 +814,7 @@ class Panel:
                             'multi_load': '다각도 촬영과 실물 적재 중 · 접근 금지',
                             'series_end': '전체 적재 종료 중 · 적재 기록 유지',
                             'drain': '버퍼 확인과 팔레트 이송 중 · 접근 금지',
+                            'drain_center': '중앙 60% · 버퍼 이송 중 · 접근 금지',
                             'save_multi': '최근 다각도 원본 저장 중',
                             'save': '직전 3D 데이터 저장 중'}[action])
         self.update_buttons()
@@ -831,9 +860,9 @@ class Panel:
                 self.viewer.show_close(*text)
                 continue
             if kind in ('ready', 'observe', 'near', 'full', 'batch_only', 'refill', 'complete',
-                        'pending', 'series_only', 'done'):
+                        'pending', 'series_only', 'center_only', 'refill_center', 'done'):
                 self.refill = None
-                if kind == 'refill':
+                if kind in ('refill', 'refill_center'):
                     number, remaining, retry, text = text
                     self.refill = (number, remaining, retry)
                 if kind == 'done':
@@ -847,8 +876,10 @@ class Panel:
                 self.can_load = kind == 'ready'
                 self.can_batch = kind in ('ready', 'batch_only', 'refill')
                 self.series_only = kind == 'series_only'
+                self.center_only = kind in ('center_only', 'refill_center')
                 self.pending = kind == 'pending'
-                self.upright = kind in ('ready', 'full', 'batch_only', 'refill', 'complete', 'pending', 'series_only')
+                self.upright = self.center_only or kind in (
+                    'ready', 'full', 'batch_only', 'refill', 'complete', 'pending', 'series_only')
                 self.state.set(text)
                 self.update_buttons()
             self.log.configure(state='normal')

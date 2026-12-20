@@ -29,8 +29,8 @@ from .real_vertical import ARM, SPEEDS, RealVertical
 BASES = ('C4', 'C3', 'B4', 'H1', 'B1')
 INSPECTION_MODES = ('yolo', 'photo')
 BATCH_COUNT = 4          # parts per multi-view batch (panel button)
-LABEL_TARGETS = {'H': series_packing.HEAVY_COUNT, 'F': 5, 'N': series_packing.NORMAL_COUNT}
-SERIES_COUNT = sum(LABEL_TARGETS.values())
+LABEL_TARGETS = series_packing.LABEL_TARGETS
+SERIES_COUNT = series_packing.SERIES_COUNT
 IDENTITY_MATCH = .020    # m, vertical rescan to multi-view identity
 
 
@@ -117,6 +117,7 @@ class RealFeed(RealVertical):
     series_active = False
     buffer_source = None
     buffer_target = None
+    buffer_counts = None
     _regrip_inspection = None
 
     def __init__(self):
@@ -588,10 +589,14 @@ class RealFeed(RealVertical):
         """When the deck is full, a batch may still use buffers and a supported second layer."""
         return any(self.spot(g, 'N', '?') or self.wrist_only_slot(g) for g in self.nominal_grasps())
 
-    def series_available(self):
+    def series_available(self, *, centered_60=False):
         # Compact floor sites can still accept H when N is restricted to upper layers.
+        board = copy(self.pallet)
+        board.centered_60 = centered_60
         labels = ('?', 'N') if self.front_yolo else ('?',)
-        return any(series_packing.choose(self.pallet, self.item(g, label))
+        if centered_60 and self.front_yolo and series_packing.fragile_ready(board):
+            labels += ('F',)
+        return any(series_packing.choose(board, self.item(g, label))
                    for g in self.nominal_grasps() for label in labels)
 
     def spot(self, grasp, area, label=None, prefer='low', upper=False, min_layer=1, skip=()):
@@ -624,7 +629,10 @@ class RealFeed(RealVertical):
 
     def placement(self, item, skip=()):
         if self.using_series_packing:
-            return series_packing.choose(self.pallet, item, skip, preferred=self.buffer_target)
+            # Recheck the same label rules during close verification and delivery.
+            counts = self.buffer_counts if self.buffer_source else None
+            return series_packing.choose(self.pallet, item, skip, preferred=self.buffer_target,
+                                         **(counts or {}))
         if self.pallet.max_layers == series_packing.UNLIMITED and not self.drop_region:
             # A panel may restore a tall stack before a single pick.
             # Keep the two-layer limit on non-series buttons.

@@ -1,4 +1,5 @@
 """Reacquire a recorded temporary placement and move it onto the single pallet."""
+from collections import Counter
 import math
 
 from pbl_cell.cell_layouts import PREVIOUS_N_X340
@@ -112,6 +113,15 @@ def drain(node, heavy, progress, *, final):
     """Replan after each successful release. No automatic retry on a motion or vision fault."""
     moved = 0
     deferred = set()
+    # final=True also means "try to free a slot" midway through supply.
+    complete = len(node.saved) == series_packing.SERIES_COUNT
+    normal = series_packing.NORMAL_COUNT
+    if complete:
+        final = True
+        counts = Counter(e['label'] for e in node.saved)
+        heavy, normal = counts['H'], counts['N']
+        progress(f"공급 완료 · 기록 기준 H {heavy} · N {normal} · F {counts['F']} · ? {counts['?']} · "
+                 "H·N 우선 이송 후 남은 자리에 F 배치")
     while True:
         waiting = {e['name']: e for e in node.saved if e.get('area') in ('F', 'N')}
         if not waiting:
@@ -124,7 +134,20 @@ def drain(node, heavy, progress, *, final):
         # A deferred part is still a physical neighbour. Only exclude it from
         # selection until a successful transfer changes the scene.
         candidates = [item for name, (_, item) in refs.items() if name not in deferred]
-        move = series_packing.next_buffer(node.pallet, candidates, heavy, final=final)
+        targets = dict(heavy=heavy, normal=normal)
+        move = series_packing.next_buffer(node.pallet, candidates, final=final, **targets)
+        if complete and not move:
+            # A floor-only H may have no site. Try remaining N on free floor
+            # space, then F on usable supports. Never relabel a blocked H.
+            targets = dict(heavy=series_packing.heavy_on_deck(node.pallet),
+                           normal=series_packing.normal_on_pallet(node.pallet))
+            for label in ('N', 'F'):
+                group = [it for it in candidates if it.label == label]
+                if group and (targets['heavy'] < heavy or targets['normal'] < normal):
+                    move = series_packing.next_buffer(node.pallet, group, final=True, **targets)
+                    if move:
+                        progress(f'H·N 우선 배치 한계 · 남은 자리에 {label} 이송 검토')
+                        break
         # Searching transfer orders can outlast a joint-state update.
         node.pause(.1)
         node.require_scan()
@@ -134,7 +157,7 @@ def drain(node, heavy, progress, *, final):
                          "현재 이송 가능한 다른 물체 없음 · 버퍼 기록 유지")
                 return moved
             held_f = sum(e['label'] == 'F' for e in waiting.values())
-            locked = held_f and not series_packing.fragile_ready(node.pallet, heavy)
+            locked = held_f and not complete and not series_packing.fragile_ready(node.pallet, heavy)
             if locked:
                 progress(f"취급주의 F {held_f}개 버퍼 유지 · 팔레트 1층 H "
                          f"{series_packing.heavy_on_deck(node.pallet)}/{heavy} · "
@@ -149,7 +172,7 @@ def drain(node, heavy, progress, *, final):
                 for name, entry in waiting.items():
                     if locked and entry['label'] == 'F':
                         continue
-                    if entry['label'] == 'N' and placed_h < heavy:
+                    if not complete and entry['label'] == 'N' and placed_h < heavy:
                         reason = f'1층 H {placed_h}/{heavy} · N은 1층 대기 중 · 조건을 만족하는 상층 없음'
                     elif entry['label'] in ('H', '?'):
                         reason = '1층에 놓을 공간 또는 그리퍼 여유 부족'
@@ -164,6 +187,7 @@ def drain(node, heavy, progress, *, final):
         node.moving_cycle = True
         node.buffer_source = entry
         node.buffer_target = target
+        node.buffer_counts = targets
         try:
             neighbours = [other.obj for name, (other, _) in refs.items() if name != item.name]
             try:
@@ -191,6 +215,7 @@ def drain(node, heavy, progress, *, final):
         finally:
             node.buffer_source = None
             node.buffer_target = None
+            node.buffer_counts = None
             node.moving_cycle = False
         node.pause(.3)
         node.require_scan()

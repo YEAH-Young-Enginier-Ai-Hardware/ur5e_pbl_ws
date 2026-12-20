@@ -262,7 +262,7 @@ def test_horizontal_inspection_requires_valid_return_before_entry(view):
     n = arm(view)
     n.carry_speed = n.slow = .08
     n.attached = Mock(return_value={HELD})
-    n.check_gap, n.execute_straight = Mock(), Mock()
+    n.check_held_gap, n.execute_straight = Mock(), Mock()
     goal = n.scan_joints.copy()
     goal[3] -= .1
     n.inspection_plan = Mock(return_value=(object(), goal, [-np.pi/2]))
@@ -278,7 +278,7 @@ def test_front90_rejects_intermediate_j4_overtravel_before_dispatch():
     n = arm('front90', legacy_limits=True)
     n.carry_speed = n.slow = .08
     n.attached = Mock(return_value={HELD})
-    n.check_gap, n.execute_straight = Mock(), Mock()
+    n.check_held_gap, n.execute_straight = Mock(), Mock()
     n.inspection_plan = Mock(return_value=(object(), n.scan_joints, [np.pi/2]))
     outside = n.scan_joints.copy()
     outside[3] = np.radians(-229.9)
@@ -295,7 +295,7 @@ def test_front90_checks_measured_pose_before_reading_and_returns_to_lift(arrived
     n = arm('front90')
     n.carry_speed = n.slow = .08
     n.attached = Mock(return_value={HELD})
-    n.check_gap, n.pause, n.check_feedback = Mock(), Mock(), Mock()
+    n.check_held_gap, n.pause, n.check_feedback = Mock(), Mock(), Mock()
     # Synthetic in-range joint samples test sequencing, not physical reachability.
     start = n.scan_joints.copy()
     goal = start.copy()
@@ -580,7 +580,7 @@ def test_manual_presentation_needs_a_new_fixed_camera_frame(tmp_path):
     n = arm()
     n.show_before_load, n.presentation_ok, n.view_hold = True, True, 2.
     n.state_path = str(tmp_path/'state.json')
-    n.check_gap, n.status = Mock(), Mock()
+    n.check_held_gap, n.status = Mock(), Mock()
     n.get_clock = Mock()
     start = Time(seconds=10, clock_type=ClockType.ROS_TIME)
     end = Time(seconds=12, clock_type=ClockType.ROS_TIME)
@@ -702,7 +702,7 @@ def test_interruption_and_failed_retreat_preserve_state(tmp_path):
     n.state_path, n.pending = str(tmp_path / 'state.json'), tmp_path / 'pending'
     n.pending.touch()
     n.transfer_plan = Mock(return_value=('path', 'release', 'above'))
-    n.execute_straight = n.check_gap = n.apply_objects = n.set_gripper = Mock()
+    n.execute_straight = n.check_held_gap = n.check_gap = n.apply_objects = n.set_gripper = Mock()
     n.attached = Mock(side_effect=[{HELD}, set()])
     n.straight = Mock(side_effect=[None, pd.Failure('retreat blocked')])
     g = NS(obj=NS(code='B4', grasp_width=.066), open_angle=0., tcp_z=pd.TABLE_Z+.036)

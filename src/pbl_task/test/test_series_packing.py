@@ -24,6 +24,60 @@ def site(board, width, x=.34, y=.40, closing='y'):
     return Placement(x, y, closing, board.top, 1, 1., (x-r, y-r, x+r, y+r))
 
 
+def test_centered_60_exact_boundary_for_supply_and_buffer_without_changing_carry():
+    board = deck()
+    board.add('base', 'H', site(board, .060), .040)
+    item = replace(square(.050), along_other=.100)
+    assert sp.choose(board, item) is None
+    board.centered_60 = True
+    area, spot = sp.route(board, item, lambda area: None, 5)
+    assert area == 'pallet' and spot.layer == 2 and spot.on == ['base']
+    assert (spot.x, spot.y, spot.support) == pytest.approx((.34, .40, .60))
+    assert sp.next_buffer(board, [item], 5, final=True) == (item, spot)
+    assert sp.choose(board, replace(item, along_other=.101)) is None
+    assert not sp._fits(board, item, replace(spot, x=spot.x+.001))
+    assert sp.choose(board, replace(item, label='F')) is None
+    board.add('cap', 'N', spot, item.height)
+    assert sp.choose(board, square(.04), upper=True) is None
+    board.centered_60 = False
+    assert sp.choose(board, square(.04), upper=True) is None
+
+
+def test_centered_60_favours_normal_support_when_both_centres_fit():
+    board = deck()
+    board.centered_60 = True
+    board.add('narrow', 'H', site(board, .048, x=.25), .04)
+    board.add('wide', 'H', site(board, .080, x=.43), .04)
+    item = square(.06)
+    assert sp.choose(board, item).on == ['wide']
+    skip = [(.43, .4, closing) for closing in ('x', 'y')]
+    assert sp.choose(board, item, skip).support == pytest.approx(.64)
+
+
+def test_centered_60_keeps_shift_clearance_and_label_checks():
+    board = deck()
+    board.centered_60 = True
+    board.add('base', 'H', site(board, .060), .040)
+    # Exactly 60% at centre, less than 60% after a 3 mm shift along Y.
+    assert sp.choose(board, replace(square(.060), along_other=.100)) is None
+    assert sp.choose(board, square(.075)).support == pytest.approx(.64)
+    assert sp.choose(board, square(.050, label='H'), upper=True) is None
+    assert sp.choose(board, square(.050, label='?'), upper=True) is None
+    board.add('neighbour', 'F', site(board, .040, x=.403), .090)
+    assert sp.choose(board, square(.075)) is None
+
+
+def test_centered_60_uses_small_part_instead_of_reserving_broad_top():
+    board = deck()
+    board.add('base', 'H', site(board, .080), .040)
+    item = square(.05)
+    assert sp.route(board, item, lambda area: True, 5)[0] == 'N'
+    board.centered_60 = True
+    assert sp.route(board, item, lambda area: True, 5)[0] == 'pallet'
+    board.centered_60 = False
+    assert sp.route(board, item, lambda area: True, 5)[0] == 'N'
+
+
 def test_two_rows_of_four_exact_fit_without_rounding_edges_to_cells():
     board = deck()
     # 2 x 5 mm margin + 4 x 67.25 mm footprint + 3 x 7 mm gap = 300 mm

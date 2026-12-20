@@ -29,8 +29,14 @@ STL_TOLERANCE_MM = 10.
 MAX_SKEW = .045
 MIN_FIT_GAP = .55
 MIN_TOP_IOU = .75
+MIN_SIDE_TOP_IOU = .60
 MIN_TOP_LEAD = .05
 _PLANE_LOCK = Lock()
+
+
+def top_iou_min(shape, reclassified=False):
+    """Relax only confirmation of an existing side pose, never a new identity."""
+    return MIN_SIDE_TOP_IOU if not reclassified and shape in side_box.POSES else MIN_TOP_IOU
 
 
 @dataclass
@@ -952,7 +958,7 @@ def close_summary(e):
         if info.get('top_flat') is not None:
             rival += f" · 윗면 {'비스듬' if info['top_shape'] == 'sloped' else '평평'} {info['top_flat']:.0%}"
         return (f"근접 윗면 겹침률 {key} {info['top_iou'][key]:.1%}{aligned}{rival} · "
-                f"기준 {MIN_TOP_IOU:.0%} · {use} · 대상 내부 중복 {info.get('contained_points', 0)}점 제외")
+                f"기준 {top_iou_min(e.shape, changed):.0%} · {use} · 대상 내부 중복 {info.get('contained_points', 0)}점 제외")
     if info.get('method') == 'top':
         scores = sorted(info['top_iou'].items(), key=lambda pair: -pair[1])[:2]
         overlap = ' / '.join(f'{code} {value:.1%}' for code, value in scores) or '측정 불가'

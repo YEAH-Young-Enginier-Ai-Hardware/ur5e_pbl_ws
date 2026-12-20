@@ -118,6 +118,10 @@ STILL_BURST = 'need a fresh stationary wrist depth burst'
 # The estimator returns these before it uses any exposure for detection.
 MISSING_WRIST_FRAMES = (STILL_BURST, 'No fresh aligned colour/depth pair with camera TF.',
                         'No fresh depth frame with a camera TF.')
+# Wrist streams can drop out briefly. Because those requests are rejected before
+# any multi-view stage is committed, the same request is repeated at rest.
+FRAME_RETRIES_AT_REST = 5
+FRAME_RETRY_PAUSE = 1.  # s
 APPROACH = .10         # pre-grasp height above the grasp pose
 PLAN_ATTEMPTS = 3
 RISE_LIMIT = .30       # recovery rises straight up to at most this TCP height (m)
@@ -848,25 +852,33 @@ class PickDemo(Node):
         arrived = self.get_clock().now() if close_client is not None or raise_on_frame_loss else None
         self.pause(settle)  # the perception node fuses frames taken at one camera pose
         client = self.detect if close_client is None else close_client
-        retried = False
+        retries = 0
         while True:
             count = self.object_count
             request = Trigger.Request() if close_request is None else close_request
             response = self.wait(client.call_async(request), 10., 'detect')
             if response.success:
                 break
-            if raise_on_frame_loss and response.message.startswith(MISSING_WRIST_FRAMES):
+            missing = (response.message.startswith(MISSING_WRIST_FRAMES)
+                       or STILL_BURST in response.message)
+            if raise_on_frame_loss and missing:
                 # Let the caller verify the stationary pose between attempts.
                 raise WristFramesUnavailable(response.message)
-            if not retried and STILL_BURST in response.message:
-                # The arm is already at rest here. Wait once for five fresh
-                # frames and ask again, with every capture check unchanged.
-                retried = True
-                self.get_logger().warning(f'detect: {response.message}; one retry after 1 s at rest')
-                self.status('정지 촬영 프레임 부족 · 이동 없이 1초 후 한 번 재촬영')
-                self.pause(1.)
+            if missing and retries < FRAME_RETRIES_AT_REST:
+                # The arm is already at rest here. Wait for fresh frames and ask
+                # again without moving; every capture check stays unchanged.
+                retries += 1
+                reason = '정지 프레임 부족' if STILL_BURST in response.message else '최신 영상·깊이·TF 부족'
+                self.get_logger().warning(f'detect: {response.message}; retry '
+                                          f'{retries}/{FRAME_RETRIES_AT_REST} after 1 s at rest')
+                self.status(f'정지 촬영 {reason} · 이동 없이 1초 후 재촬영 '
+                            f'{retries}/{FRAME_RETRIES_AT_REST}')
+                self.pause(FRAME_RETRY_PAUSE)
                 continue
             if time.monotonic() > deadline:
+                if missing:
+                    raise Failure(f'detect: 정지 촬영 {retries}회 재시도 후에도 프레임 부족 · '
+                                  f'손목 카메라 영상·깊이·TF 확인 필요 · {response.message}')
                 raise Failure(f'detect: {response.message}')
             self.get_logger().info(f'perception not ready yet ({response.message}); retrying')
             self.pause(2.)

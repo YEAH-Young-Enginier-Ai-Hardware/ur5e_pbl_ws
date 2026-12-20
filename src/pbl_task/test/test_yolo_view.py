@@ -354,6 +354,34 @@ def test_series_panel_never_starts_the_next_round_from_an_event(preview_panel):
         panel.thread = None
 
 
+def test_centered_button_is_a_separate_single_command(preview_panel):
+    panel, _ = preview_panel
+    panel.thread = Mock()
+    try:
+        for state, event, command in [
+                ('observe', '수직 필요', None),
+                ('ready', '작업 대기', 'series_center'),
+                ('refill', (2, 4, False, '공급 대기'), 'series_center'),
+                ('refill_center', (2, 2, True, '재시도'), 'series_center'),
+                ('center_only', '중앙만 가능', 'series_center'),
+                ('pending', '버퍼 대기', 'drain_center'),
+                ('complete', '완료', None)]:
+            panel.events.put((state, event))
+            panel.poll()
+            panel.root.update_idletasks()
+            assert panel.centered.winfo_ismapped() and '60%' in panel.centered['text']
+            if state in ('refill_center', 'center_only'):
+                assert str(panel.series['state']) == 'disabled'
+            assert panel.commands.empty()
+            panel.centered.invoke()
+            panel.centered.invoke()
+            if command:
+                assert panel.commands.get_nowait()[0] == command
+            assert panel.commands.empty()
+    finally:
+        panel.thread = None
+
+
 def test_panel_buffer_retry_at_22_and_upper_layer_filter(preview_panel):
     panel, _ = preview_panel
     panel.thread = Mock()
