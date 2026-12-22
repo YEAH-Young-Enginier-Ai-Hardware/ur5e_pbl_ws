@@ -54,7 +54,7 @@ source ~/realsense_ws/install/local_setup.bash
 source install/local_setup.bash
 ```
 
-코드 변경 후 한 번 빌드한다. 처음 설치하는 PC는 [기본 설치 및 실물 연결 안내](../README.md#실물-로봇-ur5e-2026-12-09)를 따라 전체 의존 패키지도 빌드한다.
+코드 변경 후 한 번 빌드한다. 처음 설치하는 PC는 [기본 설치 및 실물 연결 안내](../README.md#빌드와-실행)를 따라 전체 의존 패키지도 빌드한다.
 
 ```bash
 colcon build --packages-select pbl_cell pbl_perception ur5e_ag95_moveit_config pbl_task
