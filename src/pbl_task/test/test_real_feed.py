@@ -1130,7 +1130,9 @@ def test_batch_runs_one_multiview_then_rescans_until_count_or_no_part():
                             placement=dict(layer=1)))
 
     def cycle_and_source(objects, grasp):
-        n.source_index = next(i for i, o in enumerate(objects) if o is grasp.obj)
+        # The first regrip rescan swapped the collision IDs. The batch must
+        # still retire the original C3 identity, not the next B4.
+        n.source_index = 1 if not picks else 0
         cycle(objects, grasp)
 
     n.cycle = cycle_and_source
@@ -1398,6 +1400,151 @@ def test_two_valid_front_misses_return_then_regrip_once(monkeypatch, code, angle
     n.inspection_plan.assert_called_once_with(other)
     assert n.resolve_unknown(other, '?', [target]) == (other, '?')
     n.pick.assert_called_once()
+
+
+def reclassified_return(monkeypatch):
+    """B3 on its long side, returned for another grip, now recognized as B4."""
+    from copy import deepcopy
+    monkeypatch.setattr(pd, 'TABLE_Z', -.015)
+    n = node()
+    del n.plan_grasp
+    n.cell_layout, n.full_open = 'vertical_x340', True
+    n.solve_ik = Mock(return_value=[0.]*6)
+    n.front_yolo, n.status, n.apply_objects = Mock(), Mock(), Mock()
+    n.has_destination = Mock(return_value=True)
+    n.refine_match, n.refine_height = .020, .300
+    n.close_detector = Mock(side_effect=lambda **kw: nullcontext('close'))
+    n.move_for_close, n.report_scene = Mock(), Mock()
+    n.detection_report = '3D cad_wrist'
+    n.deliver = Mock()
+    n.destination_for = Mock(return_value='F')
+
+    def part(code, shape, x, yaw):
+        o = detected(code, '', shape)
+        dims = feed.side_box.part_of(o)
+        o.accepted, o.grasp_width = True, dims.grip
+        o.length, o.width, o.height = dims.length, dims.width, .072
+        o.yaw_symmetry = feed.side_box.symmetry_of(o)
+        o.pose.position.x, o.pose.position.y, o.pose.position.z = x, -.141, .057
+        o.pose.orientation.z = float(np.sin(np.radians(yaw)/2))
+        o.pose.orientation.w = float(np.cos(np.radians(yaw)/2))
+        return o
+
+    old = part('B3', feed.side_box.LENGTH, .701, -5.9)
+    old.reason = feed.side_box.UNCERTAIN
+    fresh = part('B4', 'box', .708, -.9)
+    scan = [part('C2', 'cylinder', .525, 0.), part('B4', 'box', .707, 0.)]
+    confirmed = deepcopy(fresh)
+    confirmed.pose.position.x = .709
+    frames = iter([fresh, confirmed])
+
+    def capture(*, client=None, target=None):
+        if client is None:
+            n.close_entries = None
+            return scan
+        result = next(frames)
+        info = dict(method='top_iou', targeted=True, aligned=True,
+                    identity=result.code, top_iou={result.code: .801})
+        if (result.code, result.shape) != (target.code, target.shape):
+            info['reclassified'] = dict(scan=target.code, close=result.code)
+        n.close_entries = [dict(close=info)]
+        n.detected_frame = NS(objects=[result])
+        return [result]
+
+    def inspect(g):
+        if g.obj is old:
+            n.front_retry_missed = True
+            return '?'
+        assert n._regrip_inspection is g
+        return 'F'
+
+    n.capture_at_rest = Mock(side_effect=capture)
+    n.inspect_held.side_effect = inspect
+    first, reason = n.plan_grasp(old, [old])
+    assert first, reason
+    return n, first, scan, confirmed
+
+
+@pytest.mark.parametrize('vertical_agrees', [True, False])
+def test_reclassified_return_rescans_then_replans_before_second_pick(monkeypatch, vertical_agrees):
+    from copy import deepcopy
+    n, first, scan, confirmed = reclassified_return(monkeypatch)
+    if not vertical_agrees:
+        scan[1] = deepcopy(first.obj)  # The independent close view still confirms B4.
+    events = []
+    n.go_to_scan.side_effect = lambda: events.append('scan')
+    n.move_for_close.side_effect = lambda g: events.append('close '+g.obj.code)
+    n.preview_delivery.side_effect = lambda g: events.append('carry '+g.obj.code)
+    n.pick.side_effect = lambda g: events.append('pick '+g.obj.code)
+    n.cycle([first.obj], first)
+    assert events == ['carry B3', 'pick B3', 'close B3', 'scan', 'close '+scan[1].code,
+                      'carry B4', 'pick B4']
+    n.report_scene.assert_called_once()
+    assert n.source_index == 1
+    assert n.sync_supply.call_args.args[0] == [scan[0], confirmed]
+    other = n.pick.call_args.args[0]
+    assert other.obj is confirmed and other.obj.grasp_width == pytest.approx(.066)
+    assert abs(np.sin(other.yaw-first.yaw)) > .9
+    assert n.check_closed_grasp.call_args.args == (other,)
+    assert n.has_destination.call_args.args == (other, '?')
+    assert n.inspection_plan.call_args.args == (other,)
+    assert n.preview_delivery.call_args.args == (other,)
+    assert n.deliver.call_args_list[0].args == (first,)
+    assert n.deliver.call_args_list[1].args == (other, 'F')
+    assert len(n.deliver.call_args_list) == 2
+    assert n._previous_closing is None and n._regrip_inspection is None
+
+
+@pytest.mark.parametrize('fault,reason', [
+    ('missing', '후보 0개'), ('duplicate', '후보 2개'), ('height', '높이 불일치'),
+    ('rejected', '인식 또는'), ('flip', '근접 재확인 불일치'), ('carry', '운반 불가'),
+])
+def test_reclassified_return_never_reuses_old_plan_on_failure(monkeypatch, fault, reason):
+    from copy import deepcopy
+    n, first, scan, confirmed = reclassified_return(monkeypatch)
+    if fault == 'missing':
+        scan.pop()
+    elif fault == 'duplicate':
+        scan.append(deepcopy(scan[1]))
+    elif fault == 'height':
+        scan[1].pose.position.z += .015
+    elif fault == 'rejected':
+        scan[1].accepted = False
+    elif fault == 'flip':
+        confirmed.code, confirmed.shape = first.obj.code, first.obj.shape
+    elif fault == 'carry':
+        def reject(g):
+            if g.obj.code == 'B4':
+                raise feed.real_vertical.NoSlotBeforePick('운반 불가')
+        n.preview_delivery.side_effect = reject
+    with pytest.raises(pd.Failure, match=reason):
+        n.cycle([first.obj], first)
+    n.go_to_scan.assert_called_once()
+    n.pick.assert_called_once_with(first)
+    n.deliver.assert_called_once_with(first)
+    assert not n.saved and not n.front_retry_missed
+
+
+def test_reclassified_return_checks_descent_for_each_new_direction(monkeypatch):
+    n, first, _, confirmed = reclassified_return(monkeypatch)
+    n.set_gripper, n.move_to, n.execute_straight = Mock(), Mock(), Mock()
+    n.checked_open_angle = Mock(return_value=0.)
+    n.plan_pick_descent = Mock(side_effect=feed.real_vertical.DescentRejected('blocked'))
+
+    def pick(g):
+        if g.obj is not first.obj:
+            feed.RealVertical.pick(n, g)
+
+    n.pick.side_effect = pick
+    with pytest.raises(feed.real_vertical.NoDescentBeforePick, match='B4 하강'):
+        n.cycle([first.obj], first)
+    attempts = [call.args[0] for call in n.plan_pick_descent.call_args_list]
+    assert len(attempts) == 2 and all(g.obj is confirmed for g in attempts)
+    assert [call.args[0] for call in n.preview_delivery.call_args_list] == [first, *attempts]
+    assert all(call.args[1] == 'open' for call in n.set_gripper.call_args_list)
+    n.move_to.assert_not_called()
+    n.execute_straight.assert_not_called()
+    n.deliver.assert_called_once_with(first)
 
 
 @pytest.mark.parametrize('valid, second, retry', [

@@ -332,6 +332,65 @@ class RealFeed(RealVertical):
             angles = [a for a in angles if abs(math.remainder(a-old, math.pi)) >= math.pi/4]
         return angles, count, opening, tcp
 
+    def report_scene(self, tilt=None):
+        """Panel hook for a new survey before the regrip close view."""
+
+    def rescan_regrip(self, grasp, fresh):
+        """Reacquire the returned part once, independently of batch identities."""
+        self.status(f'{grasp.obj.code}({grasp.obj.shape}) → {fresh.code}({fresh.shape}) 재판정 · '
+                    '빈 그리퍼로 공급 영역 수직 재촬영')
+        self.report_placement(grasp, None)
+        self._preview_grasp, self._preview_skips = None, {}
+        # The returned part may occupy more space than its original model.
+        self.apply_objects([real_vertical.supply_object(self.source_index, fresh)])
+        self.go_to_scan()
+        self.pause(.3)
+        self.require_scan()
+        scan = self.capture_at_rest()
+        self.require_scan()
+        if '3D cad_wrist' not in self.detection_report.splitlines():
+            raise Failure('재파지 공급 재촬영 · 손목 3D 인식 결과 없음')
+        self.relax(scan)
+        self.report_scene()
+
+        p = fresh.pose.position
+
+        def same_site(obj):
+            q = obj.pose.position
+            return math.hypot(p.x-q.x, p.y-q.y) <= IDENTITY_MATCH
+
+        matches = [(i, obj) for i, obj in enumerate(scan)
+                   if not real_vertical.residual(obj) and same_site(obj)]
+        if len(matches) != 1:
+            raise Failure(f'재파지 공급 재촬영 · 반환 위치 20 mm 이내 후보 {len(matches)}개 · 대상 식별 불가')
+        self.source_index, observed = matches[0]
+        q = observed.pose.position
+        x0, x1, y0, y1 = pd.CELL_LAYOUTS[self.cell_layout]['staging']
+        if not (x0 <= q.x <= x1 and y0 <= q.y <= y1):
+            raise Failure('재파지 공급 재촬영 · 반환 물체 중심이 공급 영역 밖에 있음')
+        if (not observed.accepted or observed.code not in CATALOG
+                or not abs(q.z-p.z) <= real_vertical.DUPLICATE_TOP):
+            raise Failure('재파지 공급 재촬영 · 반환 물체 인식 또는 윗면 높이 불일치')
+        self.sync_supply(scan)
+
+        # A vertical scan can still prefer the old code. Require the new close
+        # view to independently confirm the changed identity at this site.
+        reference = SimpleNamespace(obj=observed, yaw=real_vertical.yaw_of(observed))
+        seen = super().observe_close(reference)
+        idx = next(i for i, entry in enumerate(self.close_entries) if entry.get('close'))
+        target = seen[idx]
+        if (not same_site(target) or not abs(target.pose.position.z-p.z) <= real_vertical.DUPLICATE_TOP
+                or (target.code, target.shape) != (fresh.code, fresh.shape)):
+            raise Failure(f'재파지 근접 재확인 불일치 · {fresh.code}({fresh.shape}) → '
+                          f'{target.code}({target.shape}) · 공급 위치에 반환됨')
+        nearby = list(scan)
+        nearby[self.source_index] = target
+        nearby.extend(other for i, other in enumerate(seen) if i != idx)
+        self.sync_supply(nearby)
+        self.check_front90(target.code, target.shape)
+        self.status(f'{target.code} 재판정 확인 · 새 형상으로 파지·하강·운반 경로 재검증')
+        return target, nearby
+
     def resolve_unknown(self, grasp, label, objects):
         """One return to the source and one new grip after two valid front misses."""
         missed = getattr(self, 'front_retry_missed', False)
@@ -356,25 +415,32 @@ class RealFeed(RealVertical):
         seen = super().observe_close(grasp)
         idx = next(i for i, entry in enumerate(self.close_entries) if entry.get('close'))
         fresh = seen[idx]
-        if (self.close_entries[idx]['close'].get('reclassified')
-                or (fresh.code, fresh.shape) != (obj.code, obj.shape)):
-            raise Failure('재파지 전 물체 또는 자세 변경 · 공급 영역 재촬영 필요')
-        target = deepcopy(obj)
-        target.pose = deepcopy(fresh.pose)
-        nearby = list(objects)
-        nearby[self.source_index] = target
-        nearby.extend(other for i, other in enumerate(seen) if i != idx)
-        self.apply_objects([real_vertical.supply_object(self.source_index, target)])
+        changed = (self.close_entries[idx]['close'].get('reclassified')
+                   or (fresh.code, fresh.shape) != (obj.code, obj.shape))
+        if changed:
+            target, nearby = self.rescan_regrip(grasp, fresh)
+            part = side_box.part_of(target)
+        else:
+            target = deepcopy(obj)
+            target.pose = deepcopy(fresh.pose)
+            nearby = list(objects)
+            nearby[self.source_index] = target
+            nearby.extend(other for i, other in enumerate(seen) if i != idx)
+            self.apply_objects([real_vertical.supply_object(self.source_index, target)])
         self._previous_closing = grasp.yaw
         try:
-            if part.shape == 'box':
+            # The new model's normal closing axis may already expose a new face.
+            if part.shape == 'box' and not changed:
                 other, reason = self.turned_grasp(SimpleNamespace(obj=target), nearby)
             else:
                 other, reason = self.plan_grasp(target, nearby)
+                if not other and part.shape == 'box' and target.shape != side_box.HEX_SIDE:
+                    other, reason = self.turned_grasp(SimpleNamespace(obj=target), nearby)
         finally:
             self._previous_closing = None
         if not other:
-            raise Failure(f'{obj.code} 다른 파지 방향 불가 · {reason} · 공급 위치에 반환됨')
+            error = real_vertical.NoDescentBeforePick if changed else Failure
+            raise error(f'{target.code} 다른 파지 방향 불가 · {reason} · 공급 위치에 반환됨')
 
         def prepare(candidate):
             if not self.has_destination(candidate, '?'):
@@ -384,7 +450,7 @@ class RealFeed(RealVertical):
             self.inspection_plan(candidate)
             self.check_closed_grasp(candidate)
             self.preview_delivery(candidate)
-            self.status(f'{obj.code} 재파지 1회 · 닫힘 방향 {math.degrees(grasp.yaw):+.1f}° → '
+            self.status(f'{target.code} 재파지 1회 · 닫힘 방향 {math.degrees(grasp.yaw):+.1f}° → '
                         f'{math.degrees(candidate.yaw):+.1f}°')
 
         self.inspection_file = None
@@ -880,8 +946,8 @@ class RealFeed(RealVertical):
                 if blocked:
                     blocked.clear()
                     progress('공급 배치 변경 · 하강 보류 물체 다시 확인')
-                # The picked part has left the supply: retire its identity.
-                index = origin.get(id(objects[self.source_index]))
+                # A regrip rescan may have reordered the supply collision IDs.
+                index = origin.get(id(grasp.obj))
                 if index is not None:
                     known[index] = None
                 last = self.saved[-1]
