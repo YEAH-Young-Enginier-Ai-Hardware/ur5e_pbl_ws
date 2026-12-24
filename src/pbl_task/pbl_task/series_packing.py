@@ -164,6 +164,14 @@ def _fits(board, item, spot, *, fallback=False):
             and _finger_space(board, item, spot))
 
 
+def _reserve_top(board, item, support):
+    """Avoid using a broad flat top for a much smaller normal part."""
+    if board.centered_60 or item.label != 'N' or vp.lying_prism(support.name, support.shape):
+        return False
+    x0, y0, x1, y1 = support.placement.box
+    return item.area < MIN_AREA_USE * (x1-x0) * (y1-y0)
+
+
 def _sites(board, item, upper):
     # Try the two outside rows. Anchor the next part to the exact edge of
     # its neighbour, without rounding each part up to the next 5 mm cell.
@@ -197,7 +205,13 @@ def _sites(board, item, upper):
             dx, dy = q.box[2]-q.box[0], q.box[3]-q.box[1]
             mismatch = abs(dx-2*hx) + abs(dy-2*hy) + max(0., dx*dy - 4*hx*hy)/MIN_HEIGHT
             x, y = min(x1, max(x0, q.x)), min(y1, max(y0, q.y))
-            key = (0, -q.layer if item.label == 'F' else 0, mismatch + 2*math.hypot(q.x-x, q.y-y), base, -y, -x)
+            # Balance the physical heights of exposed columns. Layer count alone
+            # is misleading when the same part can stand or lie on its side.
+            # Give a closer fit at most one incoming part's height of preference
+            # before a much taller stack loses to the lower, broader support.
+            reserve = item.height if _reserve_top(board, item, part) else 0.
+            key = (0, round(base + item.height + reserve, 6), q.layer,
+                   mismatch + 2*math.hypot(q.x-x, q.y-y), -y, -x)
             yield key, closing, hx, hy, x, y, base, q.layer+1, [part.name]
 
 
@@ -217,7 +231,7 @@ def _grid_site(board, item, skip, upper, preferred=None, *, fallback=False):
             return False
         return _fits(board, item, spot, fallback=fallback)
 
-    return vp.find(grid, item, prefer='high', accept=accept, region=region,
+    return vp.find(grid, item, prefer='low', accept=accept, region=region,
                    upper=upper, skip=skip, skip_distance=.015)
 
 
@@ -302,7 +316,8 @@ def _choose(board, item, skip, upper, preferred, *, fallback=False):
             # full contact checks before settling for a weaker centred site.
             if (board.centered_60 and layer > 1 and order(site)[0] != -1
                     and not vp.verified_support(board, item, spot)):
-                if relaxed is None or spot.support > relaxed.support:
+                if relaxed is None or (round(spot.base, 6), layer, -spot.support) < (
+                        round(relaxed.base, 6), relaxed.layer, -relaxed.support):
                     relaxed = spot
                 continue
             return spot
@@ -315,19 +330,10 @@ def _choose(board, item, skip, upper, preferred, *, fallback=False):
 
 
 def should_wait(board, item, spot):
-    if board.centered_60 or item.label != 'N' or spot.layer == 1:
+    if spot.layer == 1:
         return False
-    # A much narrower part would make this support unusable for later
-    # large pieces. Keep it in temporary storage until a closer fit appears.
     support = next((p for p in board.placed if p.name in spot.on), None)
-    if support is None:
-        return False
-    x0, y0, x1, y1 = support.placement.box
-    # A lying prism has a narrow flat, not a broad top worth reserving.
-    # Its usable contact and the offset tests have already passed in _fits.
-    if vp.lying_prism(support.name, support.shape):
-        return False
-    return item.area < MIN_AREA_USE * (x1-x0) * (y1-y0)
+    return support is not None and _reserve_top(board, item, support)
 
 
 def route(board, item, find_buffer, heavy):

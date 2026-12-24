@@ -14,7 +14,7 @@ source install/local_setup.bash
 작업 패키지 코드를 변경했을 때만 기존 작업을 정상 종료한 뒤 빌드한다. 빌드 후 다른 터미널에서도 환경을 다시 불러온다.
 
 ```bash
-colcon build --packages-select pbl_task
+colcon build --packages-select pbl_perception pbl_task
 source install/local_setup.bash
 ```
 

@@ -24,6 +24,26 @@ def site(board, width, x=.34, y=.40, closing='y'):
     return Placement(x, y, closing, board.top, 1, 1., (x-r, y-r, x+r, y+r))
 
 
+@pytest.mark.parametrize('centered', [False, True])
+def test_balance_real_height_before_footprint_and_keep_alternates(centered):
+    board = deck()
+    board.centered_60 = centered
+    board.add('low', 'H', site(board, .064, x=.25), .04)
+    board.add('exact', 'H', site(board, .060, x=.43), .09)
+    item = square(.060)
+    low = sp.choose(board, item)
+    assert low.on == ['low']
+    other = sp.choose(board, item, skip=[(.25, .4, c) for c in ('x', 'y')])
+    assert other.on == ['exact']
+    assert sp.choose(board, item, preferred=other) == other
+    board.add('second', 'N', low, .04)
+    # Two short parts are still lower than one 90 mm part.
+    third = sp.choose(board, item)
+    assert third.on == ['second']
+    board.add('third', 'N', third, .04)
+    assert sp.choose(board, item).on == ['exact']
+
+
 def test_centered_60_exact_boundary_for_supply_and_buffer_without_changing_carry():
     board = deck()
     board.add('base', 'H', site(board, .060), .040)

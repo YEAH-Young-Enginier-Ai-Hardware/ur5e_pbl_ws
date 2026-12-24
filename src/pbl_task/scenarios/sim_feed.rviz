@@ -1,0 +1,55 @@
+Panels: []
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/RobotModel
+      Name: UR5e and AG95
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Depth: 5
+        Durability Policy: Transient Local
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /robot_description
+      Visual Enabled: true
+      Collision Enabled: false
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Part IDs and labels
+      Enabled: true
+      Topic:
+        Depth: 5
+        Reliability Policy: Reliable
+        Value: /pbl/sim_feed/labels
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 34; 42; 54
+    Fixed Frame: world
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 1.66
+      Focal Point:
+        X: 0.36
+        Y: 0.15
+        Z: 0.23
+      Pitch: 1.08
+      Yaw: 1.32
+      Target Frame: <Fixed Frame>
+Window Geometry:
+  Width: 1600
+  Height: 1000
+  X: 0
+  Y: 0
+  Hide Left Dock: true
+  Hide Right Dock: true

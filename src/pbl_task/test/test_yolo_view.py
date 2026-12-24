@@ -3,6 +3,7 @@ from collections import deque
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
 from rclpy.clock import ClockType
 from rclpy.time import Time
@@ -190,6 +191,59 @@ def test_panel_dual_live_views_drop_and_recover_independently(preview_panel):
     assert not view.large and len(view.photos) == 2 and panel.viewer.list.winfo_ismapped()
 
 
+def test_cell_reuses_live_yolo_and_interactive_reconstruction(preview_panel, monkeypatch):
+    from pbl_task import cell_view
+
+    panel, clock = preview_panel
+    camera, viewer, cell = panel.camera, panel.viewer, panel.cell
+    root = panel.root
+    # Exercise real Tk stacking and resizing without launching the WebKit child.
+    monkeypatch.setattr(cell_view.subprocess, 'Popen', Mock(side_effect=OSError))
+    root.geometry('1240x660')
+    panel.pallet.expand.invoke()
+    slots = camera.live_frames
+    slots[fy.FRONT].append((clock(), colour()))
+    cell.button.invoke()
+    root.update_idletasks()
+    assert cell.visible and not panel.pallet.large
+    assert cell.card.winfo_width() > 400
+    assert camera.card.winfo_rootx() > cell.card.winfo_rootx()+cell.card.winfo_width()
+    assert viewer.canvas.winfo_rooty() >= camera.card.winfo_rooty()+camera.card.winfo_height()
+
+    scene = ([], np.array([[655., 0., 12.], [655., 5., 11.]]), np.array([0, 1]), '')
+    panel.events.put(('scene', (scene, 0, 0., '다각도')))
+    panel.events.put(('yolo', (fy.WRIST, deque([fy.PreviewFrame(colour(), result='H')]))))
+    panel.poll()
+    root.update_idletasks()
+    assert camera.live_frames is slots and len(camera.photos) == 2
+    assert camera.result['text'] == 'H 중량물'
+    assert viewer.current is scene and viewer.canvas.winfo_ismapped()
+    assert any('2점' in viewer.canvas.itemcget(i, 'text') for i in viewer.canvas.find_all()
+               if viewer.canvas.type(i) == 'text')
+    viewer.canvas.event_generate('<Button-4>')
+    assert viewer.zoom > 1.
+    cell.expand.invoke()
+    root.update_idletasks()
+    assert not camera.card.winfo_ismapped() and viewer.canvas.winfo_width() == cell.workspace.winfo_width()
+    cell.expand.invoke()
+    camera.toggle.invoke()
+    root.update_idletasks()
+    assert camera.card.winfo_width() == cell.workspace.winfo_width()
+    cell.button.invoke()
+    root.update_idletasks()
+    assert not camera.large and not cell.workspace.winfo_ismapped()
+    assert viewer.canvas.pack_info()['in'] == viewer.body
+    assert camera.card.pack_info()['in'] == viewer.count.master
+    assert camera.live_frames is slots and viewer.current is scene
+    cell.button.invoke()
+    panel.events.put(('clear', '촬영 데이터 초기화 완료 · 팔레트 기록 유지'))
+    panel.poll()
+    root.update_idletasks()
+    assert camera.inspection is None and viewer.current is None
+    assert camera.card.winfo_ismapped() and viewer.canvas.winfo_ismapped()
+    cell.close()
+
+
 @pytest.mark.parametrize('inspected,other', [(fy.FRONT, fy.WRIST), (fy.WRIST, fy.FRONT)])
 def test_panel_inspection_leaves_other_camera_live(preview_panel, inspected, other):
     panel, clock = preview_panel
@@ -204,7 +258,7 @@ def test_panel_inspection_leaves_other_camera_live(preview_panel, inspected, oth
     stream.append(fy.PreviewFrame(colour(3), status='5장 판독', result='H'))
     view.live_frames[other].append((clock(), colour(4)))
     view.refresh()
-    assert 'H 확정' == view.result['text'] and len(view.photos) == 2
+    assert 'H 중량물' == view.result['text'] and len(view.photos) == 2
     assert view.frames[other].colour.header.stamp.sec == 4
     clock.return_value += yolo_view.RESULT_SECONDS + .1
     for slot in view.live_frames.values():
@@ -213,7 +267,7 @@ def test_panel_inspection_leaves_other_camera_live(preview_panel, inspected, oth
     assert view.inspection_slot is None and '실시간' in view.result['text']
     assert len(view.photos) == 2 and view.frames[inspected].colour.header.stamp.sec == 5
     view.tabs[yolo_view.YOLO].invoke()
-    assert 'H 확정' == view.result['text'] and set(view.photos) == {yolo_view.YOLO}
+    assert 'H 중량물' == view.result['text'] and set(view.photos) == {yolo_view.YOLO}
     panel.events.put(('clear', '초기화'))
     panel.poll()
     assert view.selected == yolo_view.BOTH and len(view.photos) == 2
@@ -254,7 +308,7 @@ def test_panel_switches_camera_and_clears_old_result(preview_panel):
     assert '정면' in view.title['text'] and not view.photos
     front.append(fy.PreviewFrame(colour(2), status='5장 판독', result='H'))
     panel.poll()
-    assert 'H 확정' == view.result['text'] and view.photos
+    assert 'H 중량물' == view.result['text'] and view.photos
     # Resume the chosen live source without carrying boxes over to it.
     clock.return_value += yolo_view.RESULT_SECONDS + .1
     slot.append((clock(), colour(5)))
@@ -263,7 +317,7 @@ def test_panel_switches_camera_and_clears_old_result(preview_panel):
     frame = view.frames[fy.WRIST]
     assert not frame.boxes and frame.colour.header.stamp.sec == 5
     view.tabs[yolo_view.YOLO].invoke()
-    assert 'H 확정' == view.result['text'] and '정면' in view.title['text']
+    assert 'H 중량물' == view.result['text'] and '정면' in view.title['text']
     view.toggle.invoke()
     panel.root.update_idletasks()
     assert not view.large and view.card.winfo_ismapped()
@@ -295,28 +349,31 @@ def test_pallet_preview_commit_reset_and_camera_coexistence(preview_panel):
 
     send('pallet', (bounds, .025, ()))
     send('placement', entry)
-    assert '0개 적재' in view.count['text'] and '배치 후보   C4#1' in texts()
-    assert 'C4' in texts() and view.photo
+    assert '0개 적재' in view.count['text'] and 'N  일반  0' in texts()
+    assert any('배치 예정   C4#1' in t and '팔레트 1층' in t for t in texts())
+    assert '+N' in texts() and len(view.photos) == 3
     send('placement', dict(entry, area='F'))
-    assert 'C4' not in texts() and 'F 버퍼   ·   라벨 N' in texts()
+    assert 'F 버퍼   0개  +1' in texts()
+    assert any('N 일반' in t and 'F 버퍼 1층' in t for t in texts())
     send('pallet', (bounds, .025, (entry, dict(entry, area='F', name='C4#2'))))
     assert view.pending is None and view.count['text'] == '1개 적재  ·  버퍼 1'
-    assert texts().count('C4') == 1
+    assert 'N  일반  2' in texts() and 'F 버퍼   1개' in texts()
     view.filter.invoke()
     view.filter.invoke()
-    assert view.layer == 2 and 'C4' not in texts()
+    assert view.layer == 2 and '팔레트 2층   0개' in texts() and 'F 버퍼   1개' in texts()
     view.expand.invoke()
     panel.root.update_idletasks()
     assert view.large and view.card.winfo_height() == panel.viewer.canvas.winfo_height()
+    assert 'N   C4#2   1층' in texts() and 'N   C4#1   1층' not in texts()
     view.fold.invoke()
     panel.root.update_idletasks()
     assert view.folded and not view.large and panel.camera.card.winfo_ismapped()
     view.fold.invoke()
     send('placement', entry)
     send('clear', '스캔 초기화')
-    assert view.pending is None and 'C4' in texts()
+    assert view.pending is None and '팔레트   1개' in texts() and 'F 버퍼   1개' in texts()
     send('pallet', (bounds, .025, ()))
-    assert '빈 팔레트' in texts() and 'C4' not in texts()
+    assert '저장된 물체 없음' in texts() and not view.targets
 
 
 def test_series_panel_never_starts_the_next_round_from_an_event(preview_panel):
@@ -401,9 +458,37 @@ def test_panel_buffer_retry_at_22_and_upper_layer_filter(preview_panel):
             assert panel.pallet.layer == layer
             if layer == 8:
                 canvas = panel.pallet.canvas
-                assert '● 8층 2개' in [canvas.itemcget(i, 'text') for i in canvas.find_all()
+                assert '팔레트 8층   2개' in [canvas.itemcget(i, 'text') for i in canvas.find_all()
                                      if canvas.type(i) == 'text']
         panel.series.invoke()
         assert panel.commands.get_nowait()[0] == 'drain'
     finally:
         panel.thread = None
+
+
+def test_buffer_transfer_keeps_saved_label_and_counts_until_committed(preview_panel):
+    panel, _ = preview_panel
+    view = panel.pallet
+    bounds = (.19, .49, .30, .50)
+    areas = dict(N=(-.14, .14, .305, .655), F=(.285, .43, -.225, .25))
+    source = dict(name='C1#18', height=.08, label='H', stl_pose='cylinder', area='N',
+                  placement=dict(x=0., y=.4, base=-.015, layer=1, box=[-.025, .375, .025, .425]))
+    target = dict(source, area='pallet',
+                  placement=dict(x=.34, y=.4, base=.025, layer=1, box=[.315, .375, .365, .425]))
+
+    def texts():
+        return [view.canvas.itemcget(i, 'text') for i in view.canvas.find_all() if view.canvas.type(i) == 'text']
+
+    panel.events.put(('pallet', (bounds, .025, (source,), areas, -.015)))
+    panel.events.put(('placement', target))
+    panel.poll()
+    assert 'H  중량물  1' in texts() and 'N  일반  0' in texts()
+    assert '팔레트   0개  +1' in texts() and 'N 버퍼   1개' in texts()
+    view.expand.invoke()
+    panel.root.update_idletasks()
+    assert 'H   C1#18   1층' in texts()
+    view.detail(source)
+    assert any('H 중량물' in t and 'N 버퍼' in t for t in texts())
+    view.set_board(bounds, .025, (target,), areas, -.015)
+    assert '팔레트   1개' in texts() and 'N 버퍼   0개' in texts()
+    assert 'H  중량물  1' in texts() and not view.pending

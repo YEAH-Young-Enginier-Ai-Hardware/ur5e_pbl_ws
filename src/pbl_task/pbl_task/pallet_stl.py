@@ -1,4 +1,5 @@
-"""Read-only pallet display. World coordinates come from the placement planner."""
+"""Read-only pallet and buffer display using the planner's world coordinates."""
+from collections import Counter
 import json
 import math
 from pathlib import Path
@@ -6,18 +7,26 @@ import tkinter as tk
 
 import cv2
 import numpy as np
-from PIL import Image, ImageTk
+from PIL import Image, ImageColor, ImageTk
 
+from pbl_cell.cell_layouts import LAYOUTS
 from pbl_perception import cad, side_box, side_hex
 from pbl_perception.cad_viewer import AMBER, CYAN, DIM, INK, NAVY, PANEL, button, label
 from pbl_perception.catalog import CATALOG
 
-LAYER_COLOURS = ((96, 226, 181), (99, 192, 255), (185, 156, 255), (255, 143, 174),
-                 (239, 225, 106), (91, 226, 232), (209, 241, 152), (255, 163, 130))
+LABELS = {'H': ('중량물', '#FFAA59'), 'N': ('일반', '#60BFFF'),
+          'F': ('취급주의', '#FF809F'), '?': ('미확인', '#B4C0D0')}
+REGIONS = {None: '팔레트', 'F': 'F 버퍼', 'N': 'N 버퍼'}
 
 
-def layer_colour(layer):
-    return LAYER_COLOURS[(layer-1) % len(LAYER_COLOURS)]
+def label_key(value):
+    # A part code like H1 and a buffer name like N do not identify the sticker.
+    return value if value in LABELS else '?'
+
+
+def region(entry):
+    area = entry.get('area')
+    return area if area in ('F', 'N') else None
 
 
 def mesh(entry):
@@ -54,7 +63,7 @@ def mesh(entry):
     return vertices.reshape(-1, 3, 3)
 
 
-def render(bounds, top, entries, pending, width, height, azimuth, elevation):
+def render(bounds, top, entries, pending, width, height, azimuth, elevation, *, area=None):
     """Orthographic view of convex catalog meshes, with a 50 mm grid on the deck."""
     x0, x1, y0, y1 = np.asarray(bounds)*1000
     z = top*1000
@@ -65,7 +74,7 @@ def render(bounds, top, entries, pending, width, height, azimuth, elevation):
     eye = np.array([s*a, -c*a, b])
     solids = []
     for entry in entries:
-        if entry.get('area') in ('F', 'N'):
+        if region(entry) != area:
             continue
         triangles = mesh(entry)
         center = (triangles.min(axis=(0, 1)) + triangles.max(axis=(0, 1)))/2
@@ -74,7 +83,7 @@ def render(bounds, top, entries, pending, width, height, azimuth, elevation):
     bottom = deck - [0, 0, 11]
     points = np.vstack([deck, bottom, *(t.reshape(-1, 3) for _, t, _ in solids)]) @ basis.T
     lo, hi = points.min(axis=0), points.max(axis=0)
-    scale = 2*min((width-32)/(hi[0]-lo[0]), (height-24)/(hi[1]-lo[1]))
+    scale = 2*min((width-20)/(hi[0]-lo[0]), (height-16)/(hi[1]-lo[1]))
     offset = np.array([width, height]) - scale*(lo+hi)/2
 
     def project(xyz):
@@ -95,7 +104,9 @@ def render(bounds, top, entries, pending, width, height, azimuth, elevation):
     owners = np.zeros(image.shape[:2], np.int32)
     for entry, triangles, center in sorted(solids, key=lambda row: row[2] @ eye):
         planned = entry is pending
-        color = np.array((255, 182, 78) if planned else layer_colour(entry['placement']['layer']))
+        color = np.array(ImageColor.getrgb(LABELS[label_key(entry.get('label'))][1]))
+        if planned:
+            color = np.array((255, 216, 96))
         u, v, w = triangles.transpose(1, 0, 2)
         normals = np.cross(v-u, w-u)
         normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-10)
@@ -128,10 +139,10 @@ class PalletView:
         self.large = self.folded = False
         self.layer = 0
         self.azimuth, self.elevation = -.38, .91
-        self.card = tk.Frame(viewer.body, bg=PANEL)
+        self.card = tk.Frame(viewer.body.master, bg=PANEL)
         bar = tk.Frame(self.card, bg=PANEL)
         bar.pack(fill='x', padx=9, pady=4)
-        self.title = label(bar, '팔레트 3D', 11, INK, True)
+        self.title = label(bar, '적재 3D', 11, INK, True)
         self.title.pack(side='left')
         self.count = label(bar, '', 10, CYAN, True)
         self.count.pack(side='left', padx=8)
@@ -151,6 +162,8 @@ class PalletView:
         self.canvas.pack(fill='both', expand=True)
         self.canvas.bind('<Configure>', self.draw)
         self.canvas.bind('<Button-1>', self.press)
+        self.canvas.bind('<Motion>', self.hover)
+        self.canvas.bind('<Leave>', lambda _: self.detail())
         self.canvas.bind('<B1-Motion>', self.drag)
         self.canvas.bind('<Double-Button-1>', lambda _: self.toggle_size())
         viewer.body.bind('<Configure>', self.resize, add='+')
@@ -163,8 +176,11 @@ class PalletView:
         except (OSError, KeyError, TypeError, ValueError):
             self.count.configure(text='연결 대기')
 
-    def set_board(self, bounds, top, entries):
+    def set_board(self, bounds, top, entries, areas=None, buffer_top=-.015):
         self.bounds, self.top, self.entries = bounds, top, tuple(entries)
+        # Offline records are from the vertical_x340 panel. Live events carry overrides.
+        self.areas = areas if areas is not None else LAYOUTS['vertical_x340']['buffers']
+        self.buffer_top = buffer_top
         self.pending = None
         if not self.entries or self.layer > self.highest_layer():
             self.show_layer(0)
@@ -184,7 +200,7 @@ class PalletView:
 
     def highest_layer(self):
         entries = (*self.entries, self.pending)
-        highest = max((e['placement']['layer'] for e in entries if e and not e.get('area')), default=0)
+        highest = max((e['placement']['layer'] for e in entries if e and region(e) is None), default=0)
         return max(2, highest)
 
     def next_layer(self):
@@ -194,7 +210,7 @@ class PalletView:
     def dock(self):
         self.large = False
         self.card.place_forget()
-        self.card.pack(side='bottom', before=self.viewer.canvas, fill='x', pady=(8, 0))
+        self.card.pack(in_=self.viewer.body, side='bottom', before=self.viewer.canvas, fill='x', pady=(8, 0))
         self.expand.configure(text='확대')
         self.resize()
 
@@ -241,6 +257,7 @@ class PalletView:
     def draw(self, event=None):
         canvas = self.canvas
         canvas.delete('all')
+        self.photos, self.targets = [], {}
         w, h = canvas.winfo_width(), canvas.winfo_height()
         if self.bounds is None:
             canvas.create_text(w/2, h/2, text='연결하면 팔레트 적재 기록을 표시합니다', fill=DIM)
@@ -251,55 +268,114 @@ class PalletView:
             canvas.delete('all')
             canvas.create_text(w/2, h/2, text='팔레트 표시 실패 · 적재 기록과 STL 확인', fill=AMBER)
 
+    def text(self, x, y, value, color=INK, size=13, anchor='center', **kw):
+        return self.canvas.create_text(x, y, text=value, fill=color, anchor=anchor,
+                                       font=('Noto Sans CJK KR', -size, 'bold'), **kw)
+
+    def hover(self, event):
+        current = self.canvas.find_withtag('current')
+        self.detail(self.targets.get(current[0]) if current else None)
+
+    def detail(self, entry=None):
+        c = self.canvas
+        w, h = c.winfo_width(), c.winfo_height()
+        if not c.find_withtag('footer'):
+            return
+        c.delete('detail')
+        item = entry or self.pending or (self.entries[-1] if self.entries else None)
+        if item is None:
+            self.text(w/2, h-13, '저장된 물체 없음', DIM, tags='detail')
+            return
+        spot = item['placement']
+        key = label_key(item.get('label'))
+        name, color = LABELS[key]
+        stage = '배치 예정' if item is self.pending else ('선택' if entry else '최근 저장')
+        where = f"{REGIONS[region(item)]} {spot['layer']}층"
+        coords = '   '.join(f'{axis} {spot[field]*1000:.0f}' for axis, field in
+                            (('X', 'x'), ('Y', 'y'), ('바닥 Z', 'base')))
+        self.text(10, h-13, f"{stage}   {item['name']}    {key} {name}    ·    {where}",
+                  color, 13 if w >= 510 else 12, 'w', tags='detail')
+        if w >= 440:
+            self.text(w-10, h-13, coords+' mm', DIM, 12, 'e', tags='detail')
+
+    def badges(self, tags, left, top, width):
+        # Place short sticker badges on visible tops. Keep hidden IDs in the inventory.
+        c = self.canvas
+        boxes = []
+        for entry, (x, y) in sorted(tags, key=lambda pair: pair[0] is not self.pending):
+            key = label_key(entry.get('label'))
+            color = LABELS[key][1]
+            prefix = '+' if entry is self.pending else ''
+            x, y = left+x, top+y
+            for suffix in (('  '+entry['name'], '') if self.large else ('',)):
+                tag = self.text(x, y, prefix+key+suffix, color, 12 if self.large else 11)
+                l, t, r, b = c.bbox(tag)
+                dx = max(left+4-l, min(0, left+width-4-r))
+                c.move(tag, dx, 0)
+                l, t, r, b = c.bbox(tag)
+                if any(l-6 < x1 and x0 < r+6 and t < y1 and y0 < b for x0, y0, x1, y1 in boxes):
+                    c.delete(tag)
+                    continue
+                boxes.append((l, t, r, b))
+                bg = c.create_rectangle(l-3, t, r+3, b, outline=AMBER if prefix else '', fill=NAVY)
+                c.tag_lower(bg, tag)
+                self.targets[tag] = self.targets[bg] = entry
+                break
+
+    def inventory(self, entries, left, y, width, columns, *, compact=False):
+        rows = sorted(entries, key=lambda e: e['placement']['layer'], reverse=True)
+        for i, item in enumerate(rows):
+            key = label_key(item.get('label'))
+            x = left+8+(i % columns)*width/columns
+            row = y+11+21*(i//columns)
+            layer = '' if compact else f"   {item['placement']['layer']}층"
+            tag = self.text(x, row, f"{key}   {item['name']}{layer}", LABELS[key][1], 12, 'w')
+            self.targets[tag] = item
+
     def draw_board(self, w, h):
-        placed = [e for e in self.entries if not e.get('area')]
-        buffered = len(self.entries)-len(placed)
-        self.count.configure(text=f'{len(placed)}개 적재' + (f'  ·  버퍼 {buffered}' if buffered else ''))
+        groups = {area: [e for e in self.entries if region(e) == area] for area in REGIONS}
+        placed = len(groups[None])
+        self.count.configure(text=f'{placed}개 적재  ·  버퍼 {len(self.entries)-placed}')
         if self.folded or w < 300 or h < 90:
             return
-        deck = [e for e in placed if not self.layer or e['placement']['layer'] == self.layer]
-        if self.pending and (not self.layer or self.pending['placement']['layer'] == self.layer):
-            deck.append(self.pending)
         c = self.canvas
-        split = w - (216 if w >= 600 else 174)
-        image, tags = render(self.bounds, self.top, deck, self.pending, split, h, self.azimuth, self.elevation)
-        self.photo = ImageTk.PhotoImage(image, master=c)
-        c.create_image(0, 0, image=self.photo, anchor='nw')
-
-        def text(x, y, value, color=DIM, size=10, bold=False, anchor='w'):
-            return c.create_text(x, y, text=value, fill=color, anchor=anchor,
-                                 font=('Noto Sans CJK KR', size, 'bold' if bold else 'normal'))
-
-        for entry, (x, y) in tags:
-            name = entry['name'] if self.large else entry['name'].split('#')[0]
-            tag = text(x, y, name, NAVY, 10 if self.large else 9, True, 'center')
-            l, t, r, b = c.bbox(tag)
-            bg = c.create_rectangle(l-2, t, r+2, b, outline='',
-                                    fill=AMBER if entry is self.pending else '#E2EEF8')
-            c.tag_lower(bg, tag)
-        c.create_line(split, 12, split, h-12, fill='#2C455D')
-        x = split + 14
-        # In the docked view keep the selected (or highest) layer in view.
-        highest = self.highest_layer()
-        rows = max(2, min((highest+1)//2, (h-92)//17))
-        first = max(1, (self.layer or highest)-2*rows+1)
-        for i, layer in enumerate(range(first, min(first+2*rows, highest+1))):
-            count = sum(e['placement']['layer'] == layer for e in placed)
-            text(x + (i%2)*80, 12 + (i//2)*17, f'● {layer}층 {count}개',
-                 '#%02x%02x%02x' % layer_colour(layer), 9, True)
-        offset = (rows-2)*17
-        item = self.pending or (self.entries[-1] if self.entries else None)
-        if item:
-            area, spot = item.get('area'), item['placement']
-            destination = f'{area} 버퍼' if area in ('F', 'N') else f"{spot['layer']}층"
-            stage = ('이동 예정' if area else '배치 후보') if self.pending else '최근 적재'
-            text(x, offset+47, f"{stage}   {item['name']}", AMBER if self.pending else INK, 11, True)
-            text(x, offset+71, f"{destination}   ·   라벨 {item['label']}", INK)
-            text(x, offset+94, f"X {spot['x']*1000:.0f}   Y {spot['y']*1000:.0f} mm", DIM, 9)
-            if h-offset >= 171:
-                text(x, offset+115, f"바닥 Z {spot['base']*1000:.0f} mm", DIM, 9)
-        else:
-            text(x, 54, '빈 팔레트', INK, 11, True)
-        if h-offset >= 187:
-            text(x, h-40, '드래그로 회전', DIM, 9)
-        text(x, h-18, 'STL · 계획 및 저장 좌표', DIM, 9)
+        counts = Counter(label_key(e.get('label')) for e in self.entries)
+        for i, (key, (name, color)) in enumerate(LABELS.items()):
+            self.text((i+.5)*w/4, 13, f'{key}  {name}  {counts[key]}', color, 14 if w >= 600 else 12)
+        c.create_rectangle(0, 26, w, 49, fill='#1D344B', outline='')
+        c.create_rectangle(0, h-26, w, h, fill='#1D344B', outline='', tags='footer')
+        if self.layer:
+            groups[None] = [e for e in groups[None] if e['placement']['layer'] == self.layer]
+        cuts = (0, w//2, w*3//4, w) if self.large else (0, w*4//10, w*7//10, w)
+        columns = [max(1, (r-l)//105) for l, r in zip(cuts, cuts[1:])]
+        rows = max(math.ceil(len(items)/n) for items, n in zip(groups.values(), columns))
+        ledger = 21*rows+8 if self.large and rows else 0
+        height = max(32, h-75-ledger)
+        for i, (area, items) in enumerate(groups.items()):
+            left, width = cuts[i], cuts[i+1]-cuts[i]
+            title = REGIONS[area]
+            if area is None and self.layer:
+                title += f' {self.layer}층'
+            preview = self.pending if self.pending and region(self.pending) == area else None
+            if preview and area is None and self.layer and preview['placement']['layer'] != self.layer:
+                preview = None
+            self.text(left+width/2, 37, f'{title}   {len(items)}개' + ('  +1' if preview else ''),
+                      AMBER if preview else INK, 13 if width >= 130 else 11)
+            bounds, top = (self.areas[area], self.buffer_top) if area else (self.bounds, self.top)
+            visible = [*items, preview] if preview else items
+            # Use spare horizontal space for buffer identities even in the dock.
+            side = 76 if area and not self.large and width >= 180 and 0 < len(items)*21 <= height else 0
+            image, tags = render(bounds, top, visible, preview, width-side, height,
+                                 self.azimuth, self.elevation, area=area)
+            self.photos.append(ImageTk.PhotoImage(image, master=c))
+            c.create_image(left, 49, image=self.photos[-1], anchor='nw')
+            self.badges(tags, left, 49, width-side)
+            if side:
+                self.inventory(items, left+width-side, 49+(height-len(items)*21)/2, side, 1, compact=True)
+            if ledger:
+                self.inventory(items, left, 53+height, width, columns[i])
+            if left:
+                c.create_line(left, 26, left, h-26, fill='#34516B')
+        if ledger:
+            c.create_line(0, 49+height, w, 49+height, fill='#34516B')
+        self.detail()

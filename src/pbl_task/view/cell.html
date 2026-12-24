@@ -1,0 +1,41 @@
+<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'">
+<title>loading</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101e30;color:#e9f3ff;font:13px system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column;height:100vh}
+header,footer{display:flex;align-items:center;gap:7px;padding:8px 12px;flex-wrap:wrap;background:#182b41}
+header strong{font-size:15px;margin-right:auto}
+button{background:#233c56;border:1px solid #35516a;border-radius:5px;font:inherit;padding:5px 10px;color:#d5e3ed;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#174450;border-color:#50d5d4;color:#80f5e9}
+main{flex:1;min-height:0;position:relative;overflow:hidden;background:radial-gradient(ellipse at 45% 60%,#243e55,#0e1a2b)}
+canvas{position:absolute;width:100%;height:100%;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+#tags,#info,#key,#hint{position:absolute;pointer-events:none}
+#info,#key{background:#0d1a2ace;border:1px solid #435b70;border-radius:7px;padding:8px 12px;line-height:1.7;left:12px}
+#info{top:12px;font-variant-numeric:tabular-nums}#key{bottom:12px}#hint{bottom:16px;right:12px;color:#c4d4e2;font-size:12px}
+#tags div{position:absolute;transform:translate(-50%,-100%);border-radius:4px;padding:2px 5px;background:#101c2fd9;white-space:nowrap;font-size:12px;font-weight:600}
+footer{font-size:12px;color:#b7cbde}#status{margin-right:auto;color:#f8d58b}#reason{color:#ffaeaa}
+#load{margin:20px}#reach{color:#76f1dc}
+@media(max-width:850px){#hint,header strong{display:none}header,footer{gap:4px;padding:6px}button{padding:4px 7px}}
+</style>
+<header><strong>UR5e &nbsp; / &nbsp; AG95</strong>
+<button id="iso">사선</button><button id="top">상단</button><button id="side">측면</button>
+<button id="robot">로봇</button><button id="names">이름</button><button id="preview">예상 경로</button><button id="path">실행 경로</button>
+<button id="risk">간섭</button><button id="cloud">점군</button><button id="ik">작업공간</button></header>
+<main><canvas></canvas><div id="tags"></div>
+<div id="info"><b id="feedback">관절 수신 대기</b><div id="tcp"></div><div id="gap"></div><div id="reach"></div>
+<div id="branches" style="color:#80dcff"></div></div>
+<div id="load" style="position:absolute;top:40%;left:20%">작업 환경을 불러오고 있습니다…</div>
+<div id="key"><div id="counts"></div><div id="legend"></div><div id="reason"></div></div>
+<div id="hint">드래그 회전 · 우클릭 이동 · 휠 확대</div></main>
+<footer><b id="status">표시 전용</b><span style="color:#ffdb60">● 파지 대상 / 배치 예정</span>
+<span style="color:#80dcff">● 예상 경로</span><span style="color:#55eeab">● 실행 경로</span><span style="color:#ff7971">● 간섭 후보</span></footer>
+<script>
+function fail(e){document.getElementById('load').textContent='3D 표시 오류 · '+String(e).slice(0,110)}
+window.onerror=fail;window.onunhandledrejection=e=>fail(e.reason);
+const model=__ROBOT__, grid=__GRID__, real=__REAL__, tip='__TIP__';
+</script>
+<script type="module">
+import * as T from 'data:text/javascript;base64,__THREE__';
+__SCRIPT__
+</script></html>

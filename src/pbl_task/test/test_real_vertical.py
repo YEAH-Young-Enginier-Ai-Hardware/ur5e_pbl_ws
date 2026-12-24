@@ -556,6 +556,7 @@ def test_c3_is_presented_before_unknown_deck_placement(camera):
     events = []
     n.inspection_plan = lambda g: events.append('check')
     n.check_closed_grasp = lambda g: events.append('closed')
+    n.preview_delivery = lambda g: events.append('carry preview')
     n.pick = lambda g: events.append('pick')
 
     def present(g):
@@ -569,11 +570,11 @@ def test_c3_is_presented_before_unknown_deck_placement(camera):
     assert packing.choose(n.pallet, n.item(grasp, '?')).layer == 1
     if camera == 'ready':
         n.cycle([obj])
-        assert events == ['check', 'closed', 'pick', 'show', '?']
+        assert events == ['check', 'closed', 'carry preview', 'pick', 'show', '?']
     else:
         with pytest.raises(pd.Failure, match='unavailable'):
             n.cycle([obj])
-        assert events == ([] if camera == 'missing' else ['check', 'closed', 'pick', 'show', None])
+        assert events == ([] if camera == 'missing' else ['check', 'closed', 'carry preview', 'pick', 'show', None])
 
 
 def test_manual_presentation_needs_a_new_fixed_camera_frame(tmp_path):

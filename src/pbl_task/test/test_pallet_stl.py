@@ -48,3 +48,18 @@ def test_top_view_hides_buffer_and_occluded_lower_label():
     committed, _ = render(*args, None, 420, 210, 0., math.pi/2)
     r, g, b = committed.getpixel((210, 105))
     assert b > g > r
+
+
+@pytest.mark.parametrize('area,sticker', [('N', 'H'), ('N', 'F'), ('F', 'N'), ('F', None)])
+def test_buffer_render_uses_sticker_not_region_or_shape(area, sticker):
+    from pbl_task.pallet_stl import LABELS, label_key
+    from PIL import ImageColor
+
+    obj = dict(entry('H1'), area=area, label=sticker)
+    other = dict(entry('C4'), area='F' if area == 'N' else 'N')
+    image, tags = render((.19, .49, .3, .5), .025, [entry('B1'), other, obj], None,
+                         420, 210, 0., math.pi/2, area=area)
+    assert [item for item, _ in tags] == [obj]
+    assert label_key(sticker) == (sticker or '?')
+    assert image.getpixel((210, 105)) == pytest.approx(
+        ImageColor.getrgb(LABELS[sticker or '?'][1]), abs=6)

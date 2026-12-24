@@ -33,6 +33,8 @@ ROS 2 Humble과 MoveIt 2로 UR5e와 AG95 그리퍼를 제어한다. 손목·고�
 
 ## 빌드와 실행
 
+**[12월 19일 작업을 MoveIt·RViz에서 이어서 재생하기](docs/launch_guide_ko.md#실물-모델로-가상-적재)** · `ros2 launch pbl_task sim_feed.launch.py`로 팔레트 17개와 버퍼 5개를 복원한다. C1#18과 C2#22에 현장 확인 라벨 N을 적용하고 남은 운반 경로를 비교해 자동 재배치한다. `labels:=recorded`로 원래 판정을 재생할 수 있다. 실물 드라이버는 실행하지 않는다.
+
 Ubuntu 22.04, ROS 2 Humble, MoveIt 2와 별도 RealSense 워크스페이스가 준비된 팀 PC 기준이다. [스티커 모델과 평가 자료](docs/sticker-vision/hfn-20261217/README.md)도 확인한다.
 
 ```bash

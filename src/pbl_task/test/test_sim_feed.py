@@ -1,0 +1,109 @@
+"""Planning-only transfer tests without hardware or a ROS graph."""
+import json
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import Mock
+
+import pytest
+from geometry_msgs.msg import Pose
+from moveit_msgs.msg import AttachedCollisionObject
+from pbl_task import gripper, pick_demo as pd, real_vertical as rv, sim_feed
+
+
+def test_restore_dec19_snapshot():
+    entries = json.loads((Path(__file__).parents[1]/'scenarios/dec19.json').read_text())['placed']
+    assert {int(e['name'].split('#')[1]) for e in entries} == set(range(1, 23))
+    assert {e['name'] for e in entries if e.get('area')} == {'B2#10', 'C1#12', 'B2#15', 'C1#18', 'C2#22'}
+    for e in entries:
+        assert sim_feed.supply(e, .6, .1).height == pytest.approx(e['height'])
+
+
+def test_replay_corrects_only_confirmed_buffer_labels():
+    source = Path(__file__).parents[1]/'scenarios/dec19.json'
+    raw = source.read_bytes()
+    expected = json.loads(raw)
+    assert sim_feed.replay_snapshot(source, 'resume', 'recorded') == expected
+    assert sim_feed.replay_snapshot(source, 'full', 'auto') == expected
+    for e in expected['placed']:
+        if e['name'] in ('C1#18', 'C2#22'):
+            assert e['label'] == 'H'
+            e['label'] = 'N'
+    for mode in ('resume', 'baseline'):
+        assert sim_feed.replay_snapshot(source, mode, 'auto') == expected
+        assert sim_feed.replay_snapshot(source, mode, 'corrected') == expected
+    assert source.read_bytes() == raw
+
+
+def test_reject_correction_outside_buffer(tmp_path):
+    source = tmp_path/'dec19.json'
+    source.write_text(json.dumps({'placed': [{'name': 'C1#18', 'label': 'H'}]}))
+    (tmp_path/'dec19_labels.json').write_text('{"C1#18": "N"}')
+    with pytest.raises(ValueError, match='C1#18'):
+        sim_feed.replay_snapshot(source, 'resume', 'auto')
+
+
+def test_sim_never_sends_controller_or_execution_goals():
+    node = sim_feed.SimFeed.__new__(sim_feed.SimFeed)
+    node.move, node.execute, node.hand = Mock(), Mock(), Mock()
+    for client in (node.move, node.hand):
+        with pytest.raises(RuntimeError):
+            node.run_action(client, NS(planning_options=NS(plan_only=False)), 1., 'test')
+        client.send_goal_async.assert_not_called()
+    node.execute.send_goal_async.assert_not_called()
+
+
+def test_payload_request_leaves_arm_joint_list_unchanged():
+    node = rv.RealVertical.__new__(rv.RealVertical)
+    node.slow = .08
+    node.cartesian = Mock()
+    node.wait = Mock(return_value=NS(error_code=NS(val=pd.SUCCESS), fraction=.41))
+    joints = list(pd.ARM_JOINTS)
+    body = AttachedCollisionObject(link_name=pd.TCP)
+    with pytest.raises(pd.PathRejected, match='41%'):
+        node.plan_straight(Pose(), True, 'carry', start=[0.]*6, payload=(body, .5))
+    state = node.cartesian.call_async.call_args.args[0].start_state
+    assert state.is_diff and state.attached_collision_objects == [body]
+    assert list(state.joint_state.name) == joints + [gripper.JOINT]
+    assert list(state.joint_state.position) == [0.]*6 + [.5]
+    assert pd.ARM_JOINTS == joints and len(joints) == 6
+
+
+def test_vertical_rejected_then_inward_rise_and_full_descent():
+    node = rv.RealVertical.__new__(rv.RealVertical)
+    node.mode, node.carry_speed = 'load', .08
+    node.status = Mock()
+    node.carry_height = Mock(return_value=.388)
+    node.solve_ik, node.seed_towards = Mock(return_value=[1.]*6), Mock()
+    node.check_arm_path = Mock()
+    node.execute_straight = Mock()
+    trajectory = NS(joint_names=pd.ARM_JOINTS, points=[NS(positions=[1.]*6)])
+    solution = NS(joint_trajectory=trajectory)
+    node.plan_straight = Mock(side_effect=[pd.PathRejected('41%'), pd.PathRejected('41%'),
+                                           solution, solution])
+    payload = (AttachedCollisionObject(), .45)
+    here = pd.tool_pose(.753, .068, .16, 0.)
+    preview = (here, [0.]*6, payload)
+    target = NS(x=.382, y=.337, base=.025, closing='y')
+    grasp = NS(tcp_z=.0202)
+    path, release, above = node.transfer_plan(grasp, target, preview=preview)
+    assert path is solution
+    vertical, _, diagonal, descent = node.plan_straight.call_args_list
+    assert vertical.kwargs['via'][0].position.x == .753
+    via = diagonal.kwargs['via'][0]
+    assert via.position.x < .68 and via.position.y < .068
+    assert via.position.z == above.position.z == .388
+    assert via.orientation == here.orientation
+    assert descent.args[0] == release
+    assert descent.kwargs['start'] == [1.]*6
+    assert all(c.args[1] and c.kwargs['payload'] is payload for c in node.plan_straight.call_args_list)
+    node.execute_straight.assert_not_called()
+    node.plan_straight.side_effect = pd.Failure('service timeout')
+    with pytest.raises(pd.Failure, match='service timeout'):
+        node.transfer_plan(grasp, target, preview=preview)
+    assert node.plan_straight.call_count == 5
+
+
+def test_no_diagonal_when_already_high_or_too_near_base():
+    near = pd.tool_pose(.25, 0., .21, 0.)
+    assert len(list(rv.carry_routes(near, .41))) == 1
+    assert list(rv.carry_routes(near, .21))[0][1] == []

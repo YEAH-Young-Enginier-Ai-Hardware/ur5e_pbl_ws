@@ -111,7 +111,7 @@ def main():
     node = RealScene(args.scene, args.gripper_placeholder, args.cell_layout, args.table_z)
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
         pass
     finally:
         node.destroy_node()

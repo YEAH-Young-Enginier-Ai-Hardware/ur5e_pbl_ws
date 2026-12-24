@@ -434,8 +434,9 @@ class Viewer:
         self.list.bind('<Button-5>', lambda e: self.list.yview_scroll(1, 'units'))
         self.list.bind('<Button-1>', self.focus_item)
         self.list.bind('<Configure>', self.scroll_to_selection)
-        self.canvas = tk.Canvas(body, highlightthickness=0, bg='#111E30')
-        self.canvas.pack(fill='both', expand=True)
+        # The operator can dock this same interactive reconstruction in the cell view.
+        self.canvas = tk.Canvas(root, highlightthickness=0, bg='#111E30')
+        self.canvas.pack(in_=body, fill='both', expand=True)
         self.canvas.bind('<Configure>', lambda e: self.draw())
         self.canvas.bind('<Button-1>', self.press)
         self.canvas.bind('<B1-Motion>', self.drag)
@@ -918,6 +919,19 @@ class Viewer:
             if np.any(ids == view.cloud_id):
                 legend.append((legend[-1][0]+65, '● '+view.label.removeprefix('정면 '),
                                f'#{VIEW_RGB[view.cloud_id]:06X}'))
+        if w < 690:
+            # Fit the view key in the narrow cell pane, including extra wrist views.
+            x, y = 9, 14
+            for _, txt, col in legend if np.any(ids) else legend[:1]:
+                item = c.create_text(x, y, anchor='w', text=txt, fill=col, font=('Noto Sans CJK KR', 9))
+                if c.bbox(item)[2] > w-6:
+                    x, y = 9, y+18
+                    c.coords(item, x, y)
+                x = c.bbox(item)[2]+9
+            source = '근접 비교' if self.mode == CLOSE else '작업 스캔' if self.mode == TASK else '비교 촬영'
+            c.create_text(10, h-14, anchor='w', text=f'{source}  ·  {len(ids):,}점', fill=DIM)
+            c.create_text(w-10, h-14, anchor='e', text='드래그 회전 · 휠 확대', fill=DIM)
+            return
         for x, txt, col in legend if np.any(ids) else legend[:1]:
             c.create_text(x, 21, anchor='w', text=txt, fill=col, font=('Noto Sans CJK KR', 10))
         c.create_text(w-16, 21, anchor='e', text=f'{len(ids):,} 점    /    격자 50 mm', fill=DIM)

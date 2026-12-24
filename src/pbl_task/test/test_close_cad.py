@@ -167,6 +167,7 @@ def b3_retry_node(errors, *, stale=False, iou=.93):
     n.mode, n.detector, n.inspection_pose, n.view_hold = 'load', False, 'front90', .8
     n.status, n.check_feedback, n.arm = Mock(), Mock(), Mock(return_value=[0.]*6)
     n.check_closed_grasp, n.deliver = Mock(), Mock()
+    n.preview_delivery = Mock()
     n.destination_for, n.label_for = Mock(return_value='pallet'), Mock(return_value=None)
     n.plan_grasp.side_effect = lambda obj, objects: (NS(obj=obj), '')
     wrist = Mock(active=True)
@@ -214,6 +215,7 @@ def test_b3_missing_burst_then_missing_pair_recovers_at_rest_and_picks_once():
     assert wrist.start.call_args.args[0].nanoseconds == 13_000_000_000
     n.front_yolo.decide_top.assert_called_once()
     n.check_closed_grasp.assert_called_once()
+    n.preview_delivery.assert_called_once()
     n.pick.assert_called_once()
     grasp = n.pick.call_args.args[0]
     assert grasp.obj.pose.position.x == pytest.approx(.601)

@@ -12,6 +12,7 @@ from pbl_perception.debug_view import draw_yolo
 
 from .front_yolo import FRONT, WRIST, PreviewFrame
 from .live_camera import LiveCamera
+from .pallet_stl import LABELS, label_key
 
 STALE_SECONDS = 2.
 RESULT_SECONDS = 3.
@@ -51,7 +52,8 @@ class YoloView:
         self.frames, self.photos, self.last_received = {}, {}, {}
         self.live_error = ''
         self.large = False
-        self.card = tk.Frame(viewer.body, bg=PANEL)
+        self.cell_slot = None
+        self.card = tk.Frame(viewer.body.master, bg=PANEL)
         bar = tk.Frame(self.card, bg=PANEL)
         bar.pack(fill='x', padx=9, pady=5)
         self.tabs = {}
@@ -110,7 +112,7 @@ class YoloView:
         self.draw()
 
     def resize(self, event=None):
-        if not self.large:
+        if not self.large and self.cell_slot is None:
             # Leave room for the candidate list at the minimum panel height.
             height = event.height if event else self.viewer.body.winfo_height()
             desired = 418 if self.selected == BOTH else 207
@@ -119,18 +121,29 @@ class YoloView:
     def compact(self):
         self.card.place_forget()
         self.large = False
-        self.resize()
-        self.card.pack(in_=self.viewer.count.master, before=self.viewer.count, fill='x', pady=(0, 10))
+        if self.cell_slot is None:
+            self.resize()
+            self.card.pack(in_=self.viewer.count.master, before=self.viewer.count, fill='x', pady=(0, 10))
+        else:
+            self.card.pack(in_=self.cell_slot, fill='both', expand=True)
+        self.card.lift()
         self.toggle.configure(text='확대')
+
+    def dock(self, slot=None):
+        """Move the card without restarting subscriptions or consuming another YOLO frame."""
+        self.card.pack_forget()
+        self.cell_slot = slot
+        self.compact()
 
     def toggle_size(self):
         if self.large:
             self.compact()
         else:
             self.card.pack_forget()
-            self.card.place(in_=self.viewer.canvas, relwidth=1, relheight=1)
+            target = self.cell_slot.master if self.cell_slot is not None else self.viewer.canvas
+            self.card.place(in_=target, relwidth=1, relheight=1)
             self.card.lift()
-            self.toggle.configure(text='3D 보기')
+            self.toggle.configure(text='축소' if self.cell_slot is not None else '3D 보기')
             self.large = True
 
     def clear(self):
@@ -203,8 +216,9 @@ class YoloView:
             self.detail.configure(text='카메라 영상 대기 중')
             return
         if frame.result:
-            confirmed = frame.result != '?'
-            self.result.configure(text=f'{frame.result} 확정' if confirmed else '미확인', fg=OK if confirmed else AMBER)
+            key = label_key(frame.result)
+            name, colour = LABELS[key]
+            self.result.configure(text=f'{key} {name}', fg=colour)
             detail = '판정 영상  ·  ' + frame.status if frame.colour is not None else frame.status
         else:
             self.result.configure(text=frame.status or '촬영 중', fg=CYAN)

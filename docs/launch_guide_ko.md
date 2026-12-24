@@ -1,6 +1,6 @@
 # UR5e 프로젝트 런치 파일 안내
 
-프로젝트가 직접 제공하는 런치 파일은 6개다. 외부 UR·DH 드라이버 런치는 실물 통합 런치에서 불러온다. 전체 명령은 [실물 실행 순서](real_commands_ko.md)를 참고한다.
+프로젝트가 직접 제공하는 런치 파일은 7개다. 외부 UR·DH 드라이버 런치는 실물 통합 런치에서 불러온다. 전체 명령은 [실물 실행 순서](real_commands_ko.md)를 참고한다.
 
 ## 어떤 파일을 실행할까?
 
@@ -12,6 +12,58 @@
 | pbl_task · [real_pick.launch.py](../src/pbl_task/launch/real_pick.launch.py) | 별도 실물 접근·파지 시험 | 기본 모드가 approach이며 실제 이동할 수 있다. 정지 점검이나 전체 적재용으로 실행하지 않는다. |
 | ur5e_ag95_moveit_config · [sim.launch.py](../src/ur5e_ag95_moveit_config/launch/sim.launch.py) | MuJoCo, MoveIt, RViz, 가상 RGB-D | 기본값은 인식 꺼짐. 작업 데모는 별도다. |
 | pbl_task · [sim_pick.launch.py](../src/pbl_task/launch/sim_pick.launch.py) | sim.launch.py와 인식, pick_demo를 함께 실행 | 기본 18개 연습 세트다. 실물 22개 패널과 동작이 다르다. |
+| pbl_task · [sim_feed.launch.py](../src/pbl_task/launch/sim_feed.launch.py) | 실물 URDF, MoveIt, RViz로 22개 작업 재현 | 단독 실행한다. 실물 런치가 필요 없다. |
+
+## 실물 모델로 가상 적재
+
+팀 PC에서 다음과 같이 실행한다. 처음 빌드할 때는 `colcon build --packages-up-to pbl_task`로 의존 패키지도 준비한다.
+
+```bash
+cd ~/ur5e_pbl_ws
+source /opt/ros/humble/setup.bash
+source ~/realsense_ws/install/local_setup.bash
+source install/local_setup.bash
+ros2 launch pbl_task sim_feed.launch.py mode:=resume
+```
+
+| 모드 | 시작 상태와 동작 |
+|---|---|
+| `resume` 기본값 | [12월 19일 저장본](../src/pbl_task/scenarios/dec19.json)의 팔레트 17개와 버퍼 5개를 복원한다. 마지막 관절각은 저장되지 않아 수직 스캔 자세에서 시작한다. B2#10 근접 재촬영 성공을 가정하고 필요하면 자동 재배치한 뒤 버퍼 이송을 계속한다. |
+| `baseline` | 같은 저장본과 파지 전 운반 경로 검증을 사용한다. 기존 팔레트 물체를 옮기지 않고 버퍼 이송만 시도한다. |
+| `reach` | 16시 55분의 C2 운반 실패를 재구성한다. 팔레트 7개와 F 버퍼의 H3#1을 두고, C2를 (753, 68) mm에서 (382, 337) mm로 운반한다. H3 초기 버퍼 위치와 C2 높이는 당시 로그에 맞춘 근삿값이다. 이 한 건을 처리한 뒤 종료한다. |
+| `full` | 빈 팔레트에서 기록된 22개를 번호순으로 4·4·4·4·4·2개씩 공급한다. 각 묶음의 공급 좌표와 초기 각도는 가상으로 정한다. 실제 적재 순서는 현재 선택 로직이 결정하므로 저장본과 다를 수 있다. |
+
+RViz에서 주황색은 중량물(H), 청록색은 일반(N), 분홍색은 취급주의(F)를 뜻한다. 물체는 MoveIt 충돌 형상으로 표시하므로 세운 육각기둥은 외접 원기둥으로 보인다. 표시 속도는 기본 8배다. `rate:=1`은 계획 시간에 맞춰 재생한다. 결과는 화면에 유지되며 RViz 창을 닫거나 Ctrl+C로 종료한다. 화면 없이 경로를 모두 계산하고 각 궤적의 끝 자세만 반영하려면 다음과 같이 실행한다.
+
+```bash
+ros2 launch pbl_task sim_feed.launch.py mode:=baseline rviz:=false rate:=0
+ros2 launch pbl_task sim_feed.launch.py mode:=resume rviz:=false rate:=0
+```
+
+실물용 보정 URDF, B_A 팁, `vertical_x340` 작업대와 실물 패널의 배치·파지·운반 코드를 사용한다. 상층은 단일 받침 중앙 정렬 60% 모드다. 스캔과 정면 검사 이동은 MoveIt으로 계획한다. 영상, 깊이, YOLO 투표와 AG95 접촉 신호는 가상 입력으로 대체한다. 실제 미끄러짐, 카메라 장애, 제어기 지연은 재현하지 않는다.
+
+런치는 별도 로컬 ROS 도메인을 사용한다. 관절 궤적은 가상 관절 상태로 발행한다. UR·AG95 드라이버와 인식 노드를 띄우지 않아 컨트롤러, Octomap 센서, `/recognize_objects` 미설정 메시지가 나올 수 있다. 실행마다 새 임시 폴더에 `pallet.json`을 만들고 경로를 로그에 표시한다. 실물 기록은 갱신하지 않는다. 마지막 `[SIM] 결과`에서 공급 수, 팔레트 수와 남은 버퍼 번호를 확인한다.
+
+**12월 19일 저장본 비교**
+
+`labels:=auto`가 기본값이다. `resume`과 `baseline`에서는 [현장에서 확인한 두 라벨](../src/pbl_task/scenarios/dec19_labels.json)을 적용해 C1#18과 C2#22를 H에서 N으로 바꾼다. 위치와 자세는 그대로 유지한다. 이때 총수는 H 6개, N 12개, F 4개다. `full`과 `reach`에서는 원래 기록을 사용한다. 모드에 관계없이 `labels:=recorded`는 원본을, `labels:=corrected`는 정정본을 선택한다.
+
+두 모드 모두 새 상층 물체를 단일 받침 중앙에 놓고, 중심과 X·Y 각 방향으로 3 mm씩 이동한 네 위치에서 지지율 60% 이상을 요구한다. 기존 열이 추가 하중을 받을 때는 기존 지지 조건도 적용한다.
+
+| 라벨 | MoveIt 재생 | 팔레트 | 1층 H | 남은 버퍼 |
+|---|---|---|---|---|
+| 정정 | `baseline` | 20/22 | 6/6 | B2#10(F), B2#15(F) |
+| 정정 | `resume` | 22/22 | 6/6 | 없음 |
+| 원본 | `baseline` | 19/22 | 6/8 | B2#10(F), C1#18(H), C2#22(H) |
+| 원본 | `resume` | 22/22 | 8/8 | 없음 |
+
+정정 후 `baseline`은 C2#22를 5층, C1#18을 4층에 올렸다. 이후 두 B2의 운반 경로가 손목 3번 관절의 케이블 허용 범위를 벗어나 이송이 보류됐다.
+
+`resume`은 이 두 줄 배치에서 버퍼의 H·N이 합계 두 개이고 N과 F가 함께 남으면, 기존 순서와 재배치 후보의 남은 버퍼 운반 경로를 MoveIt으로 비교한다. 기존 순서로 모두 옮길 수 있거나 재배치 후에도 남은 경로를 확보하지 못하면 기존 배치에서 버퍼 이송을 시도한다. 원본의 H 두 개가 모두 1층에 들어가지 않는 경우에도 기존 재배치 기능을 유지한다.
+
+정정본 재생에서는 빈 공급대 네 자리를 임시로 사용해 C4#11과 B2#20을 B4#6 위로 옮겼다. 비운 1층에 C2#22와 C1#18을 놓고 주변 열을 복구했다. 재배치 12회에는 두 N 이송도 포함된다. 각 이동 직전에 파지와 운반 경로를 검증하고 마지막으로 F 세 개를 옮겼다. 상층 14개의 최소 중앙 지지율은 83.6%였다.
+
+이 재배치는 가상 물체의 위치와 높이를 알고 있는 `resume`에서만 실행한다. 실물 패널과 임의의 가상 공급을 사용하는 `full`은 이 동작을 실행하지 않는다.
 
 ## 실물 22개 작업
 

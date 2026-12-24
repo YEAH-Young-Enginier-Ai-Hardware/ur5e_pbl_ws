@@ -375,14 +375,20 @@ class RealFeed(RealVertical):
             self._previous_closing = None
         if not other:
             raise Failure(f'{obj.code} 다른 파지 방향 불가 · {reason} · 공급 위치에 반환됨')
-        if not self.has_destination(other, '?') or not self.front_ready():
-            raise Failure('재파지 전 적재 위치 또는 정면 영상 확인 실패 · 공급 위치에 반환됨')
-        self.inspection_plan(other)
-        self.check_closed_grasp(other)
-        self.status(f'{obj.code} 재파지 1회 · 닫힘 방향 {math.degrees(grasp.yaw):+.1f}° → '
-                    f'{math.degrees(other.yaw):+.1f}°')
+
+        def prepare(candidate):
+            if not self.has_destination(candidate, '?'):
+                raise real_vertical.NoSlotBeforePick('재파지 전 적재 위치 없음 · 공급 위치에 반환됨')
+            if not self.front_ready():
+                raise Failure('재파지 전 정면 영상 확인 실패 · 공급 위치에 반환됨')
+            self.inspection_plan(candidate)
+            self.check_closed_grasp(candidate)
+            self.preview_delivery(candidate)
+            self.status(f'{obj.code} 재파지 1회 · 닫힘 방향 {math.degrees(grasp.yaw):+.1f}° → '
+                        f'{math.degrees(candidate.yaw):+.1f}°')
+
         self.inspection_file = None
-        self.pick(other)
+        other = self.pick_with_fallback(other, prepare)
         self._regrip_inspection = other
         try:
             result = self.inspect_held(other)
@@ -648,6 +654,13 @@ class RealFeed(RealVertical):
                                         lambda area: self.spot(grasp, area, label), LABEL_TARGETS['H'])
         return super().destination_option(grasp, label)
 
+    def delivery_labels(self, grasp):
+        if self.buffer_source:
+            return (self.buffer_source['label'],)
+        top = self.top_decision() if self.front_yolo else '?'
+        # A front-only sticker cannot be read until the part has been lifted.
+        return ('?', 'H', 'N', 'F') if top is None else (top,)
+
     def finish_buffers(self, progress):
         """Operator-requested buffer retries start with a fresh survey of the supply area."""
         if not self.enabled or self.moving_cycle or not self.series_active:
@@ -792,7 +805,7 @@ class RealFeed(RealVertical):
                 rule = 'N 받침 확보 · N 상층 우선 · 1층 허용'
             fragile = 'F 적재 허용' if series_packing.fragile_ready(self.pallet) else 'F 버퍼 보관만 허용'
             progress(f"팔레트 1층 H {heavy}/{LABEL_TARGETS['H']} · N {series_packing.normal_on_pallet(self.pallet)}"
-                     f"/{LABEL_TARGETS['N']} · {rule} · {fragile}")
+                     f"/{LABEL_TARGETS['N']} · {rule} · {fragile} · 상층 균등 적재")
         self.check_drivers()
         self.check_layout()
         self.pause(.3)
@@ -809,6 +822,7 @@ class RealFeed(RealVertical):
         objects = [*objects, *getattr(self, 'multiview_context', ())]
         done = 0
         deferred = []
+        blocked = []
         rescan = False
         self.use_buffers = True
         try:
@@ -821,7 +835,8 @@ class RealFeed(RealVertical):
                         objects, origin = self.with_identities(self.capture_at_rest(), known)
                     self.relax(objects)
                     self.sync_supply(objects)
-                    grasp = self.select_part(objects, deferred=deferred) if deferred else self.select_part(objects)
+                    skip = deferred + blocked
+                    grasp = self.select_part(objects, deferred=skip) if skip else self.select_part(objects)
                 rescan = True
                 if grasp is None:
                     # A completed transfer frees a slot. No new supply or
@@ -830,6 +845,7 @@ class RealFeed(RealVertical):
                             self, LABEL_TARGETS['H'], progress, final=True):
                         self.require_empty()
                         deferred.clear()
+                        blocked.clear()
                         progress(f'버퍼 이송 후 잔여 {count-done}개 수직 재촬영 · 추가 공급 금지')
                         continue
                     progress(f'연속 적재 · 남은 파지 후보 없음 · {done}/{count}개 처리')
@@ -840,11 +856,14 @@ class RealFeed(RealVertical):
                 try:
                     try:
                         self.cycle(objects, grasp)
-                    except real_vertical.NoSlotBeforePick as error:
-                        # Only a destination veto, before any grip, permits this return.
+                    except (real_vertical.NoSlotBeforePick, real_vertical.NoDescentBeforePick) as error:
                         self.require_empty()
                         p = grasp.obj.pose.position
-                        deferred.append((p.x, p.y))
+                        if isinstance(error, real_vertical.NoDescentBeforePick):
+                            blocked.append((p.x, p.y))
+                            self.report_placement(grasp, None)
+                        else:
+                            deferred.append((p.x, p.y))
                         progress(f'{error} · 파지 생략 · 빈 그리퍼로 수직 복귀')
                         skipped = True
                     self.go_to_scan()
@@ -858,6 +877,9 @@ class RealFeed(RealVertical):
                 if skipped:
                     continue
                 done += 1
+                if blocked:
+                    blocked.clear()
+                    progress('공급 배치 변경 · 하강 보류 물체 다시 확인')
                 # The picked part has left the supply: retire its identity.
                 index = origin.get(id(objects[self.source_index]))
                 if index is not None:
@@ -922,6 +944,7 @@ class RealFeed(RealVertical):
                 # supply obstacles in MoveIt and do not enter grasp selection.
                 return False
             self.require_scan()
+            known = [deepcopy(o) for o in objects if o.code in CATALOG and getattr(o, 'shape', '') != RESIDUAL_BOX]
             objects = [*objects, *getattr(self, 'multiview_context', ())]
             self.wait_for_front()
             self.require_scan()
@@ -946,7 +969,31 @@ class RealFeed(RealVertical):
         previous = len(self.saved)
         self.moving_cycle = True
         try:
-            self.cycle(objects, grasp)
+            blocked = []
+            while True:
+                try:
+                    self.cycle(objects, grasp)
+                    break
+                except real_vertical.NoDescentBeforePick as error:
+                    self.require_empty()
+                    self.report_placement(grasp, None)
+                    self.status(f'{error} · 수직 복귀 후 다른 물체 검토')
+                    p = grasp.obj.pose.position
+                    blocked.append((p.x, p.y))
+                    self.go_to_scan()
+                    self.pause(.3)
+                    self.require_scan()
+                    objects = self.capture_at_rest()
+                    if multiview:
+                        objects, _ = self.with_identities(objects, known)
+                    self.prelabels = []
+                    if self.detector:
+                        self.read_staging_labels(objects)
+                    self.relax(objects)
+                    self.sync_supply(objects)
+                    grasp = self.select_part(objects, deferred=blocked)
+                    if grasp is None:
+                        return False
             self.go_to_scan()
         finally:
             self.moving_cycle = False

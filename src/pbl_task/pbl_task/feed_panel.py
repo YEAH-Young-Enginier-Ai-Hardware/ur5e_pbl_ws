@@ -3,6 +3,7 @@ from collections import Counter, deque
 from contextlib import contextmanager
 from dataclasses import asdict
 import math
+import logging
 from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
@@ -162,7 +163,7 @@ def obstacle_label(index, obj):
     return label
 
 
-def finger_blockers(node, obj, indexed, *, minimum_tcp_z=-math.inf):
+def finger_blockers(node, obj, indexed, *, minimum_tcp_z=-math.inf, hits=None):
     blockers = []
     for index, other in indexed:
         if other is obj:
@@ -170,6 +171,8 @@ def finger_blockers(node, obj, indexed, *, minimum_tcp_z=-math.inf):
         free, total, _, _ = node.finger_directions(obj, [obj, other], minimum_tcp_z=minimum_tcp_z)
         if len(free) == total:
             continue
+        if hits is not None:
+            hits.append((index, other))
         label = f'{obstacle_label(index, other)} {total-len(free)}/{total}방향'
         if not other.code and other.shape != RESIDUAL_BOX and other.reason in FRAGMENT_REASONS:
             a, b = obj.pose.position, other.pose.position
@@ -202,15 +205,18 @@ def report_grasp_skip(node, obj, reason, objects, report):
     target = f'{index:02} {obj.code}'
     report('log', f'{target} 파지 보류 · {message}')
     indexed = real_vertical.collision_supply(objects, node.closed_world)
+    hits = []
     if reason == pick_demo.FINGER_COLLISION_REASON:
-        blockers = finger_blockers(node, obj, indexed, minimum_tcp_z=node.grasp_minimum_z(obj))
+        blockers = finger_blockers(node, obj, indexed, minimum_tcp_z=node.grasp_minimum_z(obj), hits=hits)
     elif reason == real_vertical.LIFT_COLLISION_REASON:
-        blockers = [obstacle_label(i, other) for i, other in indexed
-                    if real_vertical.lift_blocked(obj, [other])]
+        hits = [(i, other) for i, other in indexed if real_vertical.lift_blocked(obj, [other])]
+        blockers = [obstacle_label(i, other) for i, other in hits]
     else:
         return
     if blockers:
         report('log', f'{target} · 간섭 원인 · ' + ' / '.join(blockers))
+        if hasattr(node, 'report_blockers'):
+            node.report_blockers(hits)
 
 
 def report_clearance(node, objects, report):
@@ -231,15 +237,18 @@ def report_clearance(node, objects, report):
         if not obj.accepted or obj.code not in CATALOG:
             continue
         prefix = f'{i:02} {obj.code} · '
-        blocked = [f'{j+1:02}' for j, other in indexed if real_vertical.lift_blocked(obj, [other])]
+        hits = [(j, other) for j, other in indexed if real_vertical.lift_blocked(obj, [other])]
+        blocked = [f'{j+1:02}' for j, _ in hits]
         if blocked:
             report('log', prefix+'파지 보류 · 상승 시 충돌 영역과 겹침 ['+', '.join(blocked)+']')
         angles, total, _, _ = node.finger_directions(obj, planned)
         report('log', prefix+f'손가락 간섭 없는 방향 {len(angles)}/{total} · 경로 미검증')
         if not angles:
-            blockers = finger_blockers(node, obj, indexed)
+            blockers = finger_blockers(node, obj, indexed, hits=hits)
             if blockers:
                 report('log', prefix+'간섭 원인 · ' + ' / '.join(blockers))
+        if hits and hasattr(node, 'report_blockers'):
+            node.report_blockers(hits)
         if not closed and len(comparison) < len(objects) and (blocked or len(angles) < total):
             clear = len(node.finger_directions(obj, comparison)[0])
             lift = real_vertical.lift_blocked(obj, comparison)
@@ -477,12 +486,87 @@ def operate(node, commands, report):
     return False
 
 
-def worker(speed, inspection, commands, events):
+def worker(speed, inspection, commands, events, poses=None):
+    from .cell_view import body_shape, route_points
+
     def report(kind, text):
         events.put((kind, text))
 
     class PanelFeed(RealFeed):
         SERIES_PANEL = True
+        next_pose = 0.
+
+        def on_joints(self, msg):
+            super().on_joints(msg)
+            now = time.monotonic()
+            if poses is not None and now >= self.next_pose and now - getattr(self, 'last_arm', -math.inf) < .1:
+                self.next_pose = now + .095
+                gap = self.opening if now - getattr(self, 'last_gap', -math.inf) < .5 else None
+                q = tuple(self.joints.get(j, math.nan) for j in pick_demo.ARM_JOINTS)
+                if all(map(math.isfinite, q)):
+                    poses.append((self.last_arm, q, gap if gap is not None and math.isfinite(gap) else None))
+
+        def report_blockers(self, hits):
+            try:
+                report('blockers', [body_shape(real_vertical.supply_object(i, obj)) for i, obj in hits])
+            except Exception:
+                logging.exception('Cell display obstacle unavailable')
+
+        def apply_objects(self, objects, attached=()):
+            super().apply_objects(objects, attached)
+            for attachment in attached:
+                body = attachment.object
+                if body.id == real_vertical.HELD:
+                    try:
+                        report('cell', dict(held=None if body.operation == body.REMOVE else body_shape(body)))
+                    except Exception:
+                        logging.exception('Cell display attachment unavailable')
+
+        def report_target(self, grasp, buffer_id=None):
+            p = grasp.obj.pose.position
+            report('cell', dict(target=dict(sid=buffer_id, x=p.x, y=p.y, z=grasp.tcp_z), rejected=None,
+                                status=f'{grasp.obj.code} · 파지 대상'))
+
+        def plan_pick_descent(self, grasp, start, open_angle, stage):
+            try:
+                path = super().plan_pick_descent(grasp, start, open_angle, stage)
+            except real_vertical.DescentRejected:
+                p = grasp.obj.pose.position
+                report('cell', dict(rejected=[p.x, p.y, grasp.tcp_z, pick_demo.APPROACH],
+                                    status=f'{grasp.obj.code} · {stage} 보류', route=[], approach=[], forecast=[]))
+                raise
+            try:
+                report('cell', dict(approach=route_points(path.joint_trajectory, pick_demo.ARM_JOINTS)))
+            except Exception:
+                logging.exception('Cell display approach unavailable')
+            return path
+
+        def report_transfer_path(self, carry, descent, *, preview):
+            try:
+                segments = [route_points(t.joint_trajectory, pick_demo.ARM_JOINTS) for t in (carry, descent)]
+                if preview:
+                    self._forecast.append(segments)
+                else:
+                    # The measured, held-object plan supersedes all label branches.
+                    report('cell', dict(forecast=[segments], approach=[], route=[]))
+            except Exception:
+                logging.exception('Cell display transfer unavailable')
+
+        def preview_delivery(self, grasp):
+            self._forecast = []
+            report('cell', dict(approach=[], forecast=[], route=[], rejected=None,
+                                status=f'{grasp.obj.code} · 예상 운반 경로 계산 중'))
+            try:
+                result = super().preview_delivery(grasp)
+            except real_vertical.NoSlotBeforePick as error:
+                # A failed transport preview does not establish a collision pair.
+                self.get_logger().warning(str(error))
+                report('cell', dict(status=f'{grasp.obj.code} · 파지 전 운반 검증 보류', route=[]))
+                raise
+            # Publish only after every required destination passed. Never connect
+            # separate label branches or substitute an unplanned straight line.
+            report('cell', dict(forecast=self._forecast))
+            return result
 
         def __init__(self):
             super().__init__()
@@ -523,7 +607,8 @@ def worker(speed, inspection, commands, events):
 
         def report_board(self, entries):
             # No ROS handles or live packing lists cross into the Tk thread.
-            report('pallet', (self.pallet_area, self.pallet.top, tuple(entries)))
+            report('pallet', (self.pallet_area, self.pallet.top, tuple(entries),
+                              dict(self.areas), self.buffers.top))
 
         def save_pallet(self, entries):
             super().save_pallet(entries)
@@ -551,18 +636,26 @@ def worker(speed, inspection, commands, events):
                 report_clearance(self, objects, report)
             grasp = super().select_part(objects, preview=preview, deferred=deferred)
             if grasp:
+                self.report_target(grasp)
                 report('log', f'선택한 물체  {grasp.obj.code}')
                 if grasp.obj.shape == 'hex' or side_box.transverse_hex(grasp.obj.code, grasp.obj.shape):
                     report('log', '스캔 계획 · ' + ba_tip.hex_grasp_summary(grasp))
             return grasp
 
         def pick(self, grasp, *, buffer_id=None):
+            self.report_target(grasp, buffer_id)
             if grasp.obj.shape == 'hex' or side_box.transverse_hex(grasp.obj.code, grasp.obj.shape):
                 report('log', '최종 계획 · ' + ba_tip.hex_grasp_summary(grasp))
             return super().pick(grasp, buffer_id=buffer_id)
 
         def run_action(self, client, goal, timeout, what):
             report('log', what)
+            if client is self.execute or client is self.arm_direct:
+                try:
+                    trajectory = getattr(goal.trajectory, 'joint_trajectory', goal.trajectory)
+                    report('cell', dict(route=route_points(trajectory, pick_demo.ARM_JOINTS), status=what))
+                except Exception:
+                    logging.exception('Cell display trajectory unavailable')
             return super().run_action(client, goal, timeout, what)
 
     # real_vertical.main owns the shared task lock and handles shutdown.
@@ -591,12 +684,14 @@ class Panel:
 
         from pbl_perception.cad_viewer import BAD, CYAN, DIM, INK, NAVY, PANEL, Viewer, label
         from .pallet_stl import PalletView
+        from .cell_view import CellView
         from .yolo_view import YoloView
 
         self.root = root
         self.viewer = Viewer(root, SimpleNamespace(snapshot=None, preview=preview), operator=True)
         self.camera = YoloView(self.viewer)
         self.pallet = PalletView(self.viewer, self.camera)
+        self.cell = CellView(self.viewer, self.pallet, self.camera)
         self.viewer.on_change = self.update_buttons
         root.protocol('WM_DELETE_WINDOW', self.close)
         frame = tk.Frame(self.viewer.sidebar, bg=PANEL)
@@ -605,6 +700,7 @@ class Panel:
         self.inspection = tk.StringVar(value='yolo')
         self.state = tk.StringVar(value='연결 전 · 실물 작업 대기')
         self.events = Queue()
+        self.poses = deque(maxlen=1)
         self.commands = Queue()
         self.thread = None
         self.ready = self.closing = self.can_load = self.upright = self.near = False
@@ -762,7 +858,9 @@ class Panel:
             return
         self.commands = Queue()
         self.state.set('로봇과 팔레트 상태 확인 중')
-        self.thread = Thread(target=worker, args=(self.speed.get(), self.inspection.get(), self.commands, self.events))
+        self.poses.clear()
+        self.thread = Thread(target=worker, args=(self.speed.get(), self.inspection.get(), self.commands,
+                                                  self.events, self.poses))
         self.update_buttons()
         self.thread.start()
 
@@ -828,7 +926,7 @@ class Panel:
 
     def close(self):
         if not self.thread:
-            self.root.destroy()
+            self.cell.shutdown(self.root.destroy)
         elif self.ready:
             self.closing = True
             self.disconnect()
@@ -838,6 +936,12 @@ class Panel:
     def poll(self):
         while not self.events.empty():
             kind, text = self.events.get_nowait()
+            try:
+                self.cell.observe(kind, text)
+            except Exception:
+                logging.exception('Ignored invalid cell display event')
+            if kind in ('cell', 'blockers'):
+                continue
             if kind == 'pallet':
                 self.pallet.set_board(*text)
                 self.batch_hint.configure(text=label_totals(self.pallet.entries))
@@ -869,7 +973,7 @@ class Panel:
                     self.thread.join()
                     self.thread = None
                     if self.closing:
-                        self.root.destroy()
+                        self.cell.shutdown(self.root.destroy)
                         return
                 self.ready = kind != 'done'
                 self.near = kind == 'near'
@@ -887,6 +991,9 @@ class Panel:
             self.log.see('end')
             self.log.configure(state='disabled')
         self.camera.refresh()
+        if self.thread and self.poses and self.cell.visible:
+            self.cell.observe('arm', self.poses.pop())
+        self.cell.flush()
         self.root.after(80, self.poll)
 
 

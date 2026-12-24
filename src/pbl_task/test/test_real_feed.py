@@ -17,6 +17,7 @@ def node():
     n = RealFeed.__new__(RealFeed)
     n.inspection_pose = 'front90'
     n.check_closed_grasp = Mock()
+    n.preview_delivery = Mock()
     n.scan_joints = pd.SCAN_POSES['vertical_x340'].copy()
     n.arm = Mock(return_value=n.scan_joints.copy())
     n.pallet = Pallet(*pd.CELL_LAYOUTS['vertical_x340']['pallet'], top=.025, max_layers=1)
@@ -1882,7 +1883,12 @@ def test_series_direct_and_buffer_placements_above_320_mm():
         n.saved.append({'name': item.name})
     fragile = n.item(g, 'F')
     _, spot = sp.next_buffer(n.pallet, [fragile], sp.HEAVY_COUNT, final=True)
-    assert spot.layer == 14 and spot.base == pytest.approx(n.pallet.max_height)
+    # New supports are preferred to extending the 13-layer column.
+    assert spot.layer == 2 and spot.base == pytest.approx(n.pallet.top + .040)
+    # A high release is still allowed when every shorter column is blocked.
+    skip = [(p.placement.x, p.placement.y, c) for p in n.pallet.placed[-4:] for c in ('x', 'y')]
+    high = n.placement(fragile, skip)
+    assert high.layer == 14 and high.base == pytest.approx(n.pallet.max_height)
     n.buffer_target = spot
     assert n.placement(fragile) == spot
     n.buffer_target = None
@@ -2243,6 +2249,7 @@ def test_buffer_repick_verifies_fresh_depth_and_keeps_the_original_serial_and_la
         assert bt.drain(n, 5, Mock(), final=True) == 1
     n.close_detector.assert_called_once_with(buffer=True)
     n.check_closed_grasp.assert_called_once()
+    n.preview_delivery.assert_called_once()
     n.go_to_scan.assert_called_once()
     assert not n.buffers.placed and not n.moving_cycle and n.buffer_source is n.buffer_target is None
     assert len(n.pallet.placed) == len(n.saved) == 18
@@ -2478,3 +2485,162 @@ def test_buffer_close_threshold_by_recorded_pose(shape, score, ok):
     info = dict(method='top_iou', targeted=True, identity=key, top_iou={key: score})
     index, reason = rv.close_match(part, [part], [{'close': info}], .02, buffer=True)
     assert index == 0 and (not reason) == ok
+
+
+def test_transfer_validation_blocks_before_pick_and_defers_instead_of_gripping():
+    n = node()
+    n.front_yolo, n.top_label = object(), 'H'
+    target = obj('C2')
+    n.status = Mock()
+    n.preview_delivery.side_effect = feed.real_vertical.NoSlotBeforePick('blocked carry')
+    with pytest.raises(feed.real_vertical.NoSlotBeforePick, match='blocked carry'):
+        n.cycle([target], n.plan_grasp(target, [target])[0])
+    n.pick.assert_not_called()
+    n.inspect_held.assert_not_called()
+
+
+def test_transfer_labels_cover_front_only_and_keep_buffer_label():
+    n = node()
+    n.front_yolo = object()
+    n.top_label = None
+    assert set(n.delivery_labels(None)) == {'?', 'H', 'N', 'F'}
+    n.top_label = 'N'
+    assert n.delivery_labels(None) == ('N',)
+    n.buffer_source = {'label': 'F', 'area': 'N'}
+    assert n.delivery_labels(None) == ('F',)
+
+
+@pytest.mark.parametrize('measured', [False, True])
+def test_descent_blocked_before_or_after_approach_rechecks_other_yaw(measured):
+    n = batch_node()
+    target = obj('B4')
+    target.shape, target.grasp_width = 'box', target.width
+    a, b = [pd.Grasp(target, np.radians(yaw), 0., pd.TABLE_Z+.0361, [0.]*5+[j])
+            for yaw, j in [(96.7, -.5), (6.7, 1.07)]]
+    a.alternatives = (b,)
+    n.source_index = 0
+    n.require_empty = Mock()
+    n.pick = RealFeed.pick.__get__(n)
+    n.move_to, n.apply_objects = Mock(), Mock()
+    n.set_gripper = Mock()
+    n.check_gap = Mock(return_value=.095)
+    n.check_arm_path = Mock()
+    n.arm = Mock(return_value=[.01]*6)
+    bad = pd.PathRejected('descend: straight path only 81% feasible')
+    n.plan_straight = Mock(side_effect=([Mock()] if measured else []) + [bad, Mock(), Mock()])
+    # End the test at the execution boundary, with the source still in the scene.
+    n.execute_straight = Mock(side_effect=pd.Failure('execution fault'))
+    prepare = Mock()
+    with pytest.raises(pd.Failure, match='execution fault'):
+        n.pick_with_fallback(a, prepare)
+    assert [c.args[0] for c in prepare.call_args_list] == [a, b]
+    assert n.move_to.call_count == 1 + int(measured)
+    assert n.move_to.call_args.args[0] == b.above_joints
+    assert n.plan_straight.call_args_list[-2].kwargs['start'] == b.above_joints
+    assert n.plan_straight.call_args.kwargs['start'] == [.01]*6
+    assert all(c.args[1] and 'open_angle' in c.kwargs for c in n.plan_straight.call_args_list)
+    n.require_empty.assert_called_once()
+    n.execute_straight.assert_called_once()
+    n.apply_objects.assert_not_called()
+    n.pending.write_text.assert_not_called()
+    assert all(call.args[1] == 'open' for call in n.set_gripper.call_args_list)
+
+
+def test_all_descent_yaws_blocked_then_other_part_first_and_rescan():
+    n = batch_node()
+    first, second = obj('C4'), obj('B1')
+    second.pose.position.y = .12
+    n.multiview = Mock(return_value=[first, second])
+    n.capture_at_rest = Mock(side_effect=[[first, second], [first]])
+    n.require_empty = Mock()
+    calls = []
+
+    def pick(g):
+        calls.append(g.obj.code)
+        if len(calls) < 3:
+            raise feed.real_vertical.DescentRejected('81%')
+
+    def cycle(objects, grasp):
+        n.source_index = objects.index(grasp.obj)
+        grasp.yaw = 0.
+        grasp.alternatives = (NS(obj=grasp.obj, yaw=np.pi),)
+        g = n.pick_with_fallback(grasp, Mock())
+        n.saved.append(dict(name=g.obj.code, label='N', placement=dict(layer=1)))
+
+    n.pick, n.cycle = pick, cycle
+    assert n.feed_batch(2) == 2
+    assert calls == ['C4', 'C4', 'B1', 'C4']
+    assert [e['name'] for e in n.saved] == ['B1', 'C4']
+    assert n.capture_at_rest.call_count == 2
+    n.multiview.assert_called_once()
+
+
+def test_descent_rejection_never_masks_a_feedback_fault():
+    n = batch_node()
+    target = obj('C4')
+    g = NS(obj=target, yaw=0., alternatives=(NS(obj=target, yaw=np.pi),))
+    n.pick.side_effect = feed.real_vertical.DescentRejected('81%')
+    n.require_empty = Mock(side_effect=pd.Failure('feedback stale'))
+    with pytest.raises(pd.Failure, match='feedback stale'):
+        n.pick_with_fallback(g, Mock())
+    n.pick.assert_called_once()
+    n.go_to_scan.assert_not_called()
+
+
+@pytest.mark.parametrize('rejection', [pd.PathRejected, feed.real_vertical.NoSlotBeforePick])
+def test_blocked_descent_skips_infeasible_alternate_preflight(rejection):
+    n = batch_node()
+    target = obj('B4')
+    a, b, c = [NS(obj=target, yaw=y) for y in (1.69, .12, -3.02)]
+    a.alternatives = (b, c)
+    prepare = Mock(side_effect=[None, rejection('blocked alternative'), None])
+    n.require_empty = Mock()
+    n.pick.side_effect = [feed.real_vertical.DescentRejected('81%'), None]
+    assert n.pick_with_fallback(a, prepare) is c
+    assert [call.args[0] for call in n.pick.call_args_list] == [a, c]
+    assert prepare.call_count == 3
+    assert n.require_empty.call_count == 2
+
+
+@pytest.mark.parametrize('buffer_id', [None, 'buffer_N_B2_16'])
+def test_failed_carry_before_first_pick_replans_b2_opposite_yaw(buffer_id):
+    n = batch_node()
+    target = obj('B2')
+    a, b = [NS(obj=target, yaw=np.radians(yaw)) for yaw in (39.5, -140.5)]
+    a.alternatives = (b,)
+    n.require_empty = Mock()
+    tried = []
+
+    def prepare(g):
+        tried.append(g.yaw)
+        assert n._preview_grasp is None and not n._preview_skips
+        if g is a:
+            n._preview_grasp = g
+            n._preview_skips['?', 'pallet'] = [(0.312, 0.328, 'y')]
+            raise feed.real_vertical.NoSlotBeforePick('preview release: 62.7%')
+
+    assert n.pick_with_fallback(a, prepare, buffer_id=buffer_id) is b
+    assert tried == [a.yaw, b.yaw]
+    n.require_empty.assert_called_once()
+    n.pick.assert_called_once_with(b, **({'buffer_id': buffer_id} if buffer_id else {}))
+
+
+def test_preflight_keeps_all_failed_yaws_empty_and_does_not_retry_faults():
+    n = batch_node()
+    target = obj('B2')
+    a = NS(obj=target, yaw=0., alternatives=(NS(obj=target, yaw=np.pi),))
+    n.require_empty = Mock()
+    blocked = Mock(side_effect=feed.real_vertical.NoSlotBeforePick('blocked carry'))
+    with pytest.raises(feed.real_vertical.NoSlotBeforePick, match='2방향'):
+        n.pick_with_fallback(a, blocked)
+    assert blocked.call_count == 2
+    n.pick.assert_not_called()
+    timeout = Mock(side_effect=pd.Failure('service timeout'))
+    with pytest.raises(pd.Failure, match='service timeout'):
+        n.pick_with_fallback(a, timeout)
+    timeout.assert_called_once_with(a)
+    n.pick.assert_not_called()
+    n.pick.side_effect = pd.PathRejected('execution failure')
+    with pytest.raises(pd.PathRejected, match='execution failure'):
+        n.pick_with_fallback(a, Mock())
+    n.pick.assert_called_once_with(a)

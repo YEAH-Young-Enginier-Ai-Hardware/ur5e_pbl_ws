@@ -58,7 +58,7 @@ the pallet stays in its buffer and is listed in the summary.
 """
 from collections import Counter
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 import time
@@ -274,6 +274,7 @@ class Grasp:
     open_angle: float
     tcp_z: float
     above_joints: list
+    alternatives: tuple = field(default=(), repr=False, compare=False)
 
 
 # Where each label goes in the sort flow; '?' (H or F) waits with F and is
@@ -728,14 +729,27 @@ class PickDemo(Node):
         raise Failure(message)
 
     def plan_straight(self, pose, avoid_collisions, what, scaling=None, max_duration=30., expect=None, start=None,
-                      via=(), acceleration_scaling=None):
+                      via=(), acceleration_scaling=None, payload=None, open_angle=None):
         """Plan only. An optional starting joint state preserves the attached part in the scene."""
         request = GetCartesianPath.Request()
         request.header.frame_id = WORLD
         request.start_state.is_diff = True
         if start is not None:
-            request.start_state.joint_state = JointState(name=ARM_JOINTS, position=start)
+            request.start_state.joint_state = JointState(name=list(ARM_JOINTS), position=start)
         request.group_name, request.link_name = GROUP, TCP
+        if open_angle is not None:
+            if start is None or not avoid_collisions or payload is not None or not math.isfinite(open_angle):
+                raise Failure('invalid open-gripper descent preview')
+            request.start_state.joint_state.name.append(gripper.JOINT)
+            request.start_state.joint_state.position.append(float(open_angle))
+        if payload is not None:
+            # A planning-only start state. Never attach a phantom part to the live scene.
+            if start is None or not avoid_collisions:
+                raise Failure('payload preview requires explicit joints and collision checks')
+            body, angle = payload
+            request.start_state.joint_state.name.append(gripper.JOINT)
+            request.start_state.joint_state.position.append(float(angle))
+            request.start_state.attached_collision_objects = [body]
         request.waypoints = [*via, pose]
         request.max_step = .005
         request.revolute_jump_threshold = .5  # a wrist flip mid-path counts as failure
@@ -744,10 +758,14 @@ class PickDemo(Node):
         request.max_acceleration_scaling_factor = (request.max_velocity_scaling_factor
                                                    if acceleration_scaling is None else acceleration_scaling)
         response = self.wait(self.cartesian.call_async(request), 10., what)
-        if getattr(self, 'buffer_source', None) is not None and response.error_code.val != SUCCESS:
+        preview = payload is not None or open_angle is not None
+        if (preview or getattr(self, 'buffer_source', None) is not None) and response.error_code.val != SUCCESS:
             if response.error_code.val in (MoveItErrorCodes.PLANNING_FAILED, MoveItErrorCodes.INVALID_MOTION_PLAN):
                 raise PathRejected(f'{what}: Cartesian path error {response.error_code.val}')
             raise Failure(f'{what}: Cartesian path error {response.error_code.val}')
+        if not 0. <= response.fraction <= 1. or (open_angle is not None and response.fraction >= .999
+                                                and not response.solution.joint_trajectory.points):
+            raise Failure(f'{what}: invalid Cartesian path fraction')
         if response.fraction < .999 or not response.solution.joint_trajectory.points:
             raise PathRejected(f'{what}: straight path only {100 * response.fraction:.0f}% feasible')
         last = response.solution.joint_trajectory.points[-1]
@@ -756,7 +774,7 @@ class PickDemo(Node):
             off = max(abs((ends[name] - want + math.pi) % (2 * math.pi) - math.pi)
                       for name, want in zip(ARM_JOINTS, expect))
             if off > .3:
-                raise Failure(f'{what}: straight path ends in another arm configuration ({off:.1f} rad off)')
+                raise PathRejected(f'{what}: straight path ends in another arm configuration ({off:.1f} rad off)')
         end = last.time_from_start
         duration = end.sec + end.nanosec * 1e-9
         if duration > max_duration:
@@ -1112,12 +1130,12 @@ class PickDemo(Node):
         target, seed, angles = entry
         joints = self.inspection_ik(target, seed)
         if joints is None:
-            raise Failure('tilt for inspection: no IK solution')
+            raise PathRejected('tilt for inspection: no IK solution')
         rolls = joints[5] + angles[0] - angles
         low, high = self.cable_limits()
         offsets = rolls - self.cable_centre[5]
         if np.any(offsets > high[5]) or np.any(offsets < low[5]):
-            raise Failure('inspection sweep would exceed the wrist_3 cable range')
+            raise PathRejected('inspection sweep would exceed the wrist_3 cable range')
         return target, joints, angles
 
     def vertical_inspection(self, grasp, closing):
@@ -1351,7 +1369,7 @@ class PickDemo(Node):
                           f'gripper opens {1000 * gripper.MAX_GAP:.0f} mm (new gripper needed)')
         yaws, _, open_angle, tcp_z = self.finger_directions(obj, objects, minimum_tcp_z=minimum_tcp_z)
         centre = np.array([obj.pose.position.x, obj.pose.position.y])
-        best, best_cost, reason = None, math.inf, FINGER_COLLISION_REASON
+        candidates, reason = [], FINGER_COLLISION_REASON
         start = None
         rejected_j6 = []
         for closing in yaws:
@@ -1370,12 +1388,17 @@ class PickDemo(Node):
                     rejected_j6.append(travel)
                     continue
             cost = self.grasp_cost(joints, start=start)
-            if cost < best_cost:
-                best, best_cost = Grasp(obj, closing, open_angle, tcp_z, joints), cost
-        if best is None and rejected_j6:
+            if math.isfinite(cost):
+                candidates.append((cost, Grasp(obj, closing, open_angle, tcp_z, joints)))
+        if candidates:
+            # Preserve the exact neighbours, jaw geometry and yaw restrictions of this observation.
+            ordered = [g for _, g in sorted(candidates, key=lambda pair: pair[0])]
+            ordered[0].alternatives = tuple(ordered[1:])
+            return ordered[0], ''
+        if rejected_j6:
             reason = f'파지 접근 J6 최소 회전량 {min(rejected_j6):.1f}° > 한도 {self.cable_travel:g}°'
         # A rejected yaw must not mask a later failure to find a placement.
-        return best, reason if best is None else ''
+        return None, reason
 
     def grasp_cost(self, joints, *, start=None):
         """Choice between closing directions: the least joint motion from here."""

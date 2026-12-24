@@ -1,0 +1,630 @@
+{
+ "pallet": [
+  0.19,
+  0.49,
+  0.3,
+  0.5
+ ],
+ "top": 0.025,
+ "placed": [
+  {
+   "name": "C3#4",
+   "label": "H",
+   "height": 0.11,
+   "shape": "cylinder",
+   "scene_id": "pallet_C3_4",
+   "placement": {
+    "x": 0.449,
+    "y": 0.459,
+    "closing": "y",
+    "base": 0.025,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.41300000000000003,
+     0.42300000000000004,
+     0.485,
+     0.495
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.08450029647712258
+   },
+   "stl_pose": "cylinder",
+   "inspection_file": "inspect_C3_1797666229635287354.png",
+   "label_view": "front"
+  },
+  {
+   "name": "B3#3",
+   "label": "N",
+   "height": 0.055,
+   "shape": "box",
+   "scene_id": "pallet_B3_3",
+   "placement": {
+    "x": 0.449,
+    "y": 0.459,
+    "closing": "y",
+    "base": 0.135,
+    "layer": 2,
+    "support": 0.8773731217073755,
+    "box": [
+     0.41300000000000003,
+     0.43,
+     0.485,
+     0.48800000000000004
+    ],
+    "on": [
+     "C3#4"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.027424999999999998
+   },
+   "stl_pose": "box",
+   "inspection_file": "inspect_B3_1797666156046544434.png",
+   "label_view": "front"
+  },
+  {
+   "name": "C2#2",
+   "label": "N",
+   "height": 0.06,
+   "shape": "cylinder",
+   "scene_id": "pallet_C2_2",
+   "placement": {
+    "x": 0.449,
+    "y": 0.459,
+    "closing": "y",
+    "base": 0.19,
+    "layer": 3,
+    "support": 0.9661294970467829,
+    "box": [
+     0.41700000000000004,
+     0.42700000000000005,
+     0.481,
+     0.491
+    ],
+    "on": [
+     "B3#3"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.034440515477614286
+   },
+   "stl_pose": "cylinder",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "B4#5",
+   "label": "H",
+   "height": 0.07,
+   "shape": "box",
+   "scene_id": "pallet_B4_5",
+   "placement": {
+    "x": 0.23,
+    "y": 0.45999999999999996,
+    "closing": "y",
+    "base": 0.025,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.195,
+     0.42499999999999993,
+     0.265,
+     0.495
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.03803035212206367
+   },
+   "stl_pose": "box",
+   "inspection_file": "inspect_B4_1797666515371718994.png",
+   "label_view": "front"
+  },
+  {
+   "name": "B4#6",
+   "label": "H",
+   "height": 0.07,
+   "shape": "box",
+   "scene_id": "pallet_B4_6",
+   "placement": {
+    "x": 0.23,
+    "y": 0.33999999999999997,
+    "closing": "y",
+    "base": 0.025,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.195,
+     0.30499999999999994,
+     0.265,
+     0.375
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.038975136561514453
+   },
+   "stl_pose": "box",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "C2#7",
+   "label": "H",
+   "height": 0.06,
+   "shape": "cylinder",
+   "scene_id": "pallet_C2_7",
+   "placement": {
+    "x": 0.45299999999999996,
+    "y": 0.33699999999999997,
+    "closing": "y",
+    "base": 0.025,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.42099999999999993,
+     0.30499999999999994,
+     0.485,
+     0.369
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.03626928690771335
+   },
+   "stl_pose": "cylinder",
+   "inspection_file": "inspect_C2_1797666703906379395.png",
+   "label_view": "front"
+  },
+  {
+   "name": "B3#8",
+   "label": "N",
+   "height": 0.072,
+   "shape": "box",
+   "scene_id": "pallet_B3_8",
+   "placement": {
+    "x": 0.449,
+    "y": 0.459,
+    "closing": "y",
+    "base": 0.25,
+    "layer": 4,
+    "support": 0.9115767810785659,
+    "box": [
+     0.42,
+     0.4315,
+     0.47800000000000004,
+     0.48650000000000004
+    ],
+    "on": [
+     "C2#2"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.045886523807314
+   },
+   "stl_pose": "box_side_length",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "C2#9",
+   "label": "H",
+   "height": 0.06,
+   "shape": "cylinder",
+   "scene_id": "pallet_C2_9",
+   "placement": {
+    "x": 0.3819999999999999,
+    "y": 0.33699999999999997,
+    "closing": "y",
+    "base": 0.025,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.34999999999999987,
+     0.30499999999999994,
+     0.4139999999999999,
+     0.369
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.030819989269958596
+   },
+   "stl_pose": "cylinder",
+   "inspection_file": "inspect_C2_1797667196370522705.png",
+   "label_view": "front"
+  },
+  {
+   "name": "B2#10",
+   "label": "F",
+   "height": 0.042,
+   "shape": "box",
+   "scene_id": "buffer_F_B2_10",
+   "placement": {
+    "x": 0.4025,
+    "y": -0.08499999999999999,
+    "closing": "x",
+    "base": -0.015,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.38,
+     -0.125,
+     0.42500000000000004,
+     -0.04499999999999999
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.021000001177919954
+   },
+   "area": "F",
+   "stl_pose": "box_side_width",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "C4#11",
+   "label": "N",
+   "height": 0.045,
+   "shape": "cylinder",
+   "scene_id": "pallet_C4_11",
+   "placement": {
+    "x": 0.312,
+    "y": 0.455,
+    "closing": "y",
+    "base": 0.025,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.272,
+     0.41500000000000004,
+     0.352,
+     0.495
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.020999999999999998
+   },
+   "stl_pose": "cylinder",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "C1#12",
+   "label": "F",
+   "height": 0.08,
+   "shape": "cylinder",
+   "scene_id": "buffer_F_C1_12",
+   "placement": {
+    "x": 0.4,
+    "y": 0.07500000000000001,
+    "closing": "x",
+    "base": -0.015,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.375,
+     0.05000000000000001,
+     0.42500000000000004,
+     0.1
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.06
+   },
+   "area": "F",
+   "stl_pose": "cylinder",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "H2#13",
+   "label": "N",
+   "height": 0.05,
+   "shape": "hex",
+   "scene_id": "pallet_H2_13",
+   "placement": {
+    "x": 0.3819999999999999,
+    "y": 0.33699999999999997,
+    "closing": "x",
+    "base": 0.08499999999999999,
+    "layer": 2,
+    "support": 0.9470156233244101,
+    "box": [
+     0.3462042833102431,
+     0.30599999999999994,
+     0.4177957166897567,
+     0.368
+    ],
+    "on": [
+     "C2#9"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.028425522157862877
+   },
+   "stl_pose": "hex",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "H2#14",
+   "label": "H",
+   "height": 0.05,
+   "shape": "hex",
+   "scene_id": "pallet_H2_14",
+   "placement": {
+    "x": 0.30300000000000005,
+    "y": 0.3407957166897568,
+    "closing": "y",
+    "base": 0.025,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.272,
+     0.305,
+     0.3340000000000001,
+     0.37659143337951356
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.026138545842082986
+   },
+   "stl_pose": "hex",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "B2#15",
+   "label": "F",
+   "height": 0.08,
+   "shape": "box",
+   "scene_id": "buffer_F_B2_15",
+   "placement": {
+    "x": 0.406,
+    "y": 0.1375,
+    "closing": "x",
+    "base": -0.015,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.385,
+     0.11500000000000002,
+     0.42700000000000005,
+     0.16
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.05684391056799284
+   },
+   "area": "F",
+   "stl_pose": "box_side_length",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "H1#16",
+   "label": "N",
+   "height": 0.07,
+   "shape": "hex",
+   "scene_id": "pallet_H1_16",
+   "placement": {
+    "x": 0.45299999999999996,
+    "y": 0.33699999999999997,
+    "closing": "y",
+    "base": 0.08499999999999999,
+    "layer": 2,
+    "support": 1.0,
+    "box": [
+     0.42699999999999994,
+     0.30697778600213943,
+     0.479,
+     0.3670222139978605
+    ],
+    "on": [
+     "C2#7"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.046094426132049254
+   },
+   "stl_pose": "hex",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "H1#17",
+   "label": "N",
+   "height": 0.07,
+   "shape": "hex",
+   "scene_id": "pallet_H1_17",
+   "placement": {
+    "x": 0.45299999999999996,
+    "y": 0.33699999999999997,
+    "closing": "y",
+    "base": 0.155,
+    "layer": 3,
+    "support": 1.0,
+    "box": [
+     0.42699999999999994,
+     0.30697778600213943,
+     0.479,
+     0.3670222139978605
+    ],
+    "on": [
+     "H1#16"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.04652068321828105
+   },
+   "stl_pose": "hex",
+   "inspection_file": "inspect_H1_1797668637529253662.png",
+   "label_view": "front"
+  },
+  {
+   "name": "C1#18",
+   "label": "H",
+   "height": 0.08,
+   "shape": "cylinder",
+   "scene_id": "buffer_N_C1_18",
+   "placement": {
+    "x": 0.10999999999999999,
+    "y": 0.3350000000000001,
+    "closing": "x",
+    "base": -0.015,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     0.08499999999999999,
+     0.31000000000000005,
+     0.13499999999999998,
+     0.3600000000000001
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.06
+   },
+   "area": "N",
+   "stl_pose": "cylinder",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "B1#19",
+   "label": "N",
+   "height": 0.04,
+   "shape": "box",
+   "scene_id": "pallet_B1_19",
+   "placement": {
+    "x": 0.3819999999999999,
+    "y": 0.33699999999999997,
+    "closing": "y",
+    "base": 0.135,
+    "layer": 3,
+    "support": 0.8364613560267857,
+    "box": [
+     0.34699999999999986,
+     0.31449999999999995,
+     0.4169999999999999,
+     0.3595
+    ],
+    "on": [
+     "H2#13"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.021000000414514365
+   },
+   "stl_pose": "box",
+   "inspection_file": "inspect_B1_1797669642252792969.png",
+   "label_view": "front"
+  },
+  {
+   "name": "B2#20",
+   "label": "N",
+   "height": 0.042,
+   "shape": "box",
+   "scene_id": "pallet_B2_20",
+   "placement": {
+    "x": 0.312,
+    "y": 0.455,
+    "closing": "y",
+    "base": 0.07,
+    "layer": 2,
+    "support": 0.9442149522569444,
+    "box": [
+     0.272,
+     0.4325,
+     0.352,
+     0.47750000000000004
+    ],
+    "on": [
+     "C4#11"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.0210000008459238
+   },
+   "stl_pose": "box_side_width",
+   "inspection_file": "inspect_B2_1797669715173527832.png",
+   "label_view": "front"
+  },
+  {
+   "name": "B4#21",
+   "label": "N",
+   "height": 0.07,
+   "shape": "box",
+   "scene_id": "pallet_B4_21",
+   "placement": {
+    "x": 0.23,
+    "y": 0.45999999999999996,
+    "closing": "y",
+    "base": 0.095,
+    "layer": 2,
+    "support": 1.0,
+    "box": [
+     0.195,
+     0.42499999999999993,
+     0.265,
+     0.495
+    ],
+    "on": [
+     "B4#5"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.041735151697123093
+   },
+   "stl_pose": "box",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "C2#22",
+   "label": "H",
+   "height": 0.06,
+   "shape": "cylinder",
+   "scene_id": "buffer_N_C2_22",
+   "placement": {
+    "x": -0.018000000000000016,
+    "y": 0.3420000000000001,
+    "closing": "x",
+    "base": -0.015,
+    "layer": 1,
+    "support": 1.0,
+    "box": [
+     -0.05000000000000002,
+     0.31000000000000005,
+     0.013999999999999985,
+     0.3740000000000001
+    ],
+    "on": [],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.033647204728229546
+   },
+   "area": "N",
+   "stl_pose": "cylinder",
+   "inspection_file": null,
+   "label_view": "top"
+  },
+  {
+   "name": "H3#1",
+   "label": "F",
+   "height": 0.09,
+   "shape": "hex",
+   "scene_id": "pallet_H3_1",
+   "placement": {
+    "x": 0.23,
+    "y": 0.4551628314259158,
+    "closing": "y",
+    "base": 0.165,
+    "layer": 3,
+    "support": 0.9606835123721246,
+    "box": [
+     0.1955,
+     0.4153256628518316,
+     0.2645,
+     0.495
+    ],
+    "on": [
+     "B4#21"
+    ],
+    "open_angle": 0.0,
+    "tcp_above_bottom": 0.06328581493923503
+   },
+   "stl_pose": "hex",
+   "inspection_file": null,
+   "label_view": "top"
+  }
+ ]
+}

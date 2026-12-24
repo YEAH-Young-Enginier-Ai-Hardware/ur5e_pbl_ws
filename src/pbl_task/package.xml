@@ -14,9 +14,20 @@
   <exec_depend>shape_msgs</exec_depend>
   <exec_depend>python3-opencv</exec_depend>
   <exec_depend>python3-tk</exec_depend>
+  <exec_depend>python3-gi</exec_depend>
+  <exec_depend>gir1.2-gtk-3.0</exec_depend>
+  <exec_depend>gir1.2-webkit2-4.0</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>moveit_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>moveit_ros_move_group</exec_depend>
+  <exec_depend>moveit_configs_utils</exec_depend>
+  <exec_depend>ur_moveit_config</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
   <exec_depend>message_filters</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>trajectory_msgs</exec_depend>
@@ -34,7 +45,7 @@
   <test_depend>python3-pytest</test_depend>
   <test_depend>python3-scipy</test_depend>
   <test_depend>python3-pykdl</test_depend>
-  <test_depend>xacro</test_depend>
+  <exec_depend>xacro</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>

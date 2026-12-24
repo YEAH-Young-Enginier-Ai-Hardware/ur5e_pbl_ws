@@ -455,6 +455,14 @@ class NoSlotBeforePick(Failure):
     """The verified part has no destination. The gripper is still empty."""
 
 
+class DescentRejected(Failure):
+    """Only the open approach was rejected. No descent command has been sent."""
+
+
+class NoDescentBeforePick(Failure):
+    """All verified directions failed before descending. The source is still in the scene."""
+
+
 class GripContact:
     """Latch the settled stroke of this close and monitor independent AG95 polls."""
     MAX_AGE_NS = 200_000_000
@@ -551,6 +559,22 @@ class ArmStillness:
         return (self.anchor is not None and 0 <= now_ns - self.last_ns <= 500_000_000
                 and self.last_ns - self.since_ns >= STILL_SECONDS * 1e9
                 and self.last_received - self.since >= STILL_SECONDS)
+
+
+def carry_routes(here, high):
+    """Rise clear of the source first. Only the subsequent climb may move inward."""
+    x, y, z = here.position.x, here.position.y, here.position.z
+    if high <= z + .005:
+        yield 'direct', []
+        return
+    radius = math.hypot(x, y)
+    for inward in (0., .080, .150, .220):
+        if inward and radius - inward < .320:
+            continue
+        factor = 1. - inward / radius if inward else 1.
+        via = Pose(orientation=here.orientation)
+        via.position.x, via.position.y, via.position.z = x*factor, y*factor, high
+        yield (f'대각선 상승 {inward*1000:.0f} mm 안쪽' if inward else '수직 상승'), [via]
 
 
 class RealVertical(RealPick):
@@ -1014,7 +1038,7 @@ class RealVertical(RealPick):
             test_pose = tool_pose(p.x, p.y, grasp.tcp_z + height + .020, grasp.yaw)
             joints = self.solve_ik(test_pose, avoid_collisions=True, seed=joints)
             if joints is None or self.posture_issues(np.asarray(joints)):
-                raise Failure(f'{code} no valid raised pose for closed-gripper preflight')
+                raise pd.PathRejected(f'{code} no valid raised pose for closed-gripper preflight')
         extra = (.068, .069, .070) if side_box.transverse_hex(code, getattr(grasp.obj, 'shape', '')) else ()
         self._check_closed_state(code, nominal, joints, [attachment(grasp)], extra)
 
@@ -1034,7 +1058,7 @@ class RealVertical(RealPick):
             result = self.wait(self.validity.call_async(request), 3., f'closed {code} clearance')
             if not result.valid:
                 pairs = ', '.join(f'{c.contact_body_1}/{c.contact_body_2}' for c in result.contacts)
-                raise Failure(f'{code} closed-gripper preflight failed before pickup: {pairs or "invalid state"}')
+                raise pd.PathRejected(f'{code} closed-gripper preflight failed before pickup: {pairs or "invalid state"}')
 
     def grasp_minimum_z(self, obj):
         # A raised floor or cloth can be real. Keep the fingertips above it.
@@ -1151,6 +1175,60 @@ class RealVertical(RealPick):
                  for o in scene.world.collision_objects if o.id.startswith(SUPPLY) and o.id not in keep]
         self.apply_objects(stale + current)
 
+    def pick_with_fallback(self, grasp, prepare, *, buffer_id=None):
+        """Only retry a plan rejection with an empty hand, never an execution failure."""
+        candidates = (grasp, *getattr(grasp, 'alternatives', ()))
+        descent_blocked = False
+        for i, candidate in enumerate(candidates, 1):
+            # Skipped delivery sites are specific to a single yaw and payload.
+            self._preview_grasp = None
+            self._preview_skips = {}
+            if i > 1:
+                self.status(f'{grasp.obj.code} 다른 방향 검토 {i}/{len(candidates)} · '
+                            f'닫힘 {math.degrees(candidate.yaw):+.1f}°')
+            try:
+                prepare(candidate)
+            except (NoSlotBeforePick, pd.PathRejected) as error:
+                # An alternative can change both the inspection pose and the release yaw.
+                # Only skip geometric failures here, outside the execution boundary.
+                if i == len(candidates) and not descent_blocked:
+                    if i > 1:
+                        raise NoSlotBeforePick(
+                            f'{grasp.obj.code} 파지 전 경로 검증 {i}방향 모두 보류 · {error}') from error
+                    raise
+                self.require_empty()
+                self.status(f'{candidate.obj.code} 닫힘 {math.degrees(candidate.yaw):+.1f}° · '
+                            f'사전 검증 보류 · {error}')
+                continue
+            try:
+                if buffer_id is None:
+                    self.pick(candidate)
+                else:
+                    self.pick(candidate, buffer_id=buffer_id)
+                return candidate
+            except DescentRejected as error:
+                descent_blocked = True
+                self.require_empty()
+                self.status(f'{candidate.obj.code} 닫힘 {math.degrees(candidate.yaw):+.1f}° · {error}')
+        raise NoDescentBeforePick(f'{grasp.obj.code} 하강·운반 가능한 파지 방향 없음 · {len(candidates)}방향 검토')
+
+    def plan_pick_descent(self, grasp, start, open_angle, stage):
+        p = grasp.obj.pose.position
+        target = tool_pose(p.x, p.y, grasp.tcp_z, grasp.yaw)
+        try:
+            path = self.plan_straight(target, True, stage, start=list(start), open_angle=open_angle)
+            self.check_arm_path(path.joint_trajectory, stage, start)
+        except pd.PathRejected as error:
+            raise DescentRejected(str(error)) from error
+        return path
+
+    def checked_open_angle(self, grasp):
+        stroke = self.check_gap(gripper.gap_for_angle(grasp.open_angle), .002)
+        obj = grasp.obj
+        if stroke - 2*ba_tip.LIP_INSET < max(ba_tip.approach_span(obj), obj.width) + 2*pd.MIN_MARGIN:
+            raise Failure('insufficient measured B_A opening before descent')
+        return gripper.angle_for_gap(stroke)
+
     def pick(self, grasp, *, buffer_id=None):
         obj = grasp.obj
         x, y = obj.pose.position.x, obj.pose.position.y
@@ -1163,9 +1241,11 @@ class RealVertical(RealPick):
             f'{obj.code} B_A TCP above supply {1000*(grasp.tcp_z-pd.TABLE_Z):.1f} mm, '
             f'min tip above nominal supply {1000*clearance:.1f} mm')
         self.set_gripper(grasp.open_angle, 'open')
-        stroke = self.check_gap(gripper.gap_for_angle(grasp.open_angle), .002)
-        if stroke - 2*ba_tip.LIP_INSET < max(ba_tip.approach_span(obj), obj.width) + 2*pd.MIN_MARGIN:
-            raise Failure('insufficient measured B_A opening before descent')
+        open_angle = self.checked_open_angle(grasp)
+        # Both checks retain the target and every neighbour. The first trajectory
+        # starts from a hypothetical pose and must never be executed.
+        self.plan_pick_descent(grasp, grasp.above_joints, open_angle, '하강 사전 검증')
+        self.status(f'{obj.code} 하강 사전 검증 통과 · 닫힘 {math.degrees(grasp.yaw):+.1f}°')
         if buffer_id is not None:
             current, target = map(math.degrees, (self.arm()[5], grasp.above_joints[5]))
             message = (f'{obj.code} 버퍼 파지 · 닫힘 방향 {math.degrees(grasp.yaw):+.1f}° · '
@@ -1173,9 +1253,11 @@ class RealVertical(RealPick):
             self.status(message)
             self.get_logger().info(message)
         self.move_to(grasp.above_joints, f'above {obj.code}')
+        open_angle = self.checked_open_angle(grasp)
+        descent = self.plan_pick_descent(grasp, self.arm(), open_angle, '하강 실측 검증')
         source = buffer_id or SUPPLY + str(self.source_index)
+        self.execute_straight(descent, 'descend')
         self.apply_objects([CollisionObject(id=source, operation=CollisionObject.REMOVE)])
-        self.straight(tool_pose(x, y, grasp.tcp_z, grasp.yaw), True, 'descend')
         # Leave evidence of an interrupted cycle even if the task or MoveIt restarts.
         self.pending.write_text(obj.code + '\n')
         self.set_gripper(self.FINGERS.CLOSED_ANGLE, 'grasp')
@@ -1192,7 +1274,59 @@ class RealVertical(RealPick):
         self.straight(tool_pose(x, y, self.carry_height(grasp), grasp.yaw), True, 'lift')
         self.check_held_gap(obj)
 
-    def transfer_plan(self, grasp, spot):
+    def delivery_labels(self, grasp):
+        if self.detector:
+            return ('?', 'H', 'N', 'F')
+        return (self.label_for(grasp.obj.code),)
+
+    def preview_delivery(self, grasp):
+        """Plan with a nominal payload from the vertical lift endpoint, without changing the scene."""
+        obj = grasp.obj
+        p = obj.pose.position
+        lift = tool_pose(p.x, p.y, self.carry_height(grasp), grasp.yaw)
+        start = self.solve_ik(lift, True, grasp.above_joints)
+        if start is None:
+            raise NoSlotBeforePick(f'{obj.code} 파지 전 수직 리프트 IK 불가')
+        stroke = self.expected_gap(obj)
+        body = attachment(grasp)
+        self._check_strokes(obj.code, start, [body], (stroke,))
+        preview = (lift, start, (body, gripper.angle_for_gap(stroke)))
+        verified = set()
+        # Remember rejected slots only for this exact pick. Never reuse a
+        # hypothetical trajectory after the robot or scene has changed.
+        skips = {}
+        for label in self.delivery_labels(grasp):
+            item = self.item(grasp, label)
+            if getattr(self, 'buffer_source', None):
+                area, spot = 'pallet', self.placement(item)
+            else:
+                area, spot = self.destination_option(grasp, label)
+            skip = []
+            problem = '배치 후보 없음'
+            key = None
+            for _ in range(7):
+                if spot is None:
+                    break
+                key = (area, spot.x, spot.y, spot.base, spot.closing)
+                if key in verified:
+                    break
+                try:
+                    self.transfer_plan(grasp, spot, preview=preview)
+                except pd.BlockedDescent as error:
+                    problem = str(error)
+                    skip.append((spot.x, spot.y, spot.closing))
+                    spot = (self.placement(item, skip) if area == 'pallet'
+                            else self.spot(grasp, area, label, skip=skip))
+                else:
+                    verified.add(key)
+                    break
+            if spot is None or key not in verified:
+                raise NoSlotBeforePick(f'{obj.code} ({label}) 파지 전 운반 불가 · {problem}')
+            skips[label, area] = skip
+        self._preview_grasp = grasp
+        self._preview_skips = skips
+
+    def transfer_plan(self, grasp, spot, *, preview=None):
         """Check both the carry and the complete upright descent before moving."""
         if spot is None:
             x, y, base = grasp.obj.pose.position.x, grasp.obj.pose.position.y, pd.TABLE_Z
@@ -1205,30 +1339,43 @@ class RealVertical(RealPick):
         if self.mode == 'pick':
             # Already directly above the source after the test lift.
             return None, tool_pose(x, y, z, grasp.yaw), tool_pose(x, y, high, grasp.yaw)
-        here = self.tf.lookup_transform(pd.WORLD, pd.TCP, Time()).transform
-        via = []
-        if here.translation.z < high - .005:
-            up = Pose(orientation=here.rotation)
-            up.position.x, up.position.y, up.position.z = here.translation.x, here.translation.y, high
-            via.append(up)
-        reason = 'no upright IK solution'
+        from .vertical_preview import tcp_pose
+        if preview is None:
+            start, payload = self.arm(), None
+            here = tcp_pose(self, np.asarray(start))
+        else:
+            here, start, payload = preview
+        goals = []
         for yaw in yaws:
-            above, release = tool_pose(x, y, high, yaw), tool_pose(x, y, z, yaw)
+            above = tool_pose(x, y, high, yaw)
             joints = self.solve_ik(above, True, self.seed_towards(x, y))
-            if joints is None:
-                continue
-            try:
-                path = self.plan_straight(above, True, 'carry', self.carry_speed, expect=joints, via=via)
-                trajectory = path.joint_trajectory
-                self.check_arm_path(trajectory, 'carry', self.arm())
-                end = dict(zip(trajectory.joint_names, trajectory.points[-1].positions))
-                start = [end[n] for n in pd.ARM_JOINTS]
-                descent = self.plan_straight(release, True, 'preview release', start=start)
-                self.check_arm_path(descent.joint_trajectory, 'preview release', start)
+            if joints is not None:
+                goals.append((above, tool_pose(x, y, z, yaw), joints))
+        reason = 'no upright IK solution'
+        for route, via in carry_routes(here, high):
+            for above, release, joints in goals:
+                try:
+                    path = self.plan_straight(above, True, 'carry', self.carry_speed, expect=joints,
+                                              via=via, start=start, payload=payload)
+                    trajectory = path.joint_trajectory
+                    self.check_arm_path(trajectory, 'carry', start)
+                    end = dict(zip(trajectory.joint_names, trajectory.points[-1].positions))
+                    descent_start = [end[n] for n in pd.ARM_JOINTS]
+                    descent = self.plan_straight(release, True, 'preview release',
+                                                 start=descent_start, payload=payload)
+                    self.check_arm_path(descent.joint_trajectory, 'preview release', descent_start)
+                except pd.PathRejected as error:
+                    reason = f'{route} · {error}'
+                    continue
+                stage = '파지 전' if preview is not None else '파지 후'
+                self.status(f'{stage} 운반 검증 · {route} · TCP {high*1000:.0f} mm · '
+                            f'목표 ({x*1000:.0f}, {y*1000:.0f}) mm · 하강 확인')
+                self.report_transfer_path(path, descent, preview=preview is not None)
                 return path, release, above
-            except Failure as error:
-                reason = str(error)
         raise pd.BlockedDescent(reason)
+
+    def report_transfer_path(self, carry, descent, *, preview):
+        """Panel hook for a checked pair of segments. Never used to execute a motion."""
 
     def report_placement(self, grasp, spot, *, area=None, label='?'):
         """Panel hook. A destination is provisional until a transfer plan succeeds."""
@@ -1242,7 +1389,9 @@ class RealVertical(RealPick):
                 raise Failure('invalid buffer transfer')
             item.name = from_buffer['name']
         skip = []
-        for attempt in range(7):
+        if getattr(self, '_preview_grasp', None) is grasp:
+            skip = list(self._preview_skips.get((label, area), ()))
+        for attempt in range(len(skip), 7):
             if area in ('N', 'F'):
                 spot = self.spot(grasp, area, label, skip=skip)
             else:
@@ -1451,21 +1600,25 @@ class RealVertical(RealPick):
             self.pause(self.hold_seconds)
             return
         label = self.label_for(code) if self.mode == 'load' else None
-        if label and not self.has_destination(grasp, label):
-            raise NoSlotBeforePick(f'{code} 근접 확인 후 적재 가능한 자리 없음')
         # A label already read from the close top view replaces the front90 trip.
         front = self.front_needed() if self.MANUAL_FEED else True
         present = (self.MANUAL_FEED or self.show_before_load or self.mode == 'inspect') and front
-        if present and not self.front_ready():
-            raise Failure('fixed camera image unavailable before pick')
-        if self.inspection_pose != 'oblique' and (
-                present or (self.detector and self.prelabel(obj) not in ('H', 'F'))):
-            # Check feasibility before gripping. Repeat with the part attached in vertical_inspection.
-            self.inspection_plan(grasp)
-        self.check_closed_grasp(grasp)
+
+        def prepare(candidate):
+            if label and not self.has_destination(candidate, label):
+                raise NoSlotBeforePick(f'{code} 근접 확인 후 적재 가능한 자리 없음')
+            if present and not self.front_ready():
+                raise Failure('fixed camera image unavailable before pick')
+            if self.inspection_pose != 'oblique' and (
+                    present or (self.detector and self.prelabel(obj) not in ('H', 'F'))):
+                self.inspection_plan(candidate)
+            self.check_closed_grasp(candidate)
+            if self.mode == 'load':
+                self.preview_delivery(candidate)
+
         self.presentation_ok = True
         self.inspection_file = None
-        self.pick(grasp)
+        grasp = self.pick_with_fallback(grasp, prepare)
         if self.mode == 'inspect':
             self.get_logger().info(f'inspection result: {self.inspect_held(grasp) or "unconfirmed"}')
         elif self.mode == 'pick':

@@ -190,12 +190,24 @@ def drain(node, heavy, progress, *, final):
         node.buffer_counts = targets
         try:
             neighbours = [other.obj for name, (other, _) in refs.items() if name != item.name]
+
+            def prepare(candidate):
+                if node.placement(node.item(candidate, item.label)) is None:
+                    raise rv.NoSlotBeforePick('버퍼 재검증 후 배치 후보 없음')
+                node.check_closed_grasp(candidate)
+                node.preview_delivery(candidate)
+                node.require_empty()
+                node.supply_scene()
+                node.destination = 'pallet'
+
             try:
                 grasp = verify(node, entry, refs[item.name][0], neighbours=neighbours)
-            except (pd.BlockedBufferApproach, pd.BlockedDescent) as error:
-                # Only a finger conflict after imaging requires a return move.
+                grasp = node.pick_with_fallback(grasp, prepare, buffer_id=entry['scene_id'])
+            except (pd.BlockedBufferApproach, pd.BlockedDescent, rv.NoSlotBeforePick,
+                    rv.NoDescentBeforePick) as error:
+                # A successful camera approach requires an empty return.
                 # Execution, feedback and perception failures must propagate.
-                if isinstance(error, pd.BlockedDescent):
+                if not isinstance(error, pd.BlockedBufferApproach):
                     node.require_empty()
                     node.go_to_scan()
                     node.pause(.3)
@@ -203,13 +215,6 @@ def drain(node, heavy, progress, *, final):
                 deferred.add(item.name)
                 progress(f'{item.name} 버퍼 이송 보류 · {error} · 다른 버퍼 물체 우선 검토')
                 continue
-            if node.placement(node.item(grasp, item.label)) is None:
-                raise pd.Failure('버퍼 재검증 후 배치 후보 없음 · 파지 보류')
-            node.check_closed_grasp(grasp)
-            node.require_empty()
-            node.supply_scene()
-            node.destination = 'pallet'
-            node.pick(grasp, buffer_id=entry['scene_id'])
             node.deliver(grasp, item.label, from_buffer=entry)
             node.go_to_scan()
         finally:
