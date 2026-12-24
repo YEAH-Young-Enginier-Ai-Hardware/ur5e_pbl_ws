@@ -43,17 +43,78 @@ def test_limited_cloud_and_real_gap():
 
 def test_supply_correction_then_attachment_retires_only_selected():
     cell = display()
-    a = NS(code='B2', center=[.818, .172, .024])
+    a = NS(code='B2', shape='box', center=[.818, .172, .024])
     b = NS(code='H2', center=[.625, .15, .033])
-    refined = NS(code='B1', center=[.817, .17, .025])
+    refined = NS(code='B1', shape='box', center=[.817, .17, .025])
     scene = ([a, b], [], [], '')
     cell.observe('scene', (scene, 100, 0, 'scan'))
+    cell.observe('cell', dict(target=dict(sid=None, code='B2', x=.818, y=.172)))
     cell.observe('close', (([refined], []), 101, 0, '', [], 0, 0, ''))
     assert cell.state['parts'][0] is refined and scene[0][0] is a
-    cell.observe('cell', dict(target=dict(sid=None, x=.818, y=.172)))
-    cell.observe('cell', dict(held={'box': True}))
+    assert cell.state['target']['code'] == 'B1' and cell.state['target']['x'] == .817
+    cell.observe('cell', dict(held=dict(box=True, dims=[.04, .045, .07], pos=[0., 0., 0.])))
     assert cell.state['parts'] == [b]
     assert scene[0] == [a, b]
+    cell.observe('cell', dict(held=None))
+    cell.observe('close', (([a], []), 102, 0, '', [], 0, 0, ''))
+    assert cell.state['parts'] == [a, b]
+
+
+def test_reclassified_lying_hex_is_rendered_during_front_inspection_before_placement():
+    events = Queue()
+    with patch.object(rv, 'main') as main:
+        feed_panel.worker('standard', 'yolo', Queue(), events)
+    cls = main.call_args.args[0]
+    node = cls.__new__(cls)
+    cell = display()
+
+    def receive():
+        while not events.empty():
+            cell.observe(*events.get_nowait())
+        return cell.snapshot()
+
+    receive()
+    original = NS(code='B6', shape='box_side_width', pose=NS(position=NS(x=.734, y=-.019)))
+    node.report_target(NS(obj=original, tcp_z=.01))
+    obj = NS(code='H3', shape='hex_side', pose=NS(position=NS(x=.725, y=-.023)))
+    grasp = NS(obj=obj, tcp_z=rv.pd.TABLE_Z+.0261, yaw=np.deg2rad(127.3))
+    attached = rv.attachment(grasp)
+    with patch.object(rv.RealVertical, 'pick'), patch.object(rv.RealVertical, 'apply_objects'):
+        node.pick(grasp)
+        node.apply_objects([], [attached])
+        data = receive()
+        assert data['held']['title'] == 'H3 누움' and data['held_label'] == '?'
+        xyz = np.array(data['held']['xyz']).reshape(-1, 3)
+        assert np.ptp(xyz, axis=0) == pytest.approx([.069, .079674, .090], abs=.0001)
+        assert xyz[:, 0].max() == pytest.approx(.0261, abs=.0001)
+        assert len(np.unique(xyz[:, :2].round(5), axis=0)) == 6
+        assert view.body_shape(attached.object)['box']
+        cell.observe('placement', {'name': 'H3#3', 'label': '?'})
+        with patch.object(feed_panel.RealFeed, 'look_at_held', return_value='F'):
+            assert node.look_at_held(grasp) == 'F'
+        changed = receive()
+        assert changed['held_label'] == 'F' and changed['placement'] is None
+        assert cell.state['held'] == data['held']
+        attached.object.operation = attached.object.REMOVE
+        node.apply_objects([], [attached])
+        released = receive()
+        assert released['held'] is None and released['held_label'] == '?'
+
+
+@pytest.mark.parametrize('code,shape,turn,dimensions', [
+    ('H1', 'hex', '', [.070, .06004, .052]),
+    ('H1', 'hex_side', '', [.052, .070, .06004]),
+    ('B2', 'box', 'turned90', [.045, .080, .042]),
+    ('B3', 'box_side_length', '', [.072, .055, .058]),
+    ('C2', 'cylinder', '', [.060, .064, .064]),
+])
+def test_held_stl_follows_grasp_axes(code, shape, turn, dimensions):
+    obj = NS(code=code, shape=shape, label=turn)
+    body = view.body_shape(rv.attachment(NS(obj=obj, tcp_z=.012)).object)
+    item = view.held_visual(body, dict(code=code, stl_pose=shape))
+    xyz = np.array(item['xyz']).reshape(-1, 3)
+    assert np.ptp(xyz, axis=0) == pytest.approx(dimensions, abs=.0001)
+    assert (xyz.max(axis=0)+xyz.min(axis=0))/2 == pytest.approx(body['pos'], abs=.0001)
 
 
 def test_unresponsive_renderer_does_not_block_or_accumulate_samples():

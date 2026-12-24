@@ -11,12 +11,13 @@ import tkinter as tk
 import numpy as np
 
 from pbl_cell.cell_layouts import LAYOUTS
+from pbl_perception import side_box
 from pbl_perception.cad_viewer import NAVY, PANEL, button, label
 from pbl_perception.catalog import CATALOG
 from pbl_perception.fragments import end_faces
 
 from . import gripper
-from .pallet_stl import LABELS, label_key, mesh, region
+from .pallet_stl import LABELS, label_key, mesh, oriented_vertices, region
 
 LOG = logging.getLogger(__name__)
 VISION_WIDTH = 368
@@ -37,6 +38,23 @@ def body_shape(body):
     p, q = pose.position, pose.orientation
     return dict(box=primitive.type == primitive.BOX, dims=list(primitive.dimensions),
                 pos=[p.x, p.y, p.z], quat=[q.x, q.y, q.z, q.w])
+
+
+def held_visual(body, target):
+    """Render the final grasp in the TCP frame without changing its collision body."""
+    code = target.get('code')
+    if code not in CATALOG:
+        return body
+    pose = target['stl_pose']
+    part = CATALOG[code]
+    # Attachment boxes already follow the actual closing axis, including regrips.
+    # Upright hexagons close across corners but have a cylindrical collision body.
+    extent = body['dims'][1:] if body['box'] else [part.length, part.width]
+    x, y, z = (oriented_vertices(code, pose, np.asarray(extent)*1000)*.001).T
+    # Inverse of pick_demo.down(0): approach, closing, transverse.
+    xyz = np.column_stack((body['dims'][0]/2 - z, x, -y)) + body['pos']
+    return dict(title=code + (' 누움' if pose in side_box.POSES else ''),
+                xyz=xyz.round(6).ravel().tolist())
 
 
 def packed(entry):
@@ -66,6 +84,8 @@ def cloud_points(points):
 
 
 class CellView:
+    _scan_parts = ()
+
     def __init__(self, viewer, pallet, camera):
         self.viewer, self.pallet, self.camera = viewer, pallet, camera
         header = viewer.take.master
@@ -97,7 +117,7 @@ class CellView:
         self.output = b''
         self.state = dict(status='저장 기록 · 표시 전용', target=None, held=None, blockers=[], rejected=None,
                           route=[], approach=[], forecast=[], pose=None, parts=[], points=[], palette=LABELS,
-                          placement=None)
+                          placement=None, held_label='?')
         self.dirty = set()
         self.visible = False
         self.pose_stamp = 0
@@ -117,7 +137,12 @@ class CellView:
             if 'held' in data:
                 self.set(approach=[], route=[])
                 if not data['held']:
-                    self.set(forecast=[])
+                    self.set(forecast=[], held_label='?')
+                elif target:
+                    try:
+                        data = dict(data, held=held_visual(data['held'], target))
+                    except Exception:
+                        LOG.exception('Held STL unavailable, displaying collision body')
             if data.get('held') and target and not target['sid']:
                 self.set(parts=[e for e in self.state['parts']
                                 if math.hypot(e.center[0]-target['x'], e.center[1]-target['y']) >= .023],
@@ -129,14 +154,22 @@ class CellView:
             self.set(pose=dict(q=q, gap=gap, angle=angle))
         elif kind == 'scene':
             parts, points = data[0][:2]
+            self._scan_parts = parts
             self.set(parts=parts, points=points, blockers=[], target=None, rejected=None, route=[], placement=None,
                      status='최근 스캔 · '+data[3])
         elif kind == 'close':
             scene, _, _, _, _, source, index, problem = data
-            if not problem and index is not None and 0 <= source < len(self.state['parts']):
-                parts = list(self.state['parts'])
-                parts[source] = scene[0][index]
-                self.set(parts=parts, points=scene[1], status='근접 확인 · '+parts[source].code)
+            if not problem and index is not None and 0 <= source < len(self._scan_parts):
+                # A return for regrip reuses the original index after attachment
+                # removed the part from the displayed supply list.
+                parts = list(self._scan_parts)
+                refined = scene[0][index]
+                parts[source] = refined
+                target = self.state['target']
+                if target and not target['sid']:
+                    self.set(target=dict(target, code=refined.code, stl_pose=refined.shape,
+                                         x=refined.center[0], y=refined.center[1]))
+                self.set(parts=parts, points=scene[1], status='근접 확인 · '+refined.code)
         elif kind == 'blockers':
             self.set(blockers=self.state['blockers']+data)
         elif kind == 'pallet':
@@ -145,6 +178,7 @@ class CellView:
         elif kind == 'placement':
             self.set(placement=data)
         elif kind == 'clear':
+            self._scan_parts = ()
             self.set(parts=[], points=[], blockers=[], target=None, rejected=None, route=[], placement=None)
         elif kind == 'done':
             self.set(status='연결 종료 · 마지막 기록', pose=None, held=None, route=[], target=None, placement=None)

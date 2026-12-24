@@ -48,6 +48,13 @@ def mesh(entry):
             return abs(shape.height-entry['height'])*1000 + np.linalg.norm(dims-np.sort(extent))
 
         pose = min(('', *options), key=mismatch)
+    vertices = oriented_vertices(code, pose, extent)
+    vertices += np.array([spot['x'], spot['y'], spot['base']])*1000
+    return vertices.reshape(-1, 3, 3)
+
+
+def oriented_vertices(code, pose, extent):
+    """STL in mm, base at zero, with X/Y matching the requested footprint."""
     vertices = cad.model(code)[1]
     if pose == side_box.HEX_SIDE:
         vertices = side_hex.from_stl(code, vertices)
@@ -55,12 +62,10 @@ def mesh(entry):
         vertices = side_box.from_stl(code, pose, vertices)
     else:
         vertices = vertices.copy()
-    # Placement.box already accounts for closing axis, turned grasps and V tips.
     size = np.ptp(vertices[:, :2], axis=0)
     if np.linalg.norm(size[::-1]-extent) < np.linalg.norm(size-extent):
         vertices[:, :2] = vertices[:, :2] @ [[0, 1], [-1, 0]]
-    vertices += np.array([spot['x'], spot['y'], spot['base']])*1000
-    return vertices.reshape(-1, 3, 3)
+    return vertices
 
 
 def render(bounds, top, entries, pending, width, height, azimuth, elevation, *, area=None):

@@ -251,8 +251,12 @@ function assembly(){
     if(state.placement)part(pending,state.placement,'#ffdb60',.42);
     if(state.held){
         const h=state.held;
-        const geo=h.box?new T.BoxGeometry(...h.dims):new T.CylinderGeometry(h.dims[1],h.dims[1],h.dims[0],32).rotateX(Math.PI/2);
-        solid(held,geo,h.pos,'#ffdb60',.88).quaternion.set(...h.quat);
+        if(h.xyz){
+            part(held,{...h,title:h.title+' · '+(state.held_label||'?')},'#ffdb60');
+        }else{
+            const geo=h.box?new T.BoxGeometry(...h.dims):new T.CylinderGeometry(h.dims[1],h.dims[1],h.dims[0],32).rotateX(Math.PI/2);
+            solid(held,geo,h.pos,'#ffdb60',.88).quaternion.set(...h.quat);
+        }
     }
     for(const b of state.blockers){
         const geo=b.box?new T.BoxGeometry(...b.dims):new T.CylinderGeometry(b.dims[1],b.dims[1],b.dims[0],32).rotateX(Math.PI/2);
@@ -290,7 +294,7 @@ function update(data){
             span.textContent='● '+key+' '+name+'  ';id('legend').append(span);
         }
     }
-    if(['parts','blockers','target','board','placement','held','risk','rejected'].some(k=>k in data))assembly();
+    if(['parts','blockers','target','board','placement','held','held_label','risk','rejected'].some(k=>k in data))assembly();
     if('points' in data){clear(cloud);points(cloud,data.points,0xb4edff,2);}
     if('route' in data){clear(plan);trajectory(data.route,plan,0x43efa1);}
     if('forecast' in data||'approach' in data)previewPaths();

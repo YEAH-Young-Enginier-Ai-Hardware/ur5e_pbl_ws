@@ -524,7 +524,9 @@ def worker(speed, inspection, commands, events, poses=None):
 
         def report_target(self, grasp, buffer_id=None):
             p = grasp.obj.pose.position
-            report('cell', dict(target=dict(sid=buffer_id, x=p.x, y=p.y, z=grasp.tcp_z), rejected=None,
+            target = dict(sid=buffer_id, x=p.x, y=p.y, z=grasp.tcp_z,
+                          code=grasp.obj.code, stl_pose=grasp.obj.shape)
+            report('cell', dict(target=target, rejected=None,
                                 status=f'{grasp.obj.code} · 파지 대상'))
 
         def plan_pick_descent(self, grasp, start, open_angle, stage):
@@ -598,6 +600,8 @@ def worker(speed, inspection, commands, events, poses=None):
             report_detections(self, seen, report)
             if index is not None and not problem:
                 report_close_obstacles(seen, index, report)
+                if any((entry.get('close') or {}).get('reclassified') for entry in self.close_entries or ()):
+                    report('placement', None)
             report('close', (*scene_event(self), self.close_entries, self.source_index, index, problem))
 
         def run_feed(self):
@@ -644,9 +648,19 @@ def worker(speed, inspection, commands, events, poses=None):
 
         def pick(self, grasp, *, buffer_id=None):
             self.report_target(grasp, buffer_id)
+            label = self.buffer_source.get('label') if self.buffer_source else self.top_decision()
+            report('cell', dict(held_label=label or '?'))
             if grasp.obj.shape == 'hex' or side_box.transverse_hex(grasp.obj.code, grasp.obj.shape):
                 report('log', '최종 계획 · ' + ba_tip.hex_grasp_summary(grasp))
             return super().pick(grasp, buffer_id=buffer_id)
+
+        def look_at_held(self, grasp):
+            label = super().look_at_held(grasp)
+            if label in ('H', 'F', 'N'):
+                # Retire the provisional '?' destination until delivery replans.
+                report('placement', None)
+                report('cell', dict(held_label=label))
+            return label
 
         def run_action(self, client, goal, timeout, what):
             report('log', what)
