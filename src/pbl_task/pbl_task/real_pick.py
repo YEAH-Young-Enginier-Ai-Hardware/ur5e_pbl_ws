@@ -128,6 +128,9 @@ class RealPick(PickDemo):
         suffix = '' if self.cell_layout == 'current' else '_' + self.cell_layout
         self.state_path = os.path.expanduser(str(self.declare_parameter(
             'pallet_state', f'~/ur5e_pbl_ws/data/real/pallet_state{suffix}.json').value))
+        if os.getenv('PBL_VIRTUAL_CELL') and os.path.realpath(self.state_path).startswith(
+                os.path.realpath(os.path.expanduser('~/ur5e_pbl_ws/data/real')) + os.sep):
+            raise ValueError('the virtual cell must not use the real pallet records (set pallet_state)')
         self.reset_pallet = bool(self.declare_parameter('reset_pallet', False).value)
         if self.mode not in self.MODES:
             raise ValueError(f"mode must be one of {self.MODES}, not {self.mode!r}")

@@ -7,6 +7,7 @@ import select
 import sys
 import termios
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -52,6 +53,10 @@ def task_args(options):
                   inspection_scaling=inspection, wrist_speed=.4, full_open=True, refine=True,
                   refine_match=.02, read_labels=False, wrist_labels=False, startup_timeout=30.,
                   arm_action=f'/{ARM}/follow_joint_trajectory')
+    folder = getattr(options, 'virtual_dir', None)
+    if folder:
+        # Records, inspection photos, the task lock and the cycle marker of the virtual cell.
+        params['pallet_state'] = str(Path(folder)/'pallet_state.json')
     args = ['--ros-args']
     for key, value in params.items():
         if isinstance(value, bool):
@@ -1092,6 +1097,16 @@ class RealFeed(RealVertical):
         return False
 
 
+def virtual_domain(folder):
+    """The virtual records belong to the virtual cell only, and real ones never to it."""
+    inside = os.getenv('PBL_VIRTUAL_CELL') or None
+    if bool(folder) != bool(inside):
+        raise Failure('가상 셀은 virtual_cell.launch.py로 실행하세요.' if folder else
+                      '가상 셀 환경에서는 --virtual-dir가 필요합니다. 실물 기록은 사용하지 않습니다.')
+    if folder and (inside == '0' or os.getenv('ROS_DOMAIN_ID') != inside or os.getenv('ROS_LOCALHOST_ONLY') != '1'):
+        raise Failure('가상 셀은 격리된 ROS 도메인에서만 실행합니다.')
+
+
 def main():
     parser = argparse.ArgumentParser(description='Front90 single-layer feed. Defaults to a stationary check.')
     parser.add_argument('--execute', action='store_true', help='Enable one cycle per GO at a local terminal')
@@ -1101,12 +1116,15 @@ def main():
     parser.add_argument('--inspection', choices=INSPECTION_MODES, default='yolo',
                         help='yolo: classify H/F/N; photo: keep the inspection motion and save a photo')
     parser.add_argument('--detector', action='store_true', help='Require wrist and fixed sticker publishers')
+    parser.add_argument('--virtual-dir', help='Records folder of virtual_cell.launch.py. Set by that launch only.')
     options = parser.parse_args()
+    virtual_domain(options.virtual_dir)
     if options.panel:
         if options.detector:
             parser.error('--detector uses external publishers and is available in terminal mode only.')
         from .feed_panel import main as show_panel
-        return show_panel(speed=options.speed, inspection=options.inspection, connect=True)
+        virtual = {'virtual_dir': options.virtual_dir} if options.virtual_dir else {}
+        return show_panel(speed=options.speed, inspection=options.inspection, connect=True, **virtual)
     if options.execute and not sys.stdin.isatty():
         parser.error('--execute requires an interactive terminal')
     real_vertical.main(RealFeed, task_args(options))

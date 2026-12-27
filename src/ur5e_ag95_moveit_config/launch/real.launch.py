@@ -13,6 +13,10 @@ The driver gets the combined model (urdf/ur5e_ag95_real.urdf.xacro: UR descripti
 with the robot's own calibration, AG95, wrist D435i, table) so a single
 robot_state_publisher publishes the whole TF tree. MoveIt uses the same model and
 the same planning group names as simulation. The real B_A TCP is 25.1 mm longer.
+
+hardware:=virtual keeps everything above and only swaps the UR driver, the AG95 driver
+and the two RealSense nodes for MuJoCo (scripts/virtual_hardware.py, virtual_camera.py).
+Start it through pbl_task virtual_cell.launch.py, which isolates the ROS domain.
 """
 import os
 import subprocess
@@ -31,6 +35,23 @@ from ur5e_ag95_moveit_config.move_group_env import move_group_environment
 
 PACKAGE = 'ur5e_ag95_moveit_config'
 XACRO = 'ur5e_ag95_real.urdf.xacro'
+
+
+MUJOCO_PYTHON = os.environ.get('MUJOCO_PYTHON', '/home/taehyun/venvs/fr5_mujoco/bin/python')
+
+
+def virtual_cell(arg, config, urdf):
+    """Arguments shared by the virtual hardware and cameras. Refuses the operator's ROS domain."""
+    domain = os.environ.get('ROS_DOMAIN_ID', '0')
+    if domain in ('', '0') or os.environ.get('ROS_LOCALHOST_ONLY') != '1' or os.environ.get('PBL_VIRTUAL_CELL') != domain:
+        raise RuntimeError('hardware:=virtual: use "ros2 launch pbl_task virtual_cell.launch.py" (isolated ROS domain)')
+    if arg('cell_layout') != 'vertical_x340' or arg('gripper') != 'dh':
+        raise ValueError('hardware:=virtual models cell_layout:=vertical_x340 with gripper:=dh')
+    folder = Path(arg('virtual_dir')).expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder/'robot.urdf').write_text(urdf)
+    return ['--urdf', str(folder/'robot.urdf'), '--cameras', str(config/'real/cameras.yaml'),
+            '--front-preview', str(config/'real/front_multi_preview.json'), '--seed', arg('virtual_seed')]
 
 
 def start(context):
@@ -58,6 +79,16 @@ def start(context):
     common = [desc, semantic, kin, planning, {'robot_description_planning': load(config/'limits.yaml')}]
 
     actions = []
+    virtual = arg('hardware') == 'virtual'
+    if virtual:
+        virtual_args = virtual_cell(arg, config, urdf)
+        actions += [
+            ExecuteProcess(cmd=[MUJOCO_PYTHON, str(root/'scripts/virtual_hardware.py'), *virtual_args,
+                                '--lying', arg('virtual_lying'), '--supply',
+                                *(['--auto-supply'] if arg('virtual_auto_supply').lower() == 'true' else []),
+                                *(['--viewer'] if arg('virtual_viewer').lower() == 'true' else [])], output='screen'),
+            # Default rate, as ur_control.launch.py: five times the TF starves the estimator.
+            Node(package='robot_state_publisher', executable='robot_state_publisher', parameters=[desc])]
     layout = arg('cell_layout')
     x0, x1, y0, y1 = LAYOUTS[layout]['staging']
     cloud = arg('cloud_mode')
@@ -68,7 +99,7 @@ def start(context):
     if calibration or cloud == 'dual':
         from pbl_perception.front_calibration import load as load_calibration
         load_calibration(calibration)
-    if arg('driver').lower() == 'true':
+    if arg('driver').lower() == 'true' and not virtual:
         actions.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(
                 Path(get_package_share_directory('ur_robot_driver'))/'launch/ur_control.launch.py')),
@@ -88,7 +119,14 @@ def start(context):
         if ('FASTRTPS_DEFAULT_PROFILES_FILE' not in os.environ and
                 os.environ.get('RMW_IMPLEMENTATION', 'rmw_fastrtps_cpp') == 'rmw_fastrtps_cpp'):
             camera_env['FASTRTPS_DEFAULT_PROFILES_FILE'] = str(config/'fastdds_large_images.xml')
-        for cam in cameras.values():
+        if virtual:
+            for name in cameras:
+                actions.append(ExecuteProcess(
+                    cmd=[MUJOCO_PYTHON, str(root/'scripts/virtual_camera.py'), '--camera', name, *virtual_args,
+                         '--mount-error='+arg('virtual_mount_error'),
+                         *([] if arg('virtual_noise').lower() == 'true' else ['--no-noise'])],
+                    additional_env=dict(camera_env, MUJOCO_GL=os.environ.get('MUJOCO_GL', 'egl')), output='screen'))
+        for cam in () if virtual else cameras.values():
             # Node name 'camera' under the namespace gives /<namespace>/camera/... topics
             # (as in the simulation); camera_name sets the TF frame prefix.
             actions.append(Node(
@@ -135,7 +173,13 @@ def start(context):
                         options['front_calibration'] = calibration
                     preview = arg('front_preview') or config/'real/front_multi_preview.json'
                     options['front_preview'] = str(Path(preview).expanduser().resolve())
-            actions.append(Node(package='pbl_perception', executable='object_estimator', output='screen',
+                if virtual:
+                    # Never mix virtual scans with the saved real ones.
+                    options['cad_directory'] = str(Path(arg('virtual_dir')).expanduser()/'cad')
+            # Virtual: the same node with its TF on a separate thread, see the script.
+            estimator = (dict(executable='python3', arguments=[str(root/'scripts/virtual_estimator.py')]) if virtual
+                         else dict(package='pbl_perception', executable='object_estimator'))
+            actions.append(Node(**estimator, output='screen',
                                 additional_env=env,
                                 parameters=[{**options, 'sim_depth_noise': False, 'detector': detector,
                                              'debug_image': camera_view,
@@ -169,7 +213,8 @@ def start(context):
     else:
         # DH driver in /gripper (its own controller manager and standalone TF, kept out
         # of the cell's TF tree) + the bridge to the simulation's gripper interface.
-        actions.append(IncludeLaunchDescription(
+        # The virtual hardware already speaks the DH driver's topics.
+        actions += [] if virtual else [IncludeLaunchDescription(
             PythonLaunchDescriptionSource(str(
                 Path(get_package_share_directory('dh_gripper_driver'))/'launch/dh_ag95_control.launch.py')),
             launch_arguments={
@@ -178,7 +223,7 @@ def start(context):
                 'use_mock_hardware': 'true' if gripper == 'mock' else 'false',
                 'force_multiplier': arg('gripper_force'),
                 'gui': 'false',
-            }.items()))
+            }.items())]
         actions.append(ExecuteProcess(cmd=['python3', str(root/'scripts/ag95_bridge.py'), '--ros-args',
                                            '-p', f"close_speed:={float(arg('gripper_close_speed'))}"],
                                       output='screen'))
@@ -196,7 +241,8 @@ def start(context):
             # Real hardware: tight start check, little slack on execution time.
             'trajectory_execution.allowed_start_tolerance': 0.01,
             'trajectory_execution.allowed_goal_duration_margin': 0.5,
-            'trajectory_execution.allowed_execution_duration_scaling': 1.2,
+            # The virtual arm falls behind the clock when the computer is busy.
+            'trajectory_execution.allowed_execution_duration_scaling': 4. if virtual else 1.2,
             'publish_planning_scene': True,
             'publish_geometry_updates': True,
             'publish_state_updates': True,
@@ -212,6 +258,15 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('cell_layout', default_value='current', choices=('current', *VERTICAL_POSES),
                               description='physical layout for MoveIt and the wrist perception region'),
+        DeclareLaunchArgument('hardware', default_value='real', choices=('real', 'virtual'),
+                              description='virtual: MuJoCo arm, AG95 and cameras, see virtual_cell.launch.py'),
+        DeclareLaunchArgument('virtual_dir', default_value='~/.ros/pbl_virtual_cell'),
+        DeclareLaunchArgument('virtual_seed', default_value='1'),
+        DeclareLaunchArgument('virtual_lying', default_value='0.15'),
+        DeclareLaunchArgument('virtual_auto_supply', default_value='true'),
+        DeclareLaunchArgument('virtual_viewer', default_value='true'),
+        DeclareLaunchArgument('virtual_noise', default_value='true'),
+        DeclareLaunchArgument('virtual_mount_error', default_value='0,0,0,0,0,0'),
         DeclareLaunchArgument('robot_ip', default_value='192.168.0.2'),
         DeclareLaunchArgument('driver', default_value='true',
                               description='start ur_robot_driver with the combined model'),

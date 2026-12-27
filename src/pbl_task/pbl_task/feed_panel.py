@@ -1,5 +1,6 @@
 """Operator panel for individual observations, picks and confirmed supply rounds."""
 from collections import Counter, deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
 import math
@@ -27,6 +28,24 @@ from .real_feed import BATCH_COUNT, LABEL_TARGETS, SERIES_COUNT, Failure, RealFe
 
 SCAN_LABELS = {view: f'{angle}°' if angle else '수직' for view, angle in wrist_scan.VIEWS.items()}
 SCAN_LABELS.update({name: f'{p[2]*1000:.0f} mm' for name, p in wrist_scan.NEAR_VIEWS.items()})
+REAL_AGES = real_vertical.DETECTION_AGE, real_vertical.FINISH_AGE
+VIRTUAL_AGE = 8.    # s, virtual cell only
+
+
+def listening(node, work):
+    """Run work on its own thread while the node keeps reading feedback (virtual cell only).
+
+    The computer that simulates the cell needs up to a second for a sticker reading.
+    Unread joint states would then look like a lost arm.
+    """
+    pool = ThreadPoolExecutor(1)
+
+    def run(*args):
+        future = pool.submit(work, *args)
+        while not future.done():
+            node.pause(.01)
+        return future.result()
+    return run
 
 
 def scene_event(node, tilt=None):
@@ -486,7 +505,7 @@ def operate(node, commands, report):
     return False
 
 
-def worker(speed, inspection, commands, events, poses=None):
+def worker(speed, inspection, commands, events, poses=None, virtual_dir=None):
     from .cell_view import body_shape, route_points
 
     def report(kind, text):
@@ -575,6 +594,8 @@ def worker(speed, inspection, commands, events, poses=None):
             if self.front_yolo:
                 for camera in self.front_yolo.cameras.values():
                     camera.on_preview = lambda stream: report('yolo', stream)
+                if virtual_dir:
+                    self.front_yolo.detector.detect = listening(self, self.front_yolo.detector.detect)
             self.clouds = deque(maxlen=3)
             self.create_subscription(PointCloud2, '/pbl/perception/cloud', lambda msg: self.clouds.append(msg), 3)
             self.fixed_previews = deque(maxlen=3)
@@ -672,8 +693,21 @@ def worker(speed, inspection, commands, events, poses=None):
                     logging.exception('Cell display trajectory unavailable')
             return super().run_action(client, goal, timeout, what)
 
+        def detect_here(self, *args, **kwargs):
+            objects = super().detect_here(*args, **kwargs)
+            if virtual_dir:
+                age = (self.get_clock().now() - Time.from_msg(self.objects.header.stamp)).nanoseconds * 1e-9
+                limit = REAL_AGES[(getattr(self, 'capture_history', None) or [''])[0] == 'finish']
+                if age > limit:
+                    report('log', f'가상 셀 · 인식 {age:.1f}초 · 실물 허용 {limit:.1f}초 초과 · 계속 진행')
+            return objects
+
+    if virtual_dir:
+        # This computer also draws both cameras, and nothing moves a virtual part meanwhile.
+        real_vertical.DETECTION_AGE = real_vertical.FINISH_AGE = VIRTUAL_AGE
     # real_vertical.main owns the shared task lock and handles shutdown.
-    options = SimpleNamespace(speed=speed, inspection=inspection, execute=True, detector=False, panel=True)
+    options = SimpleNamespace(speed=speed, inspection=inspection, execute=True, detector=False, panel=True,
+                              virtual_dir=virtual_dir)
     try:
         real_vertical.main(PanelFeed, task_args(options), on_error=lambda text: report('log', text))
     except SystemExit as exc:
@@ -691,7 +725,7 @@ class Panel:
     center_only = False
     pending = False
 
-    def __init__(self, root, *, preview=Path('data/analysis/front_preview.json')):
+    def __init__(self, root, *, preview=Path('data/analysis/front_preview.json'), virtual_dir=None):
         import tkinter as tk
         from tkinter import ttk
         from tkinter.scrolledtext import ScrolledText
@@ -702,6 +736,7 @@ class Panel:
         from .yolo_view import YoloView
 
         self.root = root
+        self.virtual_dir = virtual_dir
         self.viewer = Viewer(root, SimpleNamespace(snapshot=None, preview=preview), operator=True)
         self.camera = YoloView(self.viewer)
         self.pallet = PalletView(self.viewer, self.camera)
@@ -712,7 +747,7 @@ class Panel:
         frame.pack(fill='both', expand=True, padx=15, pady=14)
         self.speed = tk.StringVar(value='standard')
         self.inspection = tk.StringVar(value='yolo')
-        self.state = tk.StringVar(value='연결 전 · 실물 작업 대기')
+        self.state = tk.StringVar(value='연결 전 · 가상 셀 작업 대기' if virtual_dir else '연결 전 · 실물 작업 대기')
         self.events = Queue()
         self.poses = deque(maxlen=1)
         self.commands = Queue()
@@ -745,7 +780,7 @@ class Panel:
             return ttk.Button(parent, text=title, command=cmd, style=style+'.TButton', width=1)
 
         line = row(0)
-        label(line, '실물 작업', 16, bold=True).pack(side='left')
+        label(line, '가상 셀 작업' if virtual_dir else '실물 작업', 16, bold=True).pack(side='left')
         self.connect = control(line, '로봇 연결', self.start)
         self.connect.pack(side='right', ipadx=38)
         self.indicator = label(frame, '', 10, CYAN, True, textvariable=self.state, wraplength=309)
@@ -874,7 +909,7 @@ class Panel:
         self.state.set('로봇과 팔레트 상태 확인 중')
         self.poses.clear()
         self.thread = Thread(target=worker, args=(self.speed.get(), self.inspection.get(), self.commands,
-                                                  self.events, self.poses))
+                                                  self.events, self.poses, self.virtual_dir))
         self.update_buttons()
         self.thread.start()
 
@@ -1011,10 +1046,13 @@ class Panel:
         self.root.after(80, self.poll)
 
 
-def main(*, speed='standard', inspection='yolo', connect=False, preview=Path('data/analysis/front_preview.json')):
+def main(*, speed='standard', inspection='yolo', connect=False, preview=Path('data/analysis/front_preview.json'),
+         virtual_dir=None):
     import tkinter as tk
     root = tk.Tk()
-    panel = Panel(root, preview=preview)
+    panel = Panel(root, preview=preview, virtual_dir=virtual_dir)
+    if virtual_dir:
+        root.title('가상 셀 (MuJoCo)   |   실물 아님   |   3D 인식과 적재')
     panel.speed.set(speed)
     panel.inspection.set(inspection)
     if connect:

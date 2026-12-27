@@ -1,6 +1,6 @@
 # UR5e 프로젝트 런치 파일 안내
 
-프로젝트가 직접 제공하는 런치 파일은 7개다. 외부 UR·DH 드라이버 런치는 실물 통합 런치에서 불러온다. 전체 명령은 [실물 실행 순서](real_commands_ko.md)를 참고한다.
+프로젝트가 직접 제공하는 런치 파일은 8개다. 외부 UR·DH 드라이버 런치는 실물 통합 런치에서 불러온다. 전체 명령은 [실물 실행 순서](real_commands_ko.md)를 참고한다.
 
 ## 어떤 파일을 실행할까?
 
@@ -13,6 +13,7 @@
 | ur5e_ag95_moveit_config · [sim.launch.py](../src/ur5e_ag95_moveit_config/launch/sim.launch.py) | MuJoCo, MoveIt, RViz, 가상 RGB-D | 기본값은 인식 꺼짐. 작업 데모는 별도다. |
 | pbl_task · [sim_pick.launch.py](../src/pbl_task/launch/sim_pick.launch.py) | sim.launch.py와 인식, pick_demo를 함께 실행 | 기본 18개 연습 세트다. 실물 22개 패널과 동작이 다르다. |
 | pbl_task · [sim_feed.launch.py](../src/pbl_task/launch/sim_feed.launch.py) | 실물 URDF, MoveIt, RViz로 22개 작업 재현 | 단독 실행한다. 실물 런치가 필요 없다. |
+| pbl_task · [virtual_cell.launch.py](../src/pbl_task/launch/virtual_cell.launch.py) | 실물 런치와 실물 패널을 MuJoCo 셀에서 실행. 3D 복원, 근접 확인, YOLO, 파지, 적재 | 단독 실행한다. 별도 ROS 도메인을 쓰며 로봇에 연결하지 않는다. |
 
 ## 실물 모델로 가상 적재
 
@@ -149,6 +150,42 @@ ros2 launch ur5e_ag95_moveit_config sim.launch.py layout:=random seed:=7 percept
 ros2 launch pbl_task sim_pick.launch.py
 ```
 
+## 가상 셀에서 실물 로직 확인
+
+`virtual_cell.launch.py`는 real.launch.py와 실물 작업 패널을 그대로 실행하고, UR 드라이버·DH 드라이버·RealSense 노드 두 개만 MuJoCo로 바꾼다. 인식, 다각도 정합, 근접 재확인, YOLO, 파지·적재 코드는 실물과 같은 파일이다.
+
+```bash
+cd ~/ur5e_pbl_ws
+source /opt/ros/humble/setup.bash
+source ~/realsense_ws/install/local_setup.bash
+source install/local_setup.bash
+ros2 launch pbl_task virtual_cell.launch.py
+```
+
+창은 세 개가 열린다. MuJoCo 화면, 실물과 같은 패널(제목에 가상 셀 표시), 그리고 물체 공급과 정답 비교 창이다. 3D 복원만 볼 때는 패널에서 `다각도 3D 스캔만`을 누른다. 정답 비교 창에 부품별 위치·윗면·회전 오차가 표시된다. `전체 적재 시작`은 실물과 같이 4개마다 멈추며, 다음 물체가 놓이면 패널의 `4개 공급 완료`를 눌러 이어 간다.
+
+| 인자 | 기본값 | 내용 |
+|---|---|---|
+| seed | 1 | 부품 배치, 라벨 위치, 색 |
+| lying | 0.15 | 박스와 육각기둥을 눕혀 놓는 비율 |
+| auto_supply | true | 공급 영역이 비고 팔이 수직 스캔에서 기다리면 다음 물체를 놓음 |
+| noise | true | 실물 스캔에 맞춘 깊이 잡음, 윤곽 결손, 스테레오 그림자 |
+| mount_error | 0,0,0,0,0,0 | 손목 카메라 장착 오차 x,y,z mm, rx,ry,rz 도 |
+| viewer, panel | true | false로 하면 창 없이 실행 |
+
+- ROS 도메인 77과 이 PC 내부 통신만 사용한다. 다른 터미널에서 토픽을 보려면 `export ROS_DOMAIN_ID=77 ROS_LOCALHOST_ONLY=1`을 먼저 실행한다.
+- 적재 기록과 3D 저장 파일은 `~/.ros/pbl_virtual_cell/<실행 시각>/`에 새로 만든다. 실물의 `data/real`과 `~/.ros/pbl_cad`는 사용하지 않는다.
+- 학습 등 다른 작업이 CPU를 많이 쓰면 프레임 부족으로 멈추거나 `가상 셀이 느려졌습니다` 경고가 나올 수 있다. 3D 결과를 볼 때는 다른 작업을 줄인다.
+- 천은 평평하게 두었고 검은 광택 면의 결손은 재현하지 않는다. 라벨은 H·F·N 모두 실물 스티커 사진이다.
+- 인식이 실물 허용(2.5초, 다각도 종료 3초)을 넘으면 로그에 `실물 허용 초과`를 남기고 8초까지 계속한다. 실물에서는 그 시점에 멈춘다.
+- YOLO 판독은 별도 스레드에서 돌린다. 시뮬레이션과 PC를 나눠 쓰면 판독이 0.5초를 넘어 관절 피드백 끊김으로 멈추기 때문이다. 실물 패널의 처리 순서는 바꾸지 않았다.
+
+ROS 없이 복원 정확도만 여러 배치로 재려면 다음을 쓴다.
+
+```bash
+~/venvs/fr5_mujoco/bin/python src/pbl_cell/tools/virtual_scan.py --seeds 1-10 --lying 0.25
+```
+
 ## 인자만 조회하기
 
 다음 명령은 런치 인자를 출력한 뒤 종료한다.
@@ -160,4 +197,5 @@ ros2 launch pbl_task real_front90.launch.py --show-args
 ros2 launch pbl_task real_pick.launch.py --show-args
 ros2 launch ur5e_ag95_moveit_config sim.launch.py --show-args
 ros2 launch pbl_task sim_pick.launch.py --show-args
+ros2 launch pbl_task virtual_cell.launch.py --show-args
 ```

@@ -16,7 +16,8 @@ setup(
          ['../../docs/sticker-vision/hfn-20261217/sticker_hfn_release.zip']),
         ('share/' + package_name + '/scenarios', ['scenarios/dec19.json', 'scenarios/dec19_labels.json', 'scenarios/sim_feed.rviz']),
         ('share/' + package_name + '/launch', ['launch/sim_feed.launch.py', 'launch/sim_pick.launch.py', 'launch/real_pick.launch.py',
-                                                'launch/real_vertical.launch.py', 'launch/real_front90.launch.py']),
+                                                'launch/real_vertical.launch.py', 'launch/real_front90.launch.py',
+                                                'launch/virtual_cell.launch.py']),
     ],
     install_requires=['setuptools'],
     tests_require=['pytest'],
@@ -34,6 +35,7 @@ setup(
             'sim_feed = pbl_task.sim_feed:main',
             'feed_panel = pbl_task.feed_panel:main',
             'jog = pbl_task.jog:main',
+            'virtual_operator = pbl_task.virtual_operator:main',
         ],
     },
 )
