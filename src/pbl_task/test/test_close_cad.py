@@ -37,7 +37,7 @@ def test_only_one_consistent_recent_target():
 
 def aligned_info(**changes):
     info = dict(method='top_iou', targeted=True, top_iou={'C4': .93}, aligned=True, scan_iou=.80,
-                shift_mm=1., turn_deg=0., max_shift_mm=10., max_turn_deg=10.)
+                shift_mm=1., turn_deg=0., max_shift_mm=15., max_turn_deg=10.)
     info.update(changes)
     return info
 
@@ -267,9 +267,9 @@ def test_close_retry_never_bypasses_validation(case, expected, attempts):
 
 
 @pytest.mark.parametrize('close, problem', [
-    (box(.608, .055, 4.), ''),                    # 9.4 mm, 4 deg
+    (box(.613, .056, 4.), ''),                    # 14.3 mm, 4 deg
     (box(.600, .050, 94.), ''),                   # B4 is square: 94 deg is a 4 deg turn
-    (box(.609, .055, 0.), '한도'),                 # 10.3 mm
+    (box(.614, .057, 0.), '한도'),                 # 15.7 mm
     (box(.600, .050, 12.), '한도'),                # 12 deg
     (box(.600, .050, 0.), '높이')])                # top Z changed
 def test_close_alignment_bound_is_rechecked_from_published_poses(close, problem):
@@ -332,7 +332,7 @@ def test_close_view_may_replace_the_scan_identity_by_a_clearly_better_top():
     plain = {k: v for k, v in info.items() if k != 'reclassified'}
     assert '다릅니다' in close_match(scan, [close], [dict(entries[0], close=plain)], .020)[1]
     far = deepcopy_msg(close)
-    far.pose.position.x += .012
+    far.pose.position.x += .017
     assert '한도' in close_match(scan, [far], entries, .020)[1]      # the target itself may not move
 
 
@@ -357,3 +357,77 @@ def test_reidentified_part_is_planned_and_moved_as_the_close_view_part():
     assert 'C1 → B2 누움' in n.status.call_args.args[0]
     body, = n.apply_objects.call_args.args[0]
     assert list(body.primitives[0].dimensions)[:2] == pytest.approx([.042, .045])
+
+
+def close_sequence(n, *views):
+    """Successive close captures. Returns the targets sent to the estimator."""
+    n.status, targets, views = Mock(), [], iter(views)
+
+    def capture(client, target):
+        targets.append(target)
+        close, info = next(views)
+        n.close_entries = [dict(code=close.code, accepted=close.accepted, close=info)]
+        return [close]
+    n.capture_at_rest = capture
+    n.create_client.return_value.wait_for_service.return_value = True
+    return targets
+
+
+def test_alignment_at_its_limit_is_captured_again_at_the_corrected_position():
+    # Seen in the virtual cell: an upright B3 scanned as a lying B6, 18.3 mm off.
+    n = make_node()
+    scan, close, info = c1_scan_and_b2_close()
+    x = scan.pose.position.x
+    first, final = deepcopy_msg(close), deepcopy_msg(close)
+    first.pose.position.x, first.pose.position.y = x + .0148, scan.pose.position.y
+    final.pose.position.x, final.pose.position.y = x + .0183, scan.pose.position.y
+    targets = close_sequence(n, (first, info), (final, info))
+    assert n.observe_close(NS(obj=scan, yaw=.3)) == [final]
+    assert targets[0] is scan and scan.pose.position.x == x      # the scan itself stays unchanged
+    assert targets[1].pose.position.x == pytest.approx(x + .0148)
+    assert (targets[1].code, targets[1].shape) == (scan.code, scan.shape)      # identity judged again
+    assert targets[1].pose.orientation == scan.pose.orientation
+    aimed = n.move_for_close.call_args.args[0]
+    assert n.move_for_close.call_count == 2 and aimed.obj is targets[1] and aimed.yaw == .3
+    n.report_close.assert_called_once_with([final], 0, '')
+    assert '재촬영 1/2' in n.status.call_args_list[0].args[0] and '18.3 mm' in n.status.call_args.args[0]
+
+
+@pytest.mark.parametrize('shifts, problem', [
+    ((.0145, .0002, .0050), ''),             # the second capture ends near its bound too, the third settles
+    ((.0145, 0., .0145), '한도 15 mm 도달'),         # back and forth, never settled
+    ((.0145, .0205), '20 mm 초과')])       # settled, but too far from the scan
+def test_repeated_captures_settle_or_refuse(shifts, problem):
+    n = make_node()
+    info = aligned_info(top_iou={'B4': .9})
+    targets = close_sequence(n, *((box(.600+x, .050, 3.), info) for x in shifts))
+    if problem:
+        with pytest.raises(pd.Failure, match=problem):
+            n.observe_close(NS(obj=box(), yaw=0.))
+        assert problem in n.report_close.call_args.args[2]
+    else:
+        final, = n.observe_close(NS(obj=box(), yaw=0.))
+        assert final.pose.position.x == pytest.approx(.6050)
+    assert len(targets) == len(shifts) and n.report_close.call_count == 1
+    assert targets[1].pose.orientation == box(0., 0., 3.).pose.orientation      # same part: keep its turn
+
+
+@pytest.mark.parametrize('close, problem', [(box(.6135, .050), ''), (box(.617, .050), '초과')])
+def test_no_second_capture_inside_the_limit_or_after_a_failed_check(close, problem):
+    n = make_node()
+    targets = close_sequence(n, (close, aligned_info(top_iou={'B4': .9})))
+    if problem:
+        with pytest.raises(pd.Failure, match=problem):
+            n.observe_close(NS(obj=box(), yaw=0.))
+    else:
+        assert n.observe_close(NS(obj=box(), yaw=0.)) == [close]
+    assert len(targets) == 1 and n.move_for_close.call_count == 1
+
+
+def test_a_buffered_part_keeps_its_own_tighter_bound():
+    info = aligned_info(top_iou={'B4': .9})
+    entries = [dict(code='B4', accepted=True, close=info)]
+    for x, supply, buffer in ((.6095, '', ''), (.6120, '', '한도 10 mm'), (.6160, '한도 15 mm', '한도 10 mm')):
+        for limit, flag in ((supply, False), (buffer, True)):
+            problem = close_match(box(), [box(x, .050)], entries, .020, buffer=flag)[1]
+            assert limit in problem if limit else not problem

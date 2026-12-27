@@ -1,5 +1,6 @@
 """Commission and run upright pallet loading with the real UR5e and DH AG95."""
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import asdict
 import fcntl
 import math
@@ -26,7 +27,7 @@ from pbl_perception import side_box, side_hex
 from pbl_perception.cad import MIN_TOP_IOU, top_iou_min
 from pbl_perception.close_top import (
     FLAT_BAND, HEX_HEIGHT_TOLERANCE, HEX_MIN_SECTION_POINTS, HEX_SECTIONS,
-    MAX_SHIFT as CLOSE_SHIFT, MAX_TURN as CLOSE_TURN,
+    BUFFER_SHIFT, MAX_SHIFT as CLOSE_SHIFT, MAX_TURN as CLOSE_TURN,
 )
 from pbl_perception.catalog import CATALOG, HEIGHT_TOLERANCE, RESIDUAL_BOX, yaw_symmetry
 from pbl_perception.fragments import FRAGMENT_REASONS, obstacle_groups
@@ -194,6 +195,10 @@ def relaxed(obj):
 # A box or hexagonal prism on a side face with a known face. An ambiguous
 # box face stays excluded.
 LYING_REASONS = (side_box.UNCERTAIN, side_box.CONFIRMED, side_hex.UNCERTAIN, side_hex.CONFIRMED)
+# A search stopped by its bound ends within 1 mm of it, depending on the direction of its grid.
+CLOSE_LIMIT = CLOSE_SHIFT - .001
+CLOSE_RECAPTURES = 2
+CLOSE_TOTAL = .020     # from the scan, over all captures
 # The close top outline replaced the scan's identity (close_top reclassified).
 RECLASSIFIED_REASON = 'identity from the close top outline'
 
@@ -349,6 +354,21 @@ def wrap(angle, period):
     return (angle+period/2) % period - period/2
 
 
+def planar(a, b):
+    """Horizontal distance between two detected tops (m)."""
+    p, q = a.pose.position, b.pose.position
+    return math.hypot(q.x-p.x, q.y-p.y)
+
+
+def moved_target(scan, close):
+    """The scan target at the corrected position. Its identity is judged again there."""
+    target = deepcopy(scan)
+    target.pose.position.x, target.pose.position.y = close.pose.position.x, close.pose.position.y
+    if (close.code, close.shape) == (scan.code, scan.shape):
+        target.pose.orientation = deepcopy(close.pose.orientation)
+    return target
+
+
 def close_match(scan, seen, entries, radius, *, buffer=False):
     """Return the candidate index even on rejection, so the UI can show the evidence."""
     checks = [(i, entry['close']) for i, entry in enumerate(entries or ())
@@ -375,9 +395,10 @@ def close_match(scan, seen, entries, radius, *, buffer=False):
         p, q = scan.pose.position, obj.pose.position
         shift = math.hypot(q.x-p.x, q.y-p.y)
         turn = 0. if changed else abs(wrap(yaw_of(obj)-yaw_of(scan), side_box.symmetry_of(scan)))
-        if shift > CLOSE_SHIFT+1e-6 or turn > CLOSE_TURN+1e-6:
+        limit = BUFFER_SHIFT if buffer else CLOSE_SHIFT
+        if shift > limit+1e-6 or turn > CLOSE_TURN+1e-6:
             return i, (f'근접 정렬 이동 {shift*1000:.1f} mm · 회전 {math.degrees(turn):.1f}° · '
-                       f'한도 {CLOSE_SHIFT*1000:.0f} mm · {math.degrees(CLOSE_TURN):.0f}° 초과')
+                       f'한도 {limit*1000:.0f} mm · {math.degrees(CLOSE_TURN):.0f}° 초과')
         if obj.shape == side_box.HEX_SIDE and not buffer and changed:
             # Bind the diagnostic to both poses and the planner's table frame.
             measured = info.get('hex_height')
@@ -991,9 +1012,32 @@ class RealVertical(RealPick):
         with self.close_detector(targeted=True) as client:
             if not .26 <= self.refine_height <= .34:
                 raise Failure('손목 근접 보정 촬영 거리는 260~340 mm입니다.')
-            self.move_for_close(grasp)
-            seen = self.capture_at_rest(client=client, target=grasp.obj)
-        index, problem = close_match(grasp.obj, seen, self.close_entries, self.refine_match)
+            target = grasp.obj
+            for attempt in range(CLOSE_RECAPTURES + 1):
+                self.move_for_close(SimpleNamespace(obj=target, yaw=grasp.yaw) if attempt else grasp)
+                seen = self.capture_at_rest(client=client, target=target)
+                index, problem = close_match(target, seen, self.close_entries, self.refine_match)
+                if problem or not self.close_entries[index]['close'].get('aligned'):
+                    break
+                shift, total = planar(target, seen[index]), planar(grasp.obj, seen[index])
+                if total > CLOSE_TOTAL:
+                    problem = (f'근접 재촬영 총 이동 {total*1000:.1f} mm · '
+                               f'스캔 대비 한도 {CLOSE_TOTAL*1000:.0f} mm 초과')
+                    break
+                if shift < CLOSE_LIMIT:
+                    if attempt:
+                        self.status(f'{seen[index].code} 근접 재촬영 정렬 완료 · '
+                                    f'스캔 대비 총 이동 {total*1000:.1f} mm')
+                    break
+                # The outline may lie beyond the search. Its overlap passes, its pose is not measured.
+                if attempt == CLOSE_RECAPTURES:
+                    problem = f'재촬영 {attempt}회 후에도 근접 정렬 이동 한도 {CLOSE_SHIFT*1000:.0f} mm 도달'
+                    break
+                message = (f'{grasp.obj.code} 근접 정렬 이동 {shift*1000:.1f} mm · 한도 {CLOSE_SHIFT*1000:.0f} mm 도달 · '
+                           f'보정 위치에서 재촬영 {attempt+1}/{CLOSE_RECAPTURES}')
+                self.get_logger().warning(message)
+                self.status(message)
+                target = moved_target(grasp.obj, seen[index])
         self.report_close(seen, index, problem)
         if problem:
             raise Failure(f'{grasp.obj.code} 근접 재검증 실패 · {problem}')

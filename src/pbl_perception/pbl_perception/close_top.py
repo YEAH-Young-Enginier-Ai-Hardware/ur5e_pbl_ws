@@ -58,7 +58,9 @@ def _symmetry(reference):
 
 # The outline search keeps the scan top Z. Only a new lying-prism
 # identity needs a separate height measurement.
-MAX_SHIFT = .010
+MAX_SHIFT = .015
+# The robot placed a buffered part itself: a larger move there is a fault, not a scan error.
+BUFFER_SHIFT = .010
 MAX_TURN = math.radians(10.)
 # Coarse search over the whole bound, then a fine search around the best.
 _STEPS = ((.002, math.radians(2.)), (.0005, math.radians(.5)))
@@ -130,6 +132,10 @@ def _template(reference, camera, shape):
     return _fill(uv, shape)
 
 
+def shift_limit(reference):
+    return BUFFER_SHIFT if reference.get('buffer') else MAX_SHIFT
+
+
 def _align(reference, face, camera, *, full_turn=False):
     """Best overlap of the catalog top with one silhouette near the reference pose.
 
@@ -148,8 +154,9 @@ def _align(reference, face, camera, *, full_turn=False):
         return 0., 0., 0., 0.
     radius = float(np.max(np.linalg.norm(_outline(reference), axis=1)))
     distance = float(np.linalg.norm(np.asarray(reference['center'])-camera[2]))
+    limit = shift_limit(reference)
     sweep = radius if full_turn else radius*MAX_TURN
-    margin = int(math.ceil(1.5*max(camera[0][:2])*(MAX_SHIFT+sweep)/distance))+2
+    margin = int(math.ceil(1.5*max(camera[0][:2])*(limit+sweep)/distance))+2
     low = np.maximum(np.minimum([cols.min(), rows.min()], base.min(axis=0)).astype(int)-margin, 0)
     high = np.minimum(np.maximum([cols.max(), rows.max()], base.max(axis=0)).astype(int)+margin+1,
                       shape[::-1])
@@ -177,7 +184,7 @@ def _align(reference, face, camera, *, full_turn=False):
     best = (score(0., 0., 0.), 0., 0., 0.)
     for i, (step, angle) in enumerate(_FULL_STEPS if full_turn else _STEPS):
         if i == 0:
-            shifts = np.arange(-MAX_SHIFT, MAX_SHIFT+1e-9, step)
+            shifts = np.arange(-limit, limit+1e-9, step)
             xs, ys = shifts, shifts
             angles = np.arange(-MAX_TURN, MAX_TURN+1e-9, angle) if turns else [0.]
             if full_turn and turns:
@@ -192,7 +199,7 @@ def _align(reference, face, camera, *, full_turn=False):
                 continue
             for dx in xs:
                 for dy in ys:
-                    if math.hypot(dx, dy) > MAX_SHIFT+1e-9:
+                    if math.hypot(dx, dy) > limit+1e-9:
                         continue
                     value = score(dx, dy, turn)
                     candidate = (value, float(dx), float(dy), float(turn))
@@ -355,7 +362,7 @@ def _verify_rgb(wrist, reference):
     obj.close = dict(method='top_iou', targeted=targeted, top_iou=scores, identity=key, aligned=True,
                      top_flat=flat, top_shape=None if flat is None else ('sloped' if sloped else 'flat'),
                      scan_iou=float(initial), shift_mm=float(math.hypot(dx, dy)*1000),
-                     turn_deg=float(math.degrees(turn)), max_shift_mm=MAX_SHIFT*1000,
+                     turn_deg=float(math.degrees(turn)), max_shift_mm=shift_limit(reference)*1000,
                      max_turn_deg=math.degrees(MAX_TURN))
     if reclassified:
         obj.close['reclassified'] = reclassified

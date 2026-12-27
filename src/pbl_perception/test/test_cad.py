@@ -563,17 +563,19 @@ def test_close_top_moves_scan_pose_onto_close_outline(code, dx, dy, turn):
     assert info['shift_mm'] == pytest.approx(np.hypot(*(obj.center[:2]-reference['center'][:2]))*1000)
 
 
-def test_close_top_never_moves_beyond_the_bound():
-    """18 mm from the scan is another object or a bad scan. Search only 10 mm and reject."""
+@pytest.mark.parametrize('off, buffer, bound', [(.025, False, .015), (.018, True, .010)])
+def test_close_top_never_moves_beyond_the_bound(off, buffer, bound):
+    """Far from the scan is another object or a bad scan. Search only the bound and reject."""
     import math
     from pbl_perception import close_top
     x, yaw = .655, .3
     v = close_top_view('B4', x, 0., yaw)
-    reference = scan_reference('B4', x-.018, 0., yaw)
-    obj, = cad.detect_cad(v, P, W, close=True, top_only=True, reference=reference)
-    assert obj.close['shift_mm'] <= close_top.MAX_SHIFT*1000+1e-6
+    reference = dict(scan_reference('B4', x-off, 0., yaw), buffer=buffer)
+    obj, *_ = cad.detect_cad(v, P, W, close=True, top_only=True, reference=reference)
+    assert close_top.shift_limit(reference) == bound and obj.close['max_shift_mm'] == bound*1000
+    assert obj.close['shift_mm'] <= bound*1000+1e-6
     assert abs(obj.close['turn_deg']) <= math.degrees(close_top.MAX_TURN)+1e-6
-    assert np.hypot(*(obj.center[:2]-reference['center'][:2])) <= close_top.MAX_SHIFT+1e-9
+    assert np.hypot(*(obj.center[:2]-reference['center'][:2])) <= bound+1e-9
     assert not obj.ok and f'{cad.MIN_TOP_IOU:.0%}' in obj.reason
 
 
