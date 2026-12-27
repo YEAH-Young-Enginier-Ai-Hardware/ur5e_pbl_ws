@@ -1,4 +1,5 @@
 """Single and multi-view wrist scans with an empty gripper."""
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 import time
@@ -6,6 +7,7 @@ import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
 import numpy as np
+from moveit_msgs.msg import CollisionObject
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import Image
@@ -140,7 +142,8 @@ def observe(node, view):
     if not at_target(node, joints):
         check_camera(node)
         node.require_empty()
-        node.move_to(joints, f'{view} 이동', scaling=min(node.speed, .10))
+        with scan_clearance(node):
+            node.move_to(joints, f'{view} 이동', scaling=min(node.speed, .10))
     return detect_at_rest(node, view, joints)
 
 
@@ -157,6 +160,40 @@ def check_leg(trajectory, start, target):
         raise pd.Failure('다각도 촬영 경로가 기준 구간을 벗어났습니다.')
 
 
+# Additional model clearance around tall pallet stacks during camera travel.
+# This supplements the real collision objects, which always stay in the scene.
+SCAN_PADDING = .025
+
+
+@contextmanager
+def scan_clearance(node):
+    guards = []
+    for part in getattr(getattr(node, 'pallet', None), 'placed', ()):
+        site = part.placement
+        top = site.base + part.height
+        if site.layer < 5 and top < .320:
+            continue
+        x0, y0, x1, y1 = site.box
+        pad = SCAN_PADDING
+        padded = deepcopy(site)
+        padded.box = (x0-pad, y0-pad, x1+pad, y1+pad)
+        padded.base = node.pallet.top
+        guards.append(node.scene_object('scan_guard_' + part.name.replace('#', '_'),
+                                        'box', padded, top + pad - padded.base))
+    if not guards:
+        yield
+        return
+    node.apply_objects(guards)
+    try:
+        scene = node.supply_scene()
+        if not {g.id for g in guards}.issubset(o.id for o in scene.world.collision_objects):
+            raise pd.Failure('고층 촬영 여유 공간 등록 실패 · 이동 보류')
+        node.status(f'고층 촬영 · {len(guards)}개 상·측면 {SCAN_PADDING*1000:.0f} mm 추가 충돌 검사')
+        yield
+    finally:
+        node.apply_objects([CollisionObject(id=g.id, operation=CollisionObject.REMOVE) for g in guards])
+
+
 def _move_empty(node, start, target, name):
     node.check_drivers()
     node.check_layout()
@@ -167,7 +204,8 @@ def _move_empty(node, start, target, name):
         raise pd.Failure('다각도 이동 시작 자세가 바뀌었습니다.')
     node.scan_leg = (start, target)
     try:
-        node.move_to(target, name, scaling=min(node.speed, .08))
+        with scan_clearance(node):
+            node.move_to(target, name, scaling=min(node.speed, .08))
     finally:
         node.scan_leg = None
     node.pause(.3)

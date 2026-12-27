@@ -412,3 +412,22 @@ def test_buffer_search_preserves_the_only_support_for_two_transfers():
     assert item == short
     board.add(item.name, item.label, spot, item.height)
     assert sp.next_buffer(board, [tall], 5)[1].layer == 3
+
+
+def test_buffered_fragile_part_reserves_an_inset_base_only_after_heavy():
+    from dataclasses import asdict
+    board = deck()
+    board.centered_60 = True
+    entry = dict(name='H3#3', area='F', label='F', height=.069, shape='box',
+                 placement=asdict(site(board, .090)))
+    sp.update_cap(board, [entry])
+    normal = square(.06)
+    assert sp.choose(board, normal, heavy=1) is None
+    board.add('heavy', 'H', site(board, .060, x=.235, y=.335), .060)
+    base = sp.choose(board, normal, heavy=1)
+    assert base.layer == 1 and base.x == pytest.approx(.34)
+    assert base.y == pytest.approx(.45)
+    board.add('normal', 'N', base, .04)
+    assert sp.choose(board, normal, heavy=1).on == ['heavy']
+    sp.update_cap(board, [])
+    assert sp.choose(board, normal, heavy=1).on == ['normal']

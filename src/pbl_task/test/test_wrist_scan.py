@@ -356,3 +356,28 @@ def test_wide_survey_retains_unverified_neighbours_of_480_candidate(case):
     retained = scan.context_obstacles([wide], result, entries)
     assert len(retained) == int(case != 'match')
     assert all(not o.accepted for o in retained)
+
+
+@pytest.mark.parametrize('layer,top,guarded', [(4, .319, False), (4, .320, True), (5, .290, True)])
+def test_scan_padding_covers_stack_and_cleans_up_after_rejection(layer, top, guarded):
+    site = NS(layer=layer, base=top-.05, box=(.3, .4, .36, .46))
+    part = NS(name='H2#14', height=.05, placement=site)
+    body = NS(id='scan_guard_H2_14')
+    node = NS(pallet=NS(top=.025, placed=[part]), scene_object=Mock(return_value=body),
+              apply_objects=Mock(), supply_scene=Mock(return_value=NS(world=NS(collision_objects=[body]))),
+              status=Mock())
+    with pytest.raises(pd.PathRejected):
+        with scan.scan_clearance(node):
+            raise pd.PathRejected('blocked')
+    if not guarded:
+        node.apply_objects.assert_not_called()
+        return
+    name, shape, expanded, height = node.scene_object.call_args.args
+    assert name == body.id and shape == 'box'
+    assert expanded.box == pytest.approx((.275, .375, .385, .485))
+    assert expanded.base == node.pallet.top
+    assert expanded.base + height == pytest.approx(top + scan.SCAN_PADDING)
+    assert site.box == (.3, .4, .36, .46)
+    assert node.apply_objects.call_count == 2
+    removal, = node.apply_objects.call_args.args[0]
+    assert removal.id == name and removal.operation == removal.REMOVE

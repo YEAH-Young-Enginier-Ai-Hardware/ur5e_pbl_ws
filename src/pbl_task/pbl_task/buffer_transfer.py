@@ -102,7 +102,7 @@ def verify(node, entry, initial, *, neighbours=()):
     # Here the source is bounded by the verified buffer, with the same B_A and IK checks.
     minimum = ba_tip.min_tcp_z(pd.TABLE_Z + max(0., info['buffer_dz']))
     grasp, reason = RealPick.plan_grasp(node, obj, obstacles, minimum_tcp_z=minimum)
-    if grasp is None and reason == pd.FINGER_COLLISION_REASON:
+    if grasp is None and reason in (pd.FINGER_COLLISION_REASON, pd.GRASP_IK_REASON):
         raise pd.BlockedDescent(reason)
     if grasp is None:
         raise pd.Failure(f"{entry['name']} 버퍼 파지 불가 · {reason}")
@@ -123,6 +123,7 @@ def drain(node, heavy, progress, *, final):
         progress(f"공급 완료 · 기록 기준 H {heavy} · N {normal} · F {counts['F']} · ? {counts['?']} · "
                  "H·N 우선 이송 후 남은 자리에 F 배치")
     while True:
+        series_packing.update_cap(node.pallet, node.saved)
         waiting = {e['name']: e for e in node.saved if e.get('area') in ('F', 'N')}
         if not waiting:
             return moved

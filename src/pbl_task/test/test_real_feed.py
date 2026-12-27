@@ -2271,6 +2271,10 @@ def test_buffer_repick_respects_closed_world_after_matching(tmp_path, area):
     n.closed_world = True
     assert bt.verify(n, entry, initial).obj is fresh
     assert seen == [edge, fresh] and '잔여 칸·조각 1개' in n.status.call_args.args[0]
+    n.solve_ik.return_value = None
+    with pytest.raises(pd.BlockedDescent, match=pd.GRASP_IK_REASON):
+        bt.verify(n, entry, initial)
+    n.solve_ik.return_value = [0.]*6
     # Keep a real neighbour in the sweep even if the close detector reports
     # only residual cells there. An identified neighbour must also block it.
     neighbour = deepcopy(fresh)

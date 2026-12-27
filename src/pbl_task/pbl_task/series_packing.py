@@ -6,7 +6,7 @@ from pbl_perception import side_box
 from pbl_perception.catalog import CATALOG
 
 from . import vertical_packing as vp
-from .packing import Placement
+from .packing import Item, Placement
 
 UNLIMITED = 0  # Pallet uses zero to omit the layer-count filter.
 HEAVY_COUNT = 5
@@ -166,15 +166,61 @@ def _fits(board, item, spot, *, fallback=False):
 
 def _reserve_top(board, item, support):
     """Avoid using a broad flat top for a much smaller normal part."""
-    if board.centered_60 or item.label != 'N' or vp.lying_prism(support.name, support.shape):
+    if item.label != 'N' or vp.lying_prism(support.name, support.shape):
+        return False
+    if board.centered_60 and not (getattr(board, 'buffered_cap', None) and low_top(item)
+                                  and normal_base_pending(board)):
+        # Normally the centred policy fills the next available stack. While
+        # waiting for a broad base, preserve the last wide top for a better fit.
         return False
     x0, y0, x1, y1 = support.placement.box
     return item.area < MIN_AREA_USE * (x1-x0) * (y1-y0)
 
 
+def update_cap(board, entries):
+    """Use the recorded envelope for ranking only, never as a grasp observation."""
+    board.buffered_cap = None
+    if not board.centered_60:
+        return
+    caps = []
+    for entry in entries:
+        if not entry.get('area') or entry['label'] != 'F':
+            continue
+        site = entry['placement']
+        x0, y0, x1, y1 = site['box']
+        a, b = (x1-x0, y1-y0) if site['closing'] == 'x' else (y1-y0, x1-x0)
+        if min(a, b) >= BASE_MIN_SPAN:
+            caps.append(Item(entry['name'], 'F', a, b, entry['height'],
+                             site['open_angle'], site['tcp_above_bottom'], entry['shape']))
+    board.buffered_cap = max(caps, key=lambda it: it.area, default=None)
+
+
+def _cap_base_sites(board, item, cap):
+    """Inset a broad normal base to leave room for a larger buffered cap."""
+    span = max(cap.along_closing, cap.along_other)
+    inset = MARGIN + span/2
+    mid = (board.x_min + board.x_max)/2
+    for closing in ('x', 'y'):
+        hx, hy = item.along_closing/2, item.along_other/2
+        if closing == 'y':
+            hx, hy = hy, hx
+        for i in range(1 + int((board.x_max-mid)/board.CELL)):
+            for x in ((mid,) if not i else (mid-i*board.CELL, mid+i*board.CELL)):
+                if min(x-board.x_min, board.x_max-x) < max(inset, hx+MARGIN):
+                    continue
+                margin = max(inset, hy+MARGIN)
+                for y in (board.y_max-margin, board.y_min+margin):
+                    if not board.y_min+margin-1e-9 <= y <= board.y_max-margin+1e-9:
+                        continue
+                    yield (0, i, -y), closing, hx, hy, x, y, board.top, 1, []
+
+
 def _sites(board, item, upper):
     # Try the two outside rows. Anchor the next part to the exact edge of
     # its neighbour, without rounding each part up to the next 5 mm cell.
+    cap = getattr(board, 'buffered_cap', None)
+    if cap and not upper and board.max_layers == 1 and _base_candidate(item):
+        yield from _cap_base_sites(board, item, cap)
     covered = {name for p in board.placed for name in p.placement.on}
     for closing in ('y', 'x'):
         hx, hy = item.along_other/2, item.along_closing/2
@@ -185,6 +231,12 @@ def _sites(board, item, upper):
         if x0 > x1 or y0 > y1:
             continue
         if not upper:
+            if cap and board.max_layers == 1 and item.label == 'N' and not _base_candidate(item):
+                # Search the near row between bases before using the wider far row.
+                mid = (board.x_min + board.x_max)/2
+                for i in range(1 + int((x1-x0)/board.CELL)):
+                    x = x0 + i*board.CELL
+                    yield (0, abs(x-mid)), closing, hx, hy, x, y0, board.top, 1, []
             xs = {x0, x1}
             for p in board.placed:
                 a, _, b, _ = p.placement.box
@@ -194,6 +246,8 @@ def _sites(board, item, upper):
                     continue
                 for y in (y0, y1):
                     key = (1, round(min(x-x0, x1-x), 5), hx, closing != 'y', -y, -x)
+                    if cap and item.label == 'N' and not _base_candidate(item):
+                        key = (1, y, *key[1:])
                     yield key, closing, hx, hy, x, y, board.top, 1, []
         if item.label not in ('N', 'F'):
             continue
@@ -212,6 +266,10 @@ def _sites(board, item, upper):
             reserve = item.height if _reserve_top(board, item, part) else 0.
             key = (0, round(base + item.height + reserve, 6), q.layer,
                    mismatch + 2*math.hypot(q.x-x, q.y-y), -y, -x)
+            if cap and cap.name != item.name and part.label == 'N' and q.layer == 1 and _broad_base(
+                    part.name, part.shape, min(dx, dy), part.height):
+                # Leave the wide base available unless other supports are exhausted.
+                key = (1, *key[1:])
             yield key, closing, hx, hy, x, y, base, q.layer+1, [part.name]
 
 
@@ -265,7 +323,12 @@ def _regular_site(board, item, skip, upper, preferred, heavy):
     if item.label == 'N':
         if not board.placed and heavy:
             return None
-        if not upper and _base_candidate(item) and normal_base_pending(board, heavy):
+        # A slender top cannot carry another slender part. Keep it off a
+        # broad support when a large F is waiting and H has filled the deck.
+        slender = (getattr(board, 'buffered_cap', None) and heavy_on_deck(board) >= heavy
+                   and board.narrow_tower and item.height > board.narrow_tower * min(
+                       item.along_closing, item.along_other))
+        if not upper and (slender or (_base_candidate(item) and normal_base_pending(board, heavy))):
             # Limit both edge and grid searches without changing the live pallet.
             deck = copy(board)
             deck.max_layers = 1
@@ -304,7 +367,7 @@ def _choose(board, item, skip, upper, preferred, *, fallback=False):
     relaxed = None
     for site in sites:
         _, closing, hx, hy, x, y, base, layer, on = site
-        if layer == 1 and relaxed is not None:
+        if (layer == 1 or order(site)[0] == 1) and relaxed is not None:
             return relaxed
         if any(sc == closing and abs(x-sx) < .015 and abs(y-sy) < .015 for sx, sy, sc in skip):
             continue

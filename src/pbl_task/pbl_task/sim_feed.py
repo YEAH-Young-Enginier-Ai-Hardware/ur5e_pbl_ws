@@ -146,7 +146,21 @@ class SimFeed(RealFeed):
             self.q = [point.positions[i] for i in indices]
             self.publish()
         super().pause(.09)
+        # Accelerated playback may leave /joint_states callbacks queued.
+        # Acknowledge the actual trajectory endpoint, never snap to the goal.
+        self.wait_for_endpoint(what)
         return SimpleNamespace(error_code=SimpleNamespace(val=pd.SUCCESS))
+
+    def wait_for_endpoint(self, what):
+        deadline = time.monotonic() + 1.
+        while True:
+            observed = self.arm()
+            if len(observed) == len(self.q) and all(
+                    math.isclose(a, b, rel_tol=0., abs_tol=1e-8) for a, b in zip(observed, self.q)):
+                return
+            if time.monotonic() >= deadline:
+                raise pd.Failure(f'{what}: virtual joint feedback did not reach the trajectory endpoint')
+            rclpy.spin_once(self, timeout_sec=.02)
 
     def check_signals(self):
         if not all(math.isfinite(v) for v in self.arm()):
@@ -200,7 +214,8 @@ class SimFeed(RealFeed):
             joints = wrist_scan.target_joints(view)
             self.scan_leg = self.arm(), joints
             try:
-                self.move_to(joints, view, scaling=min(self.speed, .08))
+                with wrist_scan.scan_clearance(self):
+                    self.move_to(joints, view, scaling=min(self.speed, .08))
             finally:
                 self.scan_leg = None
         return objects

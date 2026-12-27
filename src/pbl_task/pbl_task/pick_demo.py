@@ -127,6 +127,7 @@ PLAN_ATTEMPTS = 3
 RISE_LIMIT = .30       # recovery rises straight up to at most this TCP height (m)
 MAX_ATTEMPTS = 2       # failed attempts before an object is left alone
 FINGER_COLLISION_REASON = 'the gripper would hit a neighbour in every direction'
+GRASP_IK_REASON = 'no IK solution above or at the object'
 # Half-widths in degrees about the cable reference, in ARM_JOINTS order.
 CABLE_RANGE = '150,115,140,200,105,150'
 PALLET = CELL_LAYOUTS['current']['pallet']
@@ -1376,7 +1377,7 @@ class PickDemo(Node):
             above = tool_pose(*centre, tcp_z + APPROACH, closing)
             joints = self.solve_ik(above, avoid_collisions=True)
             if joints is None or self.solve_ik(tool_pose(*centre, tcp_z, closing), False, joints) is None:
-                reason = 'no IK solution above or at the object'
+                reason = GRASP_IK_REASON
                 continue
             if start is None:
                 start = self.arm()

@@ -52,6 +52,26 @@ def test_sim_never_sends_controller_or_execution_goals():
     node.execute.send_goal_async.assert_not_called()
 
 
+def test_playback_waits_for_feedback_without_replacing_endpoint(monkeypatch):
+    node = sim_feed.SimFeed.__new__(sim_feed.SimFeed)
+    node.q = [.02]*6
+    node.arm = Mock(side_effect=[[0.]*6, [.02]*6])
+    spin = Mock()
+    monkeypatch.setattr(sim_feed.rclpy, 'spin_once', spin)
+    node.wait_for_endpoint('return')
+    spin.assert_called_once()
+    assert node.q == [.02]*6
+
+
+def test_playback_rejects_stale_feedback(monkeypatch):
+    node = sim_feed.SimFeed.__new__(sim_feed.SimFeed)
+    node.q = [.02]*6
+    node.arm = Mock(return_value=[0.]*6)
+    monkeypatch.setattr(sim_feed, 'time', NS(monotonic=Mock(side_effect=[0., 1.1])))
+    with pytest.raises(pd.Failure, match='virtual joint feedback'):
+        node.wait_for_endpoint('return')
+
+
 def test_payload_request_leaves_arm_joint_list_unchanged():
     node = rv.RealVertical.__new__(rv.RealVertical)
     node.slow = .08
@@ -107,3 +127,29 @@ def test_no_diagonal_when_already_high_or_too_near_base():
     near = pd.tool_pose(.25, 0., .21, 0.)
     assert len(list(rv.carry_routes(near, .41))) == 1
     assert list(rv.carry_routes(near, .21))[0][1] == []
+
+
+def test_front_only_label_checks_buffer_after_blocked_deck_and_reuses_only_for_this_grasp():
+    node = rv.RealVertical.__new__(rv.RealVertical)
+    node.using_series_packing = node.use_buffers = True
+    node.buffer_source = None
+    grasp = NS(obj=NS(code='B1', pose=Pose()), above_joints=[0.]*6, yaw=0.)
+    deck = NS(x=.32, y=.44, base=.025, closing='x')
+    buffer = NS(x=.1, y=.35, base=-.015, closing='y')
+    node.item = Mock()
+    node.destination_option = Mock(return_value=('pallet', deck))
+    node.placement = Mock(return_value=None)
+    node.spot = Mock(return_value=buffer)
+    node.carry_height = Mock(return_value=.30)
+    node.solve_ik = Mock(return_value=[0.]*6)
+    node.expected_gap = Mock(return_value=.05)
+    node._check_strokes = node.status = Mock()
+    node.delivery_labels = Mock(return_value=['?', 'H'])
+    node.transfer_plan = Mock(side_effect=[pd.BlockedDescent('blocked'), None, pd.BlockedDescent('blocked')])
+    from unittest.mock import patch
+    with patch.object(rv, 'attachment', return_value=AttachedCollisionObject()):
+        node.preview_delivery(grasp)
+    assert node.destination_for(grasp, '?') == node.destination_for(grasp, 'H') == 'N'
+    assert node.destination_for(NS(), 'H') == 'pallet'
+    assert node.destination_for(grasp, 'F') == 'pallet'
+    assert node.transfer_plan.call_count == 3

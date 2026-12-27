@@ -624,7 +624,9 @@ class RealFeed(RealVertical):
     def require_scan(self):
         self.require_empty()
         if not self.at_scan():
-            raise Failure('feed requires scan pose, no automatic repositioning')
+            errors = np.asarray(self.arm()) - self.scan_joints
+            raise Failure('feed requires scan pose, no automatic repositioning · '
+                          f'관절 오차(rad) {np.round(errors, 5).tolist()}')
 
     def at_scan(self):
         return wrist_scan.at_target(self, self.scan_joints)
@@ -893,6 +895,8 @@ class RealFeed(RealVertical):
         self.use_buffers = True
         try:
             while done < count:
+                if self.using_series_packing:
+                    series_packing.update_cap(self.pallet, self.saved)
                 grasp = None
                 if done + len(deferred) < count:
                     self.wait_for_front()

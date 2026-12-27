@@ -1279,6 +1279,31 @@ class RealVertical(RealPick):
             return ('?', 'H', 'N', 'F')
         return (self.label_for(grasp.obj.code),)
 
+    def delivery_candidates(self, grasp, label):
+        """Regenerate legal sites for this grip. Buffer repicks only go to the pallet."""
+        item = self.item(grasp, label)
+        source = getattr(self, 'buffer_source', None)
+        if source:
+            area, spot = 'pallet', self.placement(item)
+        else:
+            area, spot = self.destination_option(grasp, label)
+        skip = []
+        for _ in range(7):
+            if spot is None:
+                break
+            yield area, spot, tuple(skip)
+            skip.append((spot.x, spot.y, spot.closing))
+            spot = (self.placement(item, skip) if area == 'pallet'
+                    else self.spot(grasp, area, label, skip=skip))
+
+        # A geometrically legal floor site can be inaccessible from above.
+        # Check temporary storage before lifting for a front-only inspection.
+        if (area == 'pallet' and not source and label in ('?', 'H')
+                and getattr(self, 'using_series_packing', False) and self.use_buffers):
+            spot = self.spot(grasp, 'N', label)
+            if spot is not None:
+                yield 'N', spot, ()
+
     def preview_delivery(self, grasp):
         """Plan with a nominal payload from the vertical lift endpoint, without changing the scene."""
         obj = grasp.obj
@@ -1296,33 +1321,22 @@ class RealVertical(RealPick):
         # hypothetical trajectory after the robot or scene has changed.
         skips = {}
         for label in self.delivery_labels(grasp):
-            item = self.item(grasp, label)
-            if getattr(self, 'buffer_source', None):
-                area, spot = 'pallet', self.placement(item)
-            else:
-                area, spot = self.destination_option(grasp, label)
-            skip = []
             problem = '배치 후보 없음'
-            key = None
-            for _ in range(7):
-                if spot is None:
-                    break
+            for area, spot, skip in self.delivery_candidates(grasp, label):
                 key = (area, spot.x, spot.y, spot.base, spot.closing)
-                if key in verified:
-                    break
-                try:
-                    self.transfer_plan(grasp, spot, preview=preview)
-                except pd.BlockedDescent as error:
-                    problem = str(error)
-                    skip.append((spot.x, spot.y, spot.closing))
-                    spot = (self.placement(item, skip) if area == 'pallet'
-                            else self.spot(grasp, area, label, skip=skip))
-                else:
+                if key not in verified:
+                    try:
+                        self.transfer_plan(grasp, spot, preview=preview)
+                    except pd.BlockedDescent as error:
+                        problem = str(error)
+                        self.status(f'{obj.code} ({label}) {area} 배치 후보 {len(skip)+1} 보류 · '
+                                    f'({spot.x*1000:.0f}, {spot.y*1000:.0f}) mm {spot.closing} · {problem}')
+                        continue
                     verified.add(key)
-                    break
-            if spot is None or key not in verified:
+                skips[label, area] = list(skip)
+                break
+            else:
                 raise NoSlotBeforePick(f'{obj.code} ({label}) 파지 전 운반 불가 · {problem}')
-            skips[label, area] = skip
         self._preview_grasp = grasp
         self._preview_skips = skips
 
@@ -1346,14 +1360,20 @@ class RealVertical(RealPick):
         else:
             here, start, payload = preview
         goals = []
+        failures = []
         for yaw in yaws:
             above = tool_pose(x, y, high, yaw)
             joints = self.solve_ik(above, True, self.seed_towards(x, y))
             if joints is not None:
+                if getattr(self, 'check_cables', False) and abs(joints[5]-start[5]) > math.radians(self.cable_travel):
+                    failures.append('J6 이동량 초과')
+                    continue
                 goals.append((above, tool_pose(x, y, z, yaw), joints))
-        reason = 'no upright IK solution'
+        blocked = set()
         for route, via in carry_routes(here, high):
-            for above, release, joints in goals:
+            for index, (above, release, joints) in enumerate(goals):
+                if index in blocked:
+                    continue
                 try:
                     path = self.plan_straight(above, True, 'carry', self.carry_speed, expect=joints,
                                               via=via, start=start, payload=payload)
@@ -1361,18 +1381,25 @@ class RealVertical(RealPick):
                     self.check_arm_path(trajectory, 'carry', start)
                     end = dict(zip(trajectory.joint_names, trajectory.points[-1].positions))
                     descent_start = [end[n] for n in pd.ARM_JOINTS]
+                except pd.PathRejected as error:
+                    failures.append(f'{route} · {error}')
+                    continue
+                try:
                     descent = self.plan_straight(release, True, 'preview release',
                                                  start=descent_start, payload=payload)
                     self.check_arm_path(descent.joint_trajectory, 'preview release', descent_start)
                 except pd.PathRejected as error:
-                    reason = f'{route} · {error}'
+                    # A different climb cannot fix a blocked vertical line at
+                    # the same goal. Spend that budget on another site/yaw.
+                    blocked.add(index)
+                    failures.append(str(error))
                     continue
                 stage = '파지 전' if preview is not None else '파지 후'
                 self.status(f'{stage} 운반 검증 · {route} · TCP {high*1000:.0f} mm · '
                             f'목표 ({x*1000:.0f}, {y*1000:.0f}) mm · 하강 확인')
                 self.report_transfer_path(path, descent, preview=preview is not None)
                 return path, release, above
-        raise pd.BlockedDescent(reason)
+        raise pd.BlockedDescent(' / '.join(dict.fromkeys(failures)) or 'no upright IK solution')
 
     def report_transfer_path(self, carry, descent, *, preview):
         """Panel hook for a checked pair of segments. Never used to execute a motion."""
@@ -1481,6 +1508,10 @@ class RealVertical(RealPick):
         return None, None
 
     def destination_for(self, grasp, label):
+        if getattr(self, '_preview_grasp', None) is grasp:
+            for seen, area in self._preview_skips:
+                if label == seen:
+                    return area
         return self.destination_option(grasp, label)[0]
 
     def has_destination(self, grasp, label):
