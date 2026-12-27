@@ -85,6 +85,9 @@ def rotation_matrix(q):
         [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
 
 
+BURST_PERIOD = .12      # s per fused frame, longest still burst. Only virtual_estimator.py changes it.
+
+
 class StillBurstError(ValueError):
     """Too few fresh, still wrist depth frames. Raised before any frame is used."""
 
@@ -336,7 +339,7 @@ class ObjectEstimator(Node):
         frame, rotation, translation = reference
         if self.detector.startswith('cad_'):
             if (len(set(stamps)) != self.frames_wanted or max(stamps) > now.nanoseconds*1e-9+.05 or
-                    max(stamps)-min(stamps) > .12*self.frames_wanted):
+                    max(stamps)-min(stamps) > BURST_PERIOD*self.frames_wanted):
                 raise StillBurstError('need a fresh stationary wrist depth burst')
             frame = dict(frame, stamps=stamps)
             if masks:

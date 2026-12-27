@@ -30,6 +30,7 @@ SCAN_LABELS = {view: f'{angle}°' if angle else '수직' for view, angle in wris
 SCAN_LABELS.update({name: f'{p[2]*1000:.0f} mm' for name, p in wrist_scan.NEAR_VIEWS.items()})
 REAL_AGES = real_vertical.DETECTION_AGE, real_vertical.FINISH_AGE
 VIRTUAL_AGE = 8.    # s, virtual cell only
+VIRTUAL_WAITS = 15  # s at rest for the frames of one capture, virtual cell only
 
 
 def listening(node, work):
@@ -694,6 +695,9 @@ def worker(speed, inspection, commands, events, poses=None, virtual_dir=None):
             return super().run_action(client, goal, timeout, what)
 
         def detect_here(self, *args, **kwargs):
+            if virtual_dir:
+                # Keep collecting frames of this stop. A repeated capture would discard them.
+                kwargs.pop('raise_on_frame_loss', None)
             objects = super().detect_here(*args, **kwargs)
             if virtual_dir:
                 age = (self.get_clock().now() - Time.from_msg(self.objects.header.stamp)).nanoseconds * 1e-9
@@ -705,6 +709,7 @@ def worker(speed, inspection, commands, events, poses=None, virtual_dir=None):
     if virtual_dir:
         # This computer also draws both cameras, and nothing moves a virtual part meanwhile.
         real_vertical.DETECTION_AGE = real_vertical.FINISH_AGE = VIRTUAL_AGE
+        pick_demo.FRAME_RETRIES_AT_REST = VIRTUAL_WAITS
     # real_vertical.main owns the shared task lock and handles shutdown.
     options = SimpleNamespace(speed=speed, inspection=inspection, execute=True, detector=False, panel=True,
                               virtual_dir=virtual_dir)

@@ -176,6 +176,7 @@ def start(context):
                 if virtual:
                     # Never mix virtual scans with the saved real ones.
                     options['cad_directory'] = str(Path(arg('virtual_dir')).expanduser()/'cad')
+                    options['max_age'] = 6.     # s, a slow computer draws the still burst late
             # Virtual: the same node with its TF on a separate thread, see the script.
             estimator = (dict(executable='python3', arguments=[str(root/'scripts/virtual_estimator.py')]) if virtual
                          else dict(package='pbl_perception', executable='object_estimator'))

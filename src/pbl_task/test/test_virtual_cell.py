@@ -100,3 +100,27 @@ def test_lying_h3_is_compared_along_its_axis(accepted):
     obj = detection('H3', .6, .0, yaw, accepted=accepted)
     obj.shape = 'hex_side'
     assert vo.turn_error(lying, obj) == pytest.approx(0., abs=1e-6)
+
+
+@pytest.mark.parametrize('folder', [None, '/tmp/cell'])
+def test_only_the_virtual_panel_keeps_collecting_frames_at_rest(monkeypatch, folder):
+    from queue import Queue
+    from unittest.mock import Mock
+    from pbl_task import feed_panel, pick_demo, real_vertical
+    for module, name in ((real_vertical, 'DETECTION_AGE'), (real_vertical, 'FINISH_AGE'),
+                         (pick_demo, 'FRAME_RETRIES_AT_REST')):
+        monkeypatch.setattr(module, name, getattr(module, name))        # restored after the test
+    main = Mock()
+    monkeypatch.setattr(real_vertical, 'main', main)
+    feed_panel.worker('standard', 'yolo', Queue(), Queue(), virtual_dir=folder)
+    detect = Mock(return_value=[])
+    monkeypatch.setattr(real_vertical.RealVertical, 'detect_here', detect)
+    node = main.call_args.args[0].__new__(main.call_args.args[0])
+    from rclpy.clock import ClockType
+    from rclpy.time import Time
+    now = Time(seconds=5, clock_type=ClockType.ROS_TIME)
+    node.get_clock = lambda: SimpleNamespace(now=lambda: now)
+    node.objects = SimpleNamespace(header=SimpleNamespace(stamp=now.to_msg()))
+    node.detect_here(settle=1., raise_on_frame_loss=True)
+    assert ('raise_on_frame_loss' in detect.call_args.kwargs) == (folder is None)
+    assert pick_demo.FRAME_RETRIES_AT_REST == (feed_panel.VIRTUAL_WAITS if folder else 5)

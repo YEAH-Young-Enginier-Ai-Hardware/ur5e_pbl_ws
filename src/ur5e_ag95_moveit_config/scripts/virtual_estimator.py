@@ -7,6 +7,8 @@ frame has no camera TF yet. Only the plumbing differs from the real cell:
 
   * TF arrives on its own thread
   * RGB to BGR through OpenCV (identical bytes, several times faster than a reversed copy)
+  * a still burst may take BURST_PERIOD per frame. A laptop that lowers its clock draws two or
+    three frames a second for a minute. The capture cutoff and the motion check still apply.
 """
 import cv2
 import numpy as np
@@ -28,7 +30,9 @@ def listener(buffer, node):
 
 
 REAL_COLOUR = object_node.colour_bgr
+BURST_PERIOD = 1.       # s
 if __name__ == '__main__':
     object_node.colour_bgr = colour_bgr
     object_node.TransformListener = listener
+    object_node.BURST_PERIOD = BURST_PERIOD
     object_node.main()
