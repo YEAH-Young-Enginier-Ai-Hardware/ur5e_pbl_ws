@@ -56,12 +56,19 @@ def main():
     args = parser.parse_args()
     for path in args.snapshot:
         print(path.name)
+        with np.load(path, allow_pickle=False) as data:
+            if 'close_result' in data:
+                then = json.loads(str(data['close_result']))
+                print('   촬영 당시', 'MATCH' if then['ok'] else 'REJECT', then['summary'], then['reason'])
         debug = {}
         try:
             estimates = replay(path, args.table_z, Workspace(*args.workspace) if args.workspace else None,
                                close=args.close, scan_floor=args.scan_floor, debug=debug)
         except RegistrationError as exc:
             print(f'  정합 보류 · {exc} · cad_viewer --snapshot 으로 원본 점군 확인 가능')
+            continue
+        except ValueError as exc:
+            print(f'   REJECT {exc}')
             continue
         if 'noise_report' in debug:
             print('  ', debug['noise_report'])

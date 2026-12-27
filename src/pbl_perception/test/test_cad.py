@@ -943,3 +943,59 @@ def test_buffer_b2_side_keeps_recorded_pose_when_upright_b1_is_below_threshold(m
     assert obj.close['top_iou']['B2 누움'] == .643
     assert obj.ok and obj.shape == side_box.WIDTH and 'reclassified' not in obj.close
     assert '기준 60%' in cad.close_summary(obj)
+
+
+@pytest.mark.parametrize('off, enabled', [(.004, True), (.030, True), (None, True), (.004, False)])
+def test_every_targeted_close_check_is_recorded_for_replay(tmp_path, monkeypatch, off, enabled):
+    """Passed, rejected and failed checks all replay to the decision made live."""
+    import json
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace as NS
+    from unittest.mock import Mock
+    from pbl_perception import cad_runtime, close_top
+    from pbl_perception.cad_replay import replay
+    view = close_top_view('B4', .655, 0., .3)
+    reference = scan_reference('B4', .655-(off or 0.), 0., .3)
+    if off is None:
+        view.cloth = np.empty(0, dtype=bool)        # no mask: the check raises
+    monkeypatch.setattr(close_top, 'scan_reference', lambda target: reference)
+    runtime = cad_runtime.CadRuntime.__new__(cad_runtime.CadRuntime)
+    runtime.node, runtime.dual, runtime.directory = Mock(params=P, workspace=W, world='world'), False, tmp_path
+    runtime.node.get_parameter.return_value.value = enabled
+    runtime.close_pool = ThreadPoolExecutor(1)
+    live = error = None
+    try:
+        live = runtime.estimate(view, [1., 2.], dict(cloth_pixels=0), close=True, target=NS())[0]
+    except ValueError as exc:
+        error = str(exc)
+    runtime.close_pool.shutdown(wait=True)
+    files = list(tmp_path.rglob('*'))
+    if not enabled:
+        assert files == []
+        return
+    path, = (f for f in files if f.is_file())
+    assert path.parent.name == 'close' and path.name.startswith('close_') and path.name.endswith('_B4.npz')
+    with np.load(path, allow_pickle=False) as data:
+        saved = json.loads(str(data['close_result']))
+        np.testing.assert_array_equal(data['depth'], view.depth)
+    if error:
+        assert not saved['ok'] and saved['reason'] == error
+        with pytest.raises(ValueError):
+            replay(path)
+        return
+    again = replay(path)[0]
+    assert (saved['ok'], saved['reason'], saved['code']) == (live.ok, live.reason, live.code)
+    assert (again.ok, again.code, again.close['shift_mm']) == (live.ok, live.code, live.close['shift_mm'])
+    assert live.ok == (off < .015)
+
+
+def test_a_failed_close_recording_never_stops_the_check(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    from pbl_perception import cad_runtime
+    runtime = cad_runtime.CadRuntime.__new__(cad_runtime.CadRuntime)
+    runtime.node, runtime.directory = Mock(), tmp_path
+    runtime.close_pool = Mock(submit=Mock(side_effect=RuntimeError('shutdown')))
+    runtime.record_close({}, close_view(), dict(code='B4'))
+    monkeypatch.setattr(cad_runtime.shutil, 'disk_usage', lambda p: Mock(free=1e9))
+    runtime._write_close(tmp_path/'close/close_x.npz', dict(a=1))
+    assert runtime.node.get_logger().warning.call_count == 2 and not list(tmp_path.rglob('*.*'))

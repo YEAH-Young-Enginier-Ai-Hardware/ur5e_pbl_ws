@@ -2,7 +2,9 @@
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
+import shutil
 import time
 
 import message_filters
@@ -92,7 +94,12 @@ def add_stl(markers, header, estimates, table):
         markers.markers.append(label)
 
 
+CLOSE_FREE_BYTES = 5e9     # stop recording below this much free disk space, never delete a record
+
+
 class CadRuntime:
+    close_pool = None       # set by __init__ on a live node
+
     def __init__(self, node, front):
         self.node = node
         self.cloud = node.create_publisher(PointCloud2, '/pbl/perception/cloud', 1)
@@ -101,6 +108,9 @@ class CadRuntime:
         self.last_multiview = None
         self.sequence = multiview.Sequence()
         self.directory = Path(node.declare_parameter('cad_directory', str(Path.home()/'.ros/pbl_cad')).value)
+        # Every check of a scan target above the part, passed or not, for offline replay.
+        node.declare_parameter('save_close', True)
+        self.close_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='save_close')
         node.create_service(Trigger, '/pbl/perception/save_cad', self.save)
         node.create_service(Trigger, '/pbl/perception/multiview/save', self.save_multiview)
         self.dual = node.detector == 'cad_dual'
@@ -223,16 +233,16 @@ class CadRuntime:
             if hasattr(self, 'sequence'):
                 self.sequence.clear()
             vertical = not close and -wrist.rotation[2, 2] >= 0.996194698
-            estimates = cad.detect_cad(wrist, node.params, node.workspace, front, debug,
-                                       close=close, top_only=close, reference=reference,
-                                       merge_near_surface_for_replay=vertical and front is None,
-                                       **({'min_z': multiview.VERTICAL_VIEW_MIN_Z} if vertical else {}))
-        self.snapshot = dict(stamps=stamps, table_z=node.params.table_z, close=close, top_only=close,
-                             view_tolerance_mm=cad.VIEW_TOLERANCE_MM,
-                             stl_tolerance_mm=cad.STL_TOLERANCE_MM,
-                             workspace=list(vars(node.workspace).values()))
-        if reference is not None:
-            self.snapshot['top_reference'] = json.dumps(reference, allow_nan=False)
+            try:
+                estimates = cad.detect_cad(wrist, node.params, node.workspace, front, debug,
+                                           close=close, top_only=close, reference=reference,
+                                           merge_near_surface_for_replay=vertical and front is None,
+                                           **({'min_z': multiview.VERTICAL_VIEW_MIN_Z} if vertical else {}))
+            except ValueError as exc:
+                if reference is not None:
+                    self.record_close(self.inputs(stamps, close, reference), wrist, reference, error=str(exc))
+                raise
+        self.snapshot = self.inputs(stamps, close, reference)
         if wrist.cloth.size:
             counts = f"손목 {debug['cloth_pixels']}"
             if stage == 'finish':
@@ -275,7 +285,54 @@ class CadRuntime:
                 # One diagnostic copy survives a subsequent close-up. This is
                 # never consumed by capture(), registration or object selection.
                 self.last_multiview = self.snapshot
+        if reference is not None:
+            self.record_close(self.snapshot, wrist, reference, estimates)
         return estimates
+
+    def inputs(self, stamps, close, reference):
+        node = self.node
+        snapshot = dict(stamps=stamps, table_z=node.params.table_z, close=close, top_only=close,
+                        view_tolerance_mm=cad.VIEW_TOLERANCE_MM,
+                        stl_tolerance_mm=cad.STL_TOLERANCE_MM,
+                        workspace=list(vars(node.workspace).values()))
+        if reference is not None:
+            snapshot['top_reference'] = json.dumps(reference, allow_nan=False)
+        return snapshot
+
+    def record_close(self, snapshot, wrist, reference, estimates=(), error=''):
+        """Queue one close check for writing. A failure here never reaches the detection."""
+        if self.close_pool is None:
+            return
+        try:
+            if not self.node.get_parameter('save_close').value:
+                return
+            result = dict(ok=False, reason=error, summary='')
+            for e in estimates:
+                if hasattr(e, 'close'):
+                    result = dict(ok=bool(e.ok), reason=e.reason, summary=cad.close_summary(e),
+                                  code=e.code, shape=e.shape, center=e.center, yaw=e.yaw, close=e.close)
+                    break
+            now = time.time()
+            name = f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}_{int(now*1000) % 1000:03d}_{reference['code']}"
+            record = dict(snapshot, **vars(wrist),
+                          close_result=json.dumps(result, ensure_ascii=False, default=lambda v: np.asarray(v).tolist()))
+            self.close_pool.submit(self._write_close, self.directory/'close'/f'close_{name}.npz', record)
+        except Exception as exc:
+            self.node.get_logger().warning(f'근접 촬영 자동 저장 실패 · {exc}')
+
+    def _write_close(self, path, record):
+        partial = path.with_suffix('.part')
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if shutil.disk_usage(path.parent).free < CLOSE_FREE_BYTES:
+                raise OSError(f'디스크 여유 {CLOSE_FREE_BYTES/1e9:.0f} GB 미만')
+            with partial.open('xb') as out:
+                np.savez_compressed(out, **record)
+            os.replace(partial, path)       # a file with the final name is always complete
+            self.node.get_logger().info(f'근접 촬영 자동 저장 · {path}')
+        except Exception as exc:
+            partial.unlink(missing_ok=True)
+            self.node.get_logger().warning(f'근접 촬영 자동 저장 실패 · {exc}')
 
     def save(self, request, response):
         return self._save(self.snapshot, response)
