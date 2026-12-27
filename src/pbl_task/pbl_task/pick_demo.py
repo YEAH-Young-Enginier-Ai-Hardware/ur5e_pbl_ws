@@ -65,6 +65,7 @@ import time
 
 import numpy as np
 import rclpy
+import rclpy.duration
 from builtin_interfaces.msg import Duration
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Pose, PoseStamped
@@ -122,6 +123,7 @@ MISSING_WRIST_FRAMES = (STILL_BURST, 'No fresh aligned colour/depth pair with ca
 # any multi-view stage is committed, the same request is repeated at rest.
 FRAME_RETRIES_AT_REST = 5
 FRAME_RETRY_PAUSE = 1.  # s
+PATIENCE = 1.          # factor on the waits for an answer; only the virtual cell's panel raises it
 APPROACH = .10         # pre-grasp height above the grasp pose
 PLAN_ATTEMPTS = 3
 RISE_LIMIT = .30       # recovery rises straight up to at most this TCP height (m)
@@ -133,6 +135,11 @@ CABLE_RANGE = '150,115,140,200,105,150'
 PALLET = CELL_LAYOUTS['current']['pallet']
 PALLET_TOP = .025
 BUFFER_TALLEST = .110  # tallest object that may stand in a buffer (m)
+
+
+def patience(seconds):
+    """Limit for one answer. Checks of stillness and image age never use it."""
+    return seconds * PATIENCE
 
 
 class Failure(Exception):
@@ -412,7 +419,7 @@ class PickDemo(Node):
                               check_repick=self.cell_layout in COMPACT_LAYOUTS, fingers=self.FINGERS)
         self.buffered = 0   # names of the buffer entries
         self.stored = {'N': [], 'F': []}  # Stored per buffer, in the order they came
-        self.tf = Buffer()
+        self.tf = Buffer(cache_time=rclpy.duration.Duration(seconds=patience(10.)))  # outlast one detection
         self.tf_listener = TransformListener(self.tf, self)
         self.failures = []  # [x, y, count, reason] per object position
         self.label_camera = LabelCamera(self, self.tf) if self.read_labels else None
@@ -444,7 +451,7 @@ class PickDemo(Node):
         self.objects, self.object_count = message, self.object_count + 1
 
     def wait(self, future, timeout, what):
-        started = time.monotonic()
+        started, timeout = time.monotonic(), patience(timeout)
         try:
             rclpy.spin_until_future_complete(self, future, timeout_sec=timeout)
         finally:
@@ -464,7 +471,7 @@ class PickDemo(Node):
         if not handle.accepted:
             raise Failure(f'{what}: goal rejected')
         result = handle.get_result_async()
-        started = time.monotonic()
+        started, timeout = time.monotonic(), patience(timeout)
         rclpy.spin_until_future_complete(self, result, timeout_sec=timeout)
         self.timing[what.split()[0]] += time.monotonic() - started   # plan + motion
         if not result.done():
@@ -901,7 +908,7 @@ class PickDemo(Node):
                 raise Failure(f'detect: {response.message}')
             self.get_logger().info(f'perception not ready yet ({response.message}); retrying')
             self.pause(2.)
-        end = time.monotonic() + 3.
+        end = time.monotonic() + patience(3.)
         while self.object_count == count and time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=.05)
         if self.object_count == count:

@@ -878,7 +878,7 @@ class RealVertical(RealPick):
             if watch.last_received >= start and watch.ready(now.nanoseconds):
                 self.check_feedback()
                 break
-            if time.monotonic() - start >= 6.:
+            if time.monotonic() - start >= pd.patience(6.):
                 raise Failure('촬영 전 1초 연속 정지 확인 실패 · 관절 피드백 확인 필요')
         reference = watch.anchor
         yield now

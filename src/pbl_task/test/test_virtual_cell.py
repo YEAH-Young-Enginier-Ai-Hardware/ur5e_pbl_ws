@@ -108,7 +108,7 @@ def test_only_the_virtual_panel_keeps_collecting_frames_at_rest(monkeypatch, fol
     from unittest.mock import Mock
     from pbl_task import feed_panel, pick_demo, real_vertical
     for module, name in ((real_vertical, 'DETECTION_AGE'), (real_vertical, 'FINISH_AGE'),
-                         (pick_demo, 'FRAME_RETRIES_AT_REST')):
+                         (pick_demo, 'FRAME_RETRIES_AT_REST'), (pick_demo, 'PATIENCE')):
         monkeypatch.setattr(module, name, getattr(module, name))        # restored after the test
     main = Mock()
     monkeypatch.setattr(real_vertical, 'main', main)
@@ -124,3 +124,18 @@ def test_only_the_virtual_panel_keeps_collecting_frames_at_rest(monkeypatch, fol
     node.detect_here(settle=1., raise_on_frame_loss=True)
     assert ('raise_on_frame_loss' in detect.call_args.kwargs) == (folder is None)
     assert pick_demo.FRAME_RETRIES_AT_REST == (feed_panel.VIRTUAL_WAITS if folder else 5)
+    assert pick_demo.patience(10.) == (10. * feed_panel.VIRTUAL_PATIENCE if folder else 10.)
+    assert real_vertical.DETECTION_AGE == (feed_panel.VIRTUAL_AGE if folder else feed_panel.REAL_AGES[0])
+
+
+@pytest.mark.parametrize('text, cores', [('12-19\n', set(range(12, 20))), ('4,6-7', {4, 6, 7}), ('', set()), (None, set())])
+def test_efficiency_cores_are_read_from_the_system(tmp_path, text, cores):
+    import importlib.util
+    from pathlib import Path
+    file = Path(__file__).parents[1]/'launch/virtual_cell.launch.py'
+    spec = importlib.util.spec_from_file_location('virtual_cell_launch', file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if text is not None:
+        (tmp_path/'cpus').write_text(text)
+    assert module.efficiency_cores(tmp_path/'cpus') == cores

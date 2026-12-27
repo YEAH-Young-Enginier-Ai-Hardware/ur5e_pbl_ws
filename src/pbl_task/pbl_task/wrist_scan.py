@@ -58,7 +58,7 @@ def check_camera(node):
 
     sub = node.create_subscription(Image, DEPTH, on_depth, qos_profile_sensor_data)
     try:
-        deadline = time.monotonic() + 3.
+        deadline = time.monotonic() + pd.patience(3.)
         while time.monotonic() < deadline:
             node.pause(.05)
             if received and node.tf.can_transform(pd.WORLD, WRIST_CAMERA, Time()):

@@ -819,7 +819,7 @@ class RealFeed(RealVertical):
 
     def wait_for_front(self, timeout=3.):
         """Allow startup jitter without accepting a stale camera frame."""
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + pd.patience(timeout)
         while not self.front_ready():
             if time.monotonic() >= deadline:
                 topic = '/front_camera/camera/color/image_raw'

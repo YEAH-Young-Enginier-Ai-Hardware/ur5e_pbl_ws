@@ -319,7 +319,7 @@ class FrontYolo:
 
     def _decide(self, name, volume, title):
         camera = self.cameras[name]
-        deadline = time.monotonic()+WAIT
+        deadline = time.monotonic()+pd.patience(WAIT)
         while len(camera.frames) < MIN_VOTES and time.monotonic() < deadline:
             self.node.pause(.05)
         frames = list(camera.frames)

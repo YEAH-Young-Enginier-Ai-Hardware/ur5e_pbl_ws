@@ -20,8 +20,22 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
+def efficiency_cores(path='/sys/devices/cpu_atom/cpus'):
+    """Efficiency cores of a hybrid Intel processor, empty on any other computer."""
+    try:
+        spans = [[int(n) for n in span.split('-')] for span in Path(path).read_text().strip().split(',')]
+        return {cpu for span in spans for cpu in range(span[0], span[-1]+1)}
+    except (OSError, ValueError):
+        return set()
+
+
 def start(context):
     arg = lambda name: LaunchConfiguration(name).perform(context)
+    cores = efficiency_cores() & os.sched_getaffinity(0)
+    if arg('cores') == 'efficient' and len(cores) >= 6:
+        # On all cores this load made the laptop cut its power limit to 12 W and its clock to
+        # 400 MHz within a minute. Every process started below inherits this choice.
+        os.sched_setaffinity(0, cores)
     domain = int(arg('domain'))
     if not 1 <= domain <= 101 or str(domain) == os.environ.get('ROS_DOMAIN_ID', '0'):
         raise ValueError('domain must be 1..101 and differ from the ROS_DOMAIN_ID of this terminal (real cell)')
@@ -73,6 +87,8 @@ def generate_launch_description():
         DeclareLaunchArgument('rviz', default_value='false', **switch),
         DeclareLaunchArgument('camera_view', default_value='false', **switch,
                               description='rqt window with the perception debug image'),
+        DeclareLaunchArgument('cores', default_value='efficient', choices=['efficient', 'all'],
+                              description='efficient: stay on the efficiency cores of a hybrid processor'),
         DeclareLaunchArgument('domain', default_value='77'),
         DeclareLaunchArgument('directory', default_value='~/.ros/pbl_virtual_cell'),
         OpaqueFunction(function=start)])
