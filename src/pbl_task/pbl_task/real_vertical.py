@@ -45,6 +45,7 @@ HELD = 'real_vertical_held'
 SUPPLY = 'real_vertical_supply_'
 # Newest frame to the result in hand (s). Only the multi-view finish may take longer.
 DETECTION_AGE = 2.5
+RELEASE_TOLERANCE = .002  # m, measured against commanded stroke after the release
 FINISH_AGE = 3.
 WRIST_FRAME_RETRIES = 5
 STILL_SECONDS = 1.
@@ -1385,7 +1386,7 @@ class RealVertical(RealPick):
         self._preview_skips = skips
 
     def transfer_plan(self, grasp, spot, *, preview=None):
-        """Check both the carry and the complete upright descent before moving."""
+        """Check the carry, the complete upright descent and the open-hand retreat before moving."""
         if spot is None:
             x, y, base = grasp.obj.pose.position.x, grasp.obj.pose.position.y, pd.TABLE_Z
             yaws = [grasp.yaw]
@@ -1432,18 +1433,29 @@ class RealVertical(RealPick):
                     descent = self.plan_straight(release, True, 'preview release',
                                                  start=descent_start, payload=payload)
                     self.check_arm_path(descent.joint_trajectory, 'preview release', descent_start)
+                    self.check_retreat(grasp, above, descent.joint_trajectory)
                 except pd.PathRejected as error:
-                    # A different climb cannot fix a blocked vertical line at
-                    # the same goal. Spend that budget on another site/yaw.
+                    # A different climb cannot fix a blocked vertical line or an
+                    # open hand touching a neighbour at the same goal. Spend that budget on another site/yaw.
                     blocked.add(index)
                     failures.append(str(error))
                     continue
                 stage = '파지 전' if preview is not None else '파지 후'
                 self.status(f'{stage} 운반 검증 · {route} · TCP {high*1000:.0f} mm · '
-                            f'목표 ({x*1000:.0f}, {y*1000:.0f}) mm · 하강 확인')
+                            f'목표 ({x*1000:.0f}, {y*1000:.0f}) mm · 하강·후퇴 확인')
                 self.report_transfer_path(path, descent, preview=preview is not None)
                 return path, release, above
         raise pd.BlockedDescent(' / '.join(dict.fromkeys(failures)) or 'no upright IK solution')
+
+    def check_retreat(self, grasp, above, descent):
+        """The jaws open wider than the held part. Check them against every neighbour, then the way up."""
+        end = dict(zip(descent.joint_names, descent.points[-1].positions))
+        start = [end[n] for n in pd.ARM_JOINTS]
+        # The widest stroke the check after the release accepts.
+        gap = min(gripper.gap_for_angle(grasp.open_angle) + RELEASE_TOLERANCE, gripper.MAX_GAP)
+        path = self.plan_straight(above, True, 'preview retreat', start=start,
+                                  open_angle=gripper.angle_for_gap(gap))
+        self.check_arm_path(path.joint_trajectory, 'preview retreat', start)
 
     def report_transfer_path(self, carry, descent, *, preview):
         """Panel hook for a checked pair of segments. Never used to execute a motion."""
@@ -1489,7 +1501,7 @@ class RealVertical(RealPick):
         self.check_held_gap(grasp.obj)
         self.end_grip_contact()
         self.set_gripper(grasp.open_angle, 'release')
-        self.check_gap(gripper.gap_for_angle(grasp.open_angle), .002)
+        self.check_gap(gripper.gap_for_angle(grasp.open_angle), RELEASE_TOLERANCE)
 
         # Detach first. MoveIt returns the detached body to the world, so
         # replace that transient body by the standing part before retreat.

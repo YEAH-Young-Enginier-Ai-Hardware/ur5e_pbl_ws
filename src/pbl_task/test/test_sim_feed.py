@@ -99,15 +99,15 @@ def test_vertical_rejected_then_inward_rise_and_full_descent():
     trajectory = NS(joint_names=pd.ARM_JOINTS, points=[NS(positions=[1.]*6)])
     solution = NS(joint_trajectory=trajectory)
     node.plan_straight = Mock(side_effect=[pd.PathRejected('41%'), pd.PathRejected('41%'),
-                                           solution, solution])
+                                           solution, solution, solution])
     payload = (AttachedCollisionObject(), .45)
     here = pd.tool_pose(.753, .068, .16, 0.)
     preview = (here, [0.]*6, payload)
     target = NS(x=.382, y=.337, base=.025, closing='y')
-    grasp = NS(tcp_z=.0202)
+    grasp = NS(tcp_z=.0202, open_angle=.186)
     path, release, above = node.transfer_plan(grasp, target, preview=preview)
     assert path is solution
-    vertical, _, diagonal, descent = node.plan_straight.call_args_list
+    vertical, _, diagonal, descent, retreat = node.plan_straight.call_args_list
     assert vertical.kwargs['via'][0].position.x == .753
     via = diagonal.kwargs['via'][0]
     assert via.position.x < .68 and via.position.y < .068
@@ -115,12 +115,43 @@ def test_vertical_rejected_then_inward_rise_and_full_descent():
     assert via.orientation == here.orientation
     assert descent.args[0] == release
     assert descent.kwargs['start'] == [1.]*6
-    assert all(c.args[1] and c.kwargs['payload'] is payload for c in node.plan_straight.call_args_list)
+    assert all(c.args[1] and c.kwargs['payload'] is payload for c in node.plan_straight.call_args_list[:-1])
+    # The empty hand goes back up at the widest accepted stroke, from the end of the descent.
+    assert retreat.args[:2] == (above, True) and 'payload' not in retreat.kwargs
+    assert retreat.kwargs['start'] == [1.]*6
+    assert gripper.gap_for_angle(retreat.kwargs['open_angle']) == pytest.approx(.0815)
     node.execute_straight.assert_not_called()
     node.plan_straight.side_effect = pd.Failure('service timeout')
     with pytest.raises(pd.Failure, match='service timeout'):
         node.transfer_plan(grasp, target, preview=preview)
-    assert node.plan_straight.call_count == 5
+    assert node.plan_straight.call_count == 6
+
+
+@pytest.mark.parametrize('held', [False, True])
+def test_neighbour_in_the_way_of_the_opening_jaws_blocks_the_site(held):
+    # Virtual cell: B2 in buffer N, open jaws 1.4 mm inside B4 on the pallet.
+    node = rv.RealVertical.__new__(rv.RealVertical)
+    node.mode, node.carry_speed = 'load', .08
+    node.status, node.check_arm_path, node.seed_towards = Mock(), Mock(), Mock()
+    node.arm = Mock(return_value=[0.]*6)
+    node.carry_height = Mock(return_value=.25)
+    node.solve_ik = Mock(return_value=[1.]*6)
+    solution = NS(joint_trajectory=NS(joint_names=pd.ARM_JOINTS, points=[NS(positions=[1.]*6)]))
+
+    def plan(pose, avoid, what, *args, **kwargs):
+        if what == 'preview retreat':
+            assert kwargs['open_angle'] == 0.      # never beyond the full stroke
+            raise pd.PathRejected('preview retreat: straight path only 0% feasible')
+        return solution
+    node.plan_straight = Mock(side_effect=plan)
+    here = pd.tool_pose(.6, -.1, .16, 0.)
+    preview = None if held else (here, [0.]*6, (AttachedCollisionObject(), .45))
+    from unittest.mock import patch
+    with patch('pbl_task.vertical_preview.tcp_pose', return_value=here), \
+            pytest.raises(pd.BlockedDescent, match='preview retreat'):
+        node.transfer_plan(NS(tcp_z=.0245, open_angle=0.), NS(x=.116, y=.44, base=-.015, closing='x'),
+                           preview=preview)
+    assert [c.args[2] for c in node.plan_straight.call_args_list].count('preview retreat') == 2
 
 
 def test_no_diagonal_when_already_high_or_too_near_base():
