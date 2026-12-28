@@ -290,9 +290,8 @@ class RealFeed(RealVertical):
         label, report = self.capture_with_retry(read, held=held_grasp)
         if report:
             self.status(report)
-        if not top:
-            self.front_retry_missed = (report is not None and label == '?' and
-                                       getattr(self.front_yolo, 'valid_inspection', False) is True)
+        elif not top:
+            self.front_yolo.valid_inspection = False
         check_state(near)
         self.execute_straight(back, f'{name} 복귀')
         self.pause(.3)
@@ -327,6 +326,14 @@ class RealFeed(RealVertical):
         others[self.source_index] = turned
         result, reason = self.plan_grasp(turned, others)
         return (result, '') if result else (None, reason)
+
+    def grasp_geometry(self, obj):
+        width, yaw, period = super().grasp_geometry(obj)
+        previous = getattr(self, '_previous_closing', None)
+        if previous is not None and side_box.part_of(obj).shape == 'cylinder':
+            # A cylinder has no preferred yaw. Try both signs of the perpendicular axis.
+            return width, previous + math.pi/2, math.pi
+        return width, yaw, period
 
     def finger_directions(self, obj, objects, *, minimum_tcp_z=-math.inf):
         angles, count, opening, tcp = super().finger_directions(
@@ -397,9 +404,9 @@ class RealFeed(RealVertical):
         return target, nearby
 
     def resolve_unknown(self, grasp, label, objects):
-        """One return to the source and one new grip after two valid front misses."""
-        missed = getattr(self, 'front_retry_missed', False)
-        self.front_retry_missed = False
+        """One return to the source and one new grip after all valid views miss."""
+        missed = getattr(self, 'front_views_exhausted', False)
+        self.front_views_exhausted = False
         if (label != '?' or not missed or getattr(self, 'label_view', None) != 'front'
                 or not self.front_yolo or not self.refine or self.inspection_pose != 'front90'):
             return grasp, label
@@ -414,7 +421,7 @@ class RealFeed(RealVertical):
 
         # inspect_held has returned from front90. Release before moving the
         # empty camera to re-localise the part. No packing record is written.
-        self.status(f'{obj.code} 정면 근접 미확인 · 공급 위치 복귀 후 다른 방향으로 재파지')
+        self.status(f'{obj.code} 전 방향 미확인 · 그리퍼 가림 가능성 · 공급 위치 복귀 후 다른 방향으로 재파지')
         self.deliver(grasp)
         self.require_empty()
         seen = super().observe_close(grasp)
@@ -435,7 +442,7 @@ class RealFeed(RealVertical):
         self._previous_closing = grasp.yaw
         try:
             # The new model's normal closing axis may already expose a new face.
-            if part.shape == 'box' and not changed:
+            if part.shape == 'box' and not changed and not math.isclose(part.length, part.width):
                 other, reason = self.turned_grasp(SimpleNamespace(obj=target), nearby)
             else:
                 other, reason = self.plan_grasp(target, nearby)
@@ -465,25 +472,22 @@ class RealFeed(RealVertical):
             result = self.inspect_held(other)
         finally:
             self._regrip_inspection = None
-            self.front_retry_missed = False
+            self.front_views_exhausted = False
         if not self.presentation_ok:
             self.deliver(other)
             raise Failure('재파지 후 정면 영상 확인 실패 · 공급 위치에 반환됨')
         return other, self.feed_label(other.obj, result)
 
     def top_decision(self):
-        """None routes to the fixed camera. An unresolved wrist retry stays '?'."""
+        """Only a confirmed wrist vote can bypass fixed-camera inspection."""
         top = getattr(self, 'top_label', None)
-        if top in LABELS:
-            return top
-        return '?' if getattr(self, 'top_retry', False) else None
+        return top if top in LABELS else None
 
     def front_needed(self):
         top = self.top_decision()
         if not getattr(self, 'front_yolo', None) or top is None:
             return True
-        result = f'{top} 확정' if top in LABELS else '후보 미확인 (?)'
-        self.status(f'근접 윗면 YOLO {result} · 정면 90° 검사 생략')
+        self.status(f'근접 윗면 YOLO {top} 확정 · 정면 90° 검사 생략')
         return False
 
     def feed_label(self, obj, held):
@@ -560,46 +564,84 @@ class RealFeed(RealVertical):
         back, _ = leg(f'{name} 복귀', poses[::-1], end, start)
         return forward, end, back
 
-    def inspect_regripped_sides(self, grasp):
-        """Always recenter before trying the other side or resuming front90 return."""
+    def read_front_view(self, grasp):
+        """Retry only a sticker associated with this part, at most once per face."""
+        label, inspected = self.read_front(grasp)
+        valid = inspected and self.front_yolo.valid_inspection
+        if valid and label == '?' and self.front_yolo.associated_frames > 0:
+            label = self.closer_read(grasp)
+            valid = self.front_yolo.valid_inspection
+        return label, valid
+
+    def inspect_front_sides(self, grasp):
+        """Inspect +90, the opposite face, then -90 from the front90 reference."""
         from .vertical_preview import tcp_pose
         start = list(self.arm())
-        self.check_view_state(start, grasp, '재파지 회전 검사')
-        home = tcp_pose(self, np.asarray(start))
-        for degrees in (90, -90):
-            name = f'{grasp.obj.code} 재파지 회전 검사 · J6 {degrees:+d}°'
-            forward, end, back = self.plan_front_roll(home, start, math.radians(degrees), name)
-            self.check_view_state(start, grasp, name)
-            self.execute_straight(forward, name)
+        stage = '재파지 회전 검사' if self._regrip_inspection is grasp else '회전 검사'
+        name = f'{grasp.obj.code} {stage}'
+        self.check_view_state(start, grasp, name)
+        # The real J6 upper limit is about +136 degrees. Reach the same
+        # opposite face via -180 if needed, without wrapping a joint command.
+        opposite = start.copy()
+        opposite[5] += math.pi
+        direction = 1 if self.within_cables(opposite) else -1
+        returns = []
+        current = start
+
+        def move(path, title, goal):
+            nonlocal current
+            self.check_view_state(current, grasp, title)
+            self.execute_straight(path, title)
             self.pause(.3)
-            self.check_view_state(end, grasp, name)
-            label, inspected = self.read_front(grasp)
-            self.check_view_state(end, grasp, name)
-            self.status(f'{name} · 판독 {label} · 정면 복귀')
-            self.execute_straight(back, f'{name} 복귀')
-            self.pause(.3)
-            self.check_view_state(start, grasp, name)
-            if not inspected or label != '?':
+            self.check_view_state(goal, grasp, title)
+            current = goal
+
+        def recenter():
+            while returns:
+                path, goal = returns.pop()
+                move(path, f'{name} 복귀', goal)
+
+        for face in (90, 180, -90):
+            # Plan every quarter turn and its return before leaving for
+            # this view. The intermediate -90 on the way to -180 is not read.
+            if face == 180 and direction < 0:
+                recenter()
+                targets = (-90, -180)
+            else:
+                targets = (face,)
+            legs = []
+            source = current
+            for degrees in targets:
+                title = f'{name} · 정면 대비 J6 {degrees:+d}°'
+                pose = tcp_pose(self, np.asarray(source))
+                angle = math.copysign(math.pi/2, degrees)
+                forward, end, back = self.plan_front_roll(pose, source, angle, title)
+                legs.append((forward, title, end, back))
+                source = end
+            for forward, title, end, back in legs:
+                returns.append((back, current))
+                move(forward, title, end)
+            self.status(f'{name} · 정면 기준 {face:+d}° 촬영')
+            label, valid = self.read_front_view(grasp)
+            self.check_view_state(current, grasp, name)
+            if label != '?' or not valid:
+                recenter()
                 return label
+            if face != 90:
+                recenter()
+        # No additional release/regrip cycle after the second inspection.
+        self.front_views_exhausted = self._regrip_inspection is not grasp
         return '?'
 
     def look_at_held(self, grasp):
-        self.front_retry_missed = False
-        label, inspected = self.read_front(grasp)
-        # A valid '?' includes zero detections. Stop the initial stream before
-        # moving so the retry can only vote on new frames at the closer pose.
-        if label != '?' or not inspected:
+        self.front_views_exhausted = False
+        label, valid = self.read_front_view(grasp)
+        if label != '?' or not valid:
             return label
-        valid = getattr(self.front_yolo, 'valid_inspection', False) is True
-        result = self.closer_read(grasp)
-        self.front_retry_missed = valid and self.front_retry_missed
-        if result == '?' and self.front_retry_missed and self._regrip_inspection is grasp:
-            return self.inspect_regripped_sides(grasp)
-        return result
+        return self.inspect_front_sides(grasp)
 
     def observe_close(self, grasp):
         self.top_label = None
-        self.top_retry = False
         # Complete 3D verification before subscribing for the sticker vote. A
         # failed burst leaves no parallel YOLO frames to leak into the retry.
         seen = super().observe_close(grasp)
@@ -621,8 +663,8 @@ class RealFeed(RealVertical):
 
         self.top_label, report = self.capture_with_retry(read)
         self.status(report)
-        self.top_retry = self.top_label == '?' and self.front_yolo.associated_frames > 0
-        if self.top_retry:
+        if (self.top_label == '?' and self.front_yolo.valid_inspection
+                and self.front_yolo.associated_frames > 0):
             self.top_label = self.retry_inspection(seen[index])
         return seen
 

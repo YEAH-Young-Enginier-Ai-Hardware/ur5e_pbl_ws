@@ -501,7 +501,8 @@ def closer_node(raw=3, label='N'):
     n.plan_straight = Mock(return_value=NS(joint_trajectory=end))
     n.check_arm_path, n.execute_straight = Mock(), Mock()
     n.check_held_gap, n.expected_gap, n.status, n.get_clock = Mock(), Mock(return_value=.042), Mock(), Mock()
-    n.front_yolo = NS(raw=raw, cameras={'front': Mock()}, decide=Mock(return_value=label),
+    n.front_yolo = NS(raw=raw, valid_inspection=True, associated_frames=int(raw > 0),
+                      cameras={'front': Mock()}, decide=Mock(return_value=label),
                       report='정면 YOLO · B2 · ' + label)
     return n
 
@@ -626,7 +627,7 @@ def test_stillness_retry_stops_on_repeat_or_lost_hold(monkeypatch, fault, count)
 
 
 @pytest.mark.parametrize('retry', ['F', '?', ValueError('image')])
-def test_ambiguous_wrist_top_retries_before_pick_and_never_uses_fixed_camera(retry):
+def test_ambiguous_wrist_top_routes_unresolved_retry_to_fixed_camera(retry):
     n, target = wrist_retry_node()
     events = []
     wrist = n.front_yolo.cameras['wrist']
@@ -658,18 +659,18 @@ def test_ambiguous_wrist_top_retries_before_pick_and_never_uses_fixed_camera(ret
     n.front_yolo.cameras['front'].start.assert_not_called()
     n.front_yolo.decide.assert_not_called()
     n.deliver = Mock()
+    n.inspect_held.return_value = 'N'
     n.cycle([target], g)
-    n.inspect_held.assert_not_called()
-    n.inspection_plan.assert_not_called()
-    n.front_ready.assert_not_called()
-    n.deliver.assert_called_once_with(g, 'F' if retry == 'F' else '?')
-    assert n.label_view == 'top'
+    needs_front = retry != 'F'
+    assert n.inspect_held.called == n.inspection_plan.called == n.front_ready.called == needs_front
+    n.deliver.assert_called_once_with(g, 'N' if needs_front else 'F')
+    assert n.label_view == ('front' if needs_front else 'top')
 
 
 @pytest.mark.parametrize('first, associated, front', [('?', 0, True), ('N', 10, False)])
 def test_wrist_retry_selection_resets_for_each_part(first, associated, front):
     n, target = wrist_retry_node()
-    n.top_retry, n.top_label = True, 'F'
+    n.top_label = 'F'
     n.front_yolo.associated_frames = associated
     n.front_yolo.decide_top.return_value = first
     with patch.object(feed.RealVertical, 'observe_close', return_value=[obj('B2'), target]):
@@ -681,7 +682,7 @@ def test_wrist_retry_selection_resets_for_each_part(first, associated, front):
 
 
 @pytest.mark.parametrize('case', ['height', 'tf', 'return blocked', 'tilt'])
-def test_skipped_wrist_retry_does_not_fall_through_to_front(case):
+def test_skipped_wrist_retry_uses_front(case):
     n, target = wrist_retry_node(.250 if case == 'height' else .300)
     if case == 'tf':
         n.tf.lookup_transform.side_effect = feed.TransformException('missing')
@@ -694,7 +695,7 @@ def test_skipped_wrist_retry_does_not_fall_through_to_front(case):
         n.observe_close(NS(obj=target))
     n.execute_straight.assert_not_called()
     assert '생략' in n.status.call_args.args[0]
-    assert not n.front_needed() and n.feed_label(target, None) == '?' and n.label_view == 'top'
+    assert n.front_needed() and n.feed_label(target, 'F') == 'F' and n.label_view == 'front'
 
 
 @pytest.mark.parametrize('height, descent', [(.280, .020), (.300, .040), (.330, .040)])
@@ -706,9 +707,11 @@ def test_top_retry_respects_distance_and_floor(height, descent):
         n.wrist_retry_offset(target, np.array([.7, .1, pd.TABLE_Z + .025]))
 
 
-@pytest.mark.parametrize('raw, second', [(0, 'F'), (0, '?'), (20, 'H'), (20, '?')])
-def test_unknown_front_retries_once_on_same_face_even_without_boxes(raw, second):
+@pytest.mark.parametrize('raw, associated, second', [(0, 0, '?'), (20, 0, '?'), (20, 5, 'H'), (20, 1, '?')])
+def test_front_approach_only_for_associated_stickers(raw, associated, second):
     n = closer_node(raw=raw)
+    n.front_yolo.associated_frames = associated
+    n.inspect_front_sides = Mock(return_value='N')
     n.presentation_ok = True
     n.turn_wrist, n.turned_grasp = Mock(), Mock()
     g = NS(obj=obj('B2'))
@@ -726,14 +729,14 @@ def test_unknown_front_retries_once_on_same_face_even_without_boxes(raw, second)
     n.front_yolo.decide.side_effect = decide
     with patch.object(feed.RealVertical, 'look_at_held', return_value='?'):
         result = n.look_at_held(g)
-    assert result == second
-    assert events == ['start', 'YOLO', 'stop', '정면 근접 이동',
-                      'start', 'YOLO', 'stop', '정면 근접 복귀']
-    assert n.resolve_unknown(g, result, [g.obj]) == (g, second)
-    n.turn_wrist.assert_not_called()
+    assert result == ('N' if second == '?' else second)
+    assert n.inspect_front_sides.called == (second == '?')
+    expected = ['start', 'YOLO', 'stop']
+    if associated:
+        expected += ['정면 근접 이동', 'start', 'YOLO', 'stop', '정면 근접 복귀']
+    assert events == expected
     n.turned_grasp.assert_not_called()
     n.pick.assert_not_called()
-    assert '복귀 완료' in n.get_logger().info.call_args.args[0]
 
 
 @pytest.mark.parametrize('first', ['H', 'F', 'N', ValueError('image')])
@@ -1352,8 +1355,8 @@ def test_lying_h3_closes_across_ridges_and_replans_from_b6(monkeypatch, scan_hei
         assert '폭 확인 실패' in rv.close_match(same, [h3], n.close_entries, .02)[1]
 
 
-@pytest.mark.parametrize('code, angle', [('H1', 60), ('B3', 90), ('C3', None)])
-def test_two_valid_front_misses_return_then_regrip_once(monkeypatch, code, angle):
+@pytest.mark.parametrize('code, angle', [('H1', 60), ('B3', 90), ('B4', 90), ('C3', 90)])
+def test_all_front_views_missed_return_then_regrip_once(monkeypatch, code, angle):
     from copy import deepcopy
     import math
     monkeypatch.setattr(pd, 'TABLE_Z', -.015)
@@ -1363,7 +1366,7 @@ def test_two_valid_front_misses_return_then_regrip_once(monkeypatch, code, angle
     n.cell_layout, n.detection_report = 'vertical_x340', '3D cad_wrist'
     n.solve_ik = Mock(return_value=[0.]*6)
     n.status, n.front_yolo = Mock(), Mock()
-    n.presentation_ok = n.front_retry_missed = True
+    n.presentation_ok = n.front_views_exhausted = True
     n.has_destination = Mock(return_value=True)
     target = detected(code, '')
     target.accepted, target.grasp_width = True, CATALOG[code].grip
@@ -1390,11 +1393,9 @@ def test_two_valid_front_misses_return_then_regrip_once(monkeypatch, code, angle
         other, label = n.resolve_unknown(first, '?', [target])
     assert events == ['return', 'empty', 'verify', 'pick', 'inspect']
     delta = abs(math.degrees(math.remainder(other.yaw-first.yaw, math.pi)))
-    assert 45 <= delta <= 90
-    if angle is not None:
-        assert delta == pytest.approx(angle)
+    assert delta == pytest.approx(angle)
     assert other.obj.pose.position.x == pytest.approx(.612)
-    assert label == 'F' and not n.front_retry_missed
+    assert label == 'F' and not n.front_views_exhausted
     assert n._regrip_inspection is None
     n.check_closed_grasp.assert_called_once_with(other)
     n.inspection_plan.assert_called_once_with(other)
@@ -1453,7 +1454,7 @@ def reclassified_return(monkeypatch):
 
     def inspect(g):
         if g.obj is old:
-            n.front_retry_missed = True
+            n.front_views_exhausted = True
             return '?'
         assert n._regrip_inspection is g
         return 'F'
@@ -1522,7 +1523,7 @@ def test_reclassified_return_never_reuses_old_plan_on_failure(monkeypatch, fault
     n.go_to_scan.assert_called_once()
     n.pick.assert_called_once_with(first)
     n.deliver.assert_called_once_with(first)
-    assert not n.saved and not n.front_retry_missed
+    assert not n.saved and not n.front_views_exhausted
 
 
 def test_reclassified_return_checks_descent_for_each_new_direction(monkeypatch):
@@ -1549,8 +1550,9 @@ def test_reclassified_return_checks_descent_for_each_new_direction(monkeypatch):
 
 @pytest.mark.parametrize('valid, second, retry', [
     (True, True, True), (False, True, False), (True, False, False)])
-def test_regrip_requires_two_valid_front_bursts(valid, second, retry):
-    n = closer_node(raw=0)
+def test_rotations_require_valid_bursts_for_an_ambiguous_label(valid, second, retry):
+    n = closer_node()
+    n.inspect_front_sides = Mock(return_value='?')
     n.presentation_ok = True
     reads = iter([valid, second])
 
@@ -1561,7 +1563,8 @@ def test_regrip_requires_two_valid_front_bursts(valid, second, retry):
     n.front_yolo.decide.side_effect = decide
     with patch.object(feed.RealVertical, 'look_at_held', return_value='?'):
         assert n.look_at_held(NS(obj=obj('B2'))) == '?'
-    assert n.front_retry_missed is retry
+    assert n.inspect_front_sides.called is retry
+    assert not n.front_views_exhausted
 
 
 def test_no_alternate_grip_on_lying_prism_or_long_box():
@@ -1569,7 +1572,7 @@ def test_no_alternate_grip_on_lying_prism_or_long_box():
     n.front_yolo, n.label_view, n.status = object(), 'front', Mock()
     n.deliver = Mock()
     for code, shape in [('H3', 'hex_side'), ('B6', feed.side_box.WIDTH)]:
-        n.front_retry_missed = True
+        n.front_views_exhausted = True
         g = NS(obj=detected(code, '', shape=shape))
         assert n.resolve_unknown(g, '?', [g.obj]) == (g, '?')
     n.deliver.assert_not_called()
@@ -1657,10 +1660,14 @@ def real_cables(n):
     return n
 
 
-@pytest.mark.parametrize('votes, turns', [
-    ('H', []), ('?F', []), ('??N', [90]), ('???H', [90, -90]), ('????', [90, -90]),
-    ('!??!F', [90])])
-def test_regripped_roll_after_two_misses_returns_to_front(monkeypatch, votes, turns):
+@pytest.mark.parametrize('regripped', [False, True])
+@pytest.mark.parametrize('votes, observed_angles, associated', [
+    ('H', [0], 0), ('?F', [0, 0], 1), ('?N', [0, 90], 0),
+    ('??H', [0, 90, -180], 0), ('???F', [0, 90, -180, -90], 0),
+    ('????', [0, 90, -180, -90], 0), ('!??!F', [0, 0, 0, 90, 90], 1),
+    ('????N', [0, 0, 90, 90, -180], 1)])
+def test_first_and_second_grip_inspect_all_faces_until_confirmed(monkeypatch, votes, observed_angles,
+                                                               associated, regripped):
     from pathlib import Path
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'tools'))
     from layout_reach import fk
@@ -1671,8 +1678,9 @@ def test_regripped_roll_after_two_misses_returns_to_front(monkeypatch, votes, tu
     initial = n.arm()
     q = initial.copy()
     n.arm = lambda: q.copy()
-    g = n._regrip_inspection = NS(obj=obj('H1'))
-    n.front_yolo.valid_inspection = True
+    g = NS(obj=obj('H1'))
+    n._regrip_inspection = g if regripped else None
+    n.front_yolo.associated_frames = associated
     observed = []
     movements = []
 
@@ -1704,16 +1712,37 @@ def test_regripped_roll_after_two_misses_returns_to_front(monkeypatch, votes, tu
     n.front_yolo.decide.side_effect = decide
     n.plan_straight.side_effect, n.execute_straight.side_effect = plan, execute
     with patch.object(feed.RealVertical, 'look_at_held', return_value='?'), \
-            patch('pbl_task.vertical_preview.tcp_pose', return_value=pd.pose_of(*fk(initial))):
+            patch('pbl_task.vertical_preview.tcp_pose', side_effect=lambda node, pos: pd.pose_of(*fk(pos))):
         assert n.look_at_held(g) == votes[-1]
-    if '!' in votes:
-        assert observed == [0, 0, 0, 90, 90]
-    else:
-        assert observed == [0]*min(2, len(votes)) + turns
-    assert movements == ([0, 0] if len(votes) > 1 else []) + [a for t in turns for a in (t, 0)]
+    assert observed == observed_angles
+    assert n.front_views_exhausted == (votes[-1] == '?' and not regripped)
+    if not associated and -90 in observed:
+        assert movements == [90, 0, -90, -180, -90, 0, -90, 0]
+    assert all(abs(a-b) <= 90 for a, b in zip([0]+movements, movements))
     assert n.front_yolo.cameras['front'].start.call_count == len(votes)
     np.testing.assert_allclose(q, initial)
     n.pick.assert_not_called()
+
+
+def test_blocked_opposite_face_is_rejected_before_transit():
+    n = real_cables(closer_node(raw=0))
+    n.cable_j6_low = np.radians(-130)
+    q = n.arm()
+    n.arm = lambda: q.copy()
+    n.read_front_view = Mock(return_value=('?', True))
+
+    def plan(*args, start, expect, **kwargs):
+        pts = [NS(positions=x) for x in np.linspace(start, expect, 19)]
+        return NS(joint_trajectory=NS(joint_names=pd.ARM_JOINTS, points=pts))
+
+    n.plan_straight.side_effect = plan
+    n.execute_straight.side_effect = lambda path, name: q.__setitem__(5, path.joint_trajectory.points[-1].positions[5])
+    with patch('pbl_task.vertical_preview.tcp_pose', return_value=pd.tool_pose(.8, 0., .3, 0.)), \
+            pytest.raises(pd.Failure, match='케이블 범위 초과'):
+        n.look_at_held(NS(obj=obj('B3')))
+    assert n.execute_straight.call_count == 2
+    assert not n.front_views_exhausted
+    assert q[5] == pytest.approx(.005)
 
 
 @pytest.mark.parametrize('fault', ['end', 'return', 'limit', 'attachment'])
@@ -1733,7 +1762,7 @@ def test_regripped_roll_requires_valid_round_trip_and_hold(fault):
         n.attached.return_value = set()
     with patch('pbl_task.vertical_preview.tcp_pose', return_value=pd.tool_pose(.8, 0., .3, 0.)), \
             pytest.raises(pd.Failure):
-        n.inspect_regripped_sides(g)
+        n.inspect_front_sides(g)
     assert n.plan_straight.call_count == {'end': 1, 'return': 2, 'limit': 0, 'attachment': 0}[fault]
     n.execute_straight.assert_not_called()
 
@@ -1945,9 +1974,9 @@ def test_series_checks_possible_normal_before_front_inspection():
     n.top_label = 'F'
     assert not n.has_destination(g, '?')
     assert n.destination_for(g, 'F') is None
-    n.top_label, n.top_retry = '?', True
-    assert n.has_destination(g, '?')  # wrist retry finished, no fixed-camera label change
-    n.top_retry = False
+    n.top_label = '?'
+    assert not n.has_destination(g, '?')  # fixed camera can still find an N
+    assert n.delivery_labels(g) == ('?', 'H', 'N', 'F')
     n.spot = Mock(side_effect=lambda g, area, label: 'tmp' if area == 'F' else None)
     assert n.has_destination(g, '?') and n.destination_for(g, 'N') == 'F'
 
