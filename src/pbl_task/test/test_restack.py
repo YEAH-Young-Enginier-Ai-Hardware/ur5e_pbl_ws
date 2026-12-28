@@ -122,13 +122,23 @@ def test_repair_requires_centered_mode_two_arrivals_and_empty_stage(scene):
     assert len(board.placed) == 17 and len(stage.placed) == 1
 
 
-@pytest.mark.parametrize('seed, count, temporary', [(None, 14, 4), (2, 15, 5), (8, 18, 6)])
+@pytest.mark.parametrize('seed, count, temporary', [(None, 14, 4), (2, 15, 5), (8, 18, 6), (3, 16, 5), (5, 16, 5)])
 def test_late_heavy_exchange_from_recorded_buffers(seed, count, temporary):
     board, waiting, stage = _scene('dec28', seed)
     items = {p.name: restack.placed_item(p) for p in board.placed}
     items.update({i.name: i for i in waiting})
     assert not sp.next_buffer(board, waiting, 6, normal=9, final=True)
-    moves = restack.repair(board, list(reversed(waiting)), stage)
+    moves = restack.repair(board, list(reversed(waiting)), stage, reorient=seed != 8)
+    if seed in (3, 5):
+        assert not restack.repair(board, waiting, stage, reorient=False)
+        step = moves[0]
+        assert step.name == 'H1#14' and step.turn.source_pose == 'hex_side'
+        assert step.turn.target_pose == 'hex' and step.turn.transverse
+        assert step.site.on == ['C2#6']
+        assert step.turn.item.height == pytest.approx(.070)
+        assert sum(m.name == step.name for m in moves) == 2
+    else:
+        assert not any(m.turn for m in moves)
     assert len(board.placed) == 19 and not stage.placed
     assert len(moves) == count and sum(m.temporary for m in moves) == temporary
     destinations = {m.name: m.site for m in moves}
@@ -143,6 +153,8 @@ def test_late_heavy_exchange_from_recorded_buffers(seed, count, temporary):
         assert destinations['B2#20'].on == ['H2#18']
         assert destinations['H2#18'].layer == 1
     for move in moves:
+        if move.turn:
+            items[move.name] = move.turn.item
         item, spot = items[move.name], move.site
         assert item.label != '?'
         assert item.label != 'H' or spot.layer == 1
@@ -182,7 +194,7 @@ def test_recenter_path_rejection_restores_scene_before_any_transfer(monkeypatch)
     for e in saved:
         e['scene_id'] = e['name']
     board, waiting, stage = _scene('dec28', 1)
-    moves = restack.repair(board, waiting, stage)
+    moves = restack.repair(board, waiting, stage, reorient=False)
     node = NS(saved=saved, status=Mock(), scene_object=lambda key, shape, spot, height: (key, spot))
     apply = Mock()
     monkeypatch.setattr(sim_restack.rv.RealVertical, 'apply_objects', apply)
@@ -197,3 +209,148 @@ def test_recenter_path_rejection_restores_scene_before_any_transfer(monkeypatch)
         if e['name'] in restored:
             assert restored[e['name']] == packing.Placement(**e['placement'])
     assert len(board.placed) == 19 and not stage.placed
+
+
+def test_quarter_turn_preserves_box_dimensions_and_rejects_low_release():
+    from pbl_perception import side_box
+    from pbl_task import sim_turn
+    import numpy as np
+
+    spot = packing.Placement(0., 0., 'x', .1, 2, 1., (0., 0., .045, .070))
+    box = packing.Placed('B1#1', 'N', spot, .040)
+    turn, = restack._turns(box)
+    assert turn.source_pose == 'box' and turn.target_pose == side_box.LENGTH
+    assert not turn.transverse
+    assert (turn.item.along_closing, turn.item.along_other, turn.item.height) == pytest.approx(
+        (.040, .045, .070))
+    frames = list(sim_turn._frames(restack.Move(box.name, spot, False, turn), .045))
+    assert len(frames) == 4
+    for frame in frames:
+        assert np.linalg.det(frame) == pytest.approx(1.)
+        assert abs(frame[2, 2]) == abs(frame[1, 1]) == 1.
+    for bad in (replace(box, label='?'), replace(box, label='H'), replace(box, name='B4#4'),
+                replace(box, height=.046), replace(box, shape='cylinder')):
+        assert not list(restack._turns(bad))
+    # A reverse turn onto the short side would trap the 60 mm pads.
+    tall = replace(box, height=.070, placement=replace(spot, box=(0., 0., .040, .045)))
+    assert not list(restack._turns(tall))
+
+
+def test_turn_preview_restores_original_scene_if_no_ik(monkeypatch):
+    from pbl_task import sim_turn
+    from pbl_task.sim_feed import supply, offset_snapshot
+
+    data = json.loads((Path(__file__).parents[1]/'scenarios/dec28.json').read_text())
+    saved = offset_snapshot(data, 3, 3, 3)['placed']
+    board, waiting, stage = _scene('dec28', 3)
+    step = restack.repair(board, waiting, stage)[0]
+    old = next(e for e in saved if e['name'] == step.name)
+    node = NS(saved=saved, scene_object=lambda key, shape, spot, height: NS(id=key, shape=shape, height=height),
+              expected_gap=Mock(return_value=.066), solve_ik=Mock(return_value=None),
+              carry_height=Mock(return_value=.35))
+    apply = Mock()
+    monkeypatch.setattr(sim_restack.rv.RealVertical, 'apply_objects', apply)
+    with pytest.raises(sim_restack.NoTransfer):
+        sim_turn.preview(node, step, supply)
+    assert node.solve_ik.call_count == 2
+    body, = apply.call_args.args[1]
+    assert body.id == old['scene_id'] and body.shape == 'box' and body.height == .052
+    assert old['stl_pose'] == 'hex_side'
+
+
+def test_turn_checks_projected_height_and_centre_before_regrip():
+    from copy import deepcopy
+    from pbl_task import sim_turn
+    from pbl_task.real_pick import RealPick
+
+    step = restack.repair(*_scene('dec28', 3))[0]
+    expected = RealPick.scene_object(None, 'cap', 'hex', step.site, step.turn.item.height)
+    body = deepcopy(expected)
+    node = Mock()
+    node.wait.return_value.scene.world.collision_objects = [body]
+    # MoveIt can express the centre as the sum of object and primitive offsets.
+    body.pose.position.z = .1
+    body.primitive_poses[0].position.z -= .1
+    sim_turn._verify(node, expected)
+    body.primitives[0].dimensions[0] = .052
+    with pytest.raises(pd.Failure, match='planned pose'):
+        sim_turn._verify(node, expected)
+    body.primitives[0].dimensions[0] = .070
+    body.pose.position.z += .01
+    with pytest.raises(pd.Failure, match='planned pose'):
+        sim_turn._verify(node, expected)
+    node.wait.return_value.scene.world.collision_objects = []
+    with pytest.raises(pd.Failure, match='missing'):
+        sim_turn._verify(node, expected)
+
+
+@pytest.mark.parametrize('seed', [15, 17, 33, 39, 40, 70, 89, 25, 36, 72, 79])
+def test_dec28_shorter_exchange_and_release_clearance(seed):
+    """Seven blocked exchanges and four formerly unstable final stacks."""
+    from pbl_task import gripper
+
+    board, waiting, stage = _scene('dec28', seed)
+    items = {p.name: restack.placed_item(p) for p in board.placed}
+    items.update({i.name: i for i in waiting})
+    moves = restack.repair(board, waiting, stage)
+    assert moves and len(board.placed) == 19 and not stage.placed
+    destinations = {m.name: m.site for m in moves}
+    assert destinations['B4#13'].layer == 1
+    if seed in (25, 36, 72, 79):
+        assert destinations['H1#21'].on == ['B2#22']
+        assert destinations['B1#8'].on == ['C2#6']
+    else:
+        assert gripper.gap_for_angle(destinations['B4#13'].open_angle) == pytest.approx(
+            .084 if seed == 70 else .082)
+    if seed == 70:
+        assert destinations['B4#13'].x > destinations['C3#1'].x
+        assert gripper.gap_for_angle(destinations['C4#17'].open_angle) == pytest.approx(.090)
+    for move in moves:
+        item = move.turn.item if move.turn else items[move.name]
+        assert item.label != '?' and (item.label != 'H' or move.site.layer == 1)
+        if item in waiting:
+            waiting.remove(item)
+        else:
+            src = stage if any(p.name == item.name for p in stage.placed) else board
+            assert not any(item.name in p.placement.on for p in src.placed)
+            src.remove(item.name)
+        q = move.site
+        if q.open_angle != item.open_angle:
+            assert gripper.gap_for_angle(q.open_angle) >= item.along_closing + 2*(ba_tip.LIP_INSET+.002)-1e-9
+        items[item.name] = item = replace(item, open_angle=q.open_angle)
+        dst = stage if move.temporary else board
+        checked = restack.site(dst, item, q.x, q.y, q.closing, parent=q.on[0] if q.on else None)
+        assert checked is not None and checked.box == pytest.approx(q.box, abs=1e-12)
+        assert replace(checked, box=q.box) == q
+        dst.add(item.name, item.label, q, item.height, item.shape)
+        assert not board.check() and not stage.check() and len(stage.placed) <= 4
+    assert not waiting and not stage.placed
+    assert len(board.placed) == 22 and sp.heavy_on_deck(board) == 6
+    assert max(p.height+p.placement.base for p in board.placed) == pytest.approx(.305)
+    assert sum(p.placement.layer >= 4 for p in board.placed) == 1
+
+
+@pytest.mark.parametrize('seed', [41, 53, 78])
+def test_dec28_invalid_input_does_not_trigger_restacks(seed):
+    board, waiting, stage = _scene('dec28', seed)
+    assert board.check()
+    assert not restack.repair(board, waiting, stage)
+    assert not stage.placed and len(board.placed) == 19
+
+
+def test_plan_previews_release_opening_without_changing_source_pick(monkeypatch):
+    from pbl_task import gripper
+
+    board, waiting, stage = _scene('dec28', 15)
+    dest = next(m.site for m in restack.repair(board, waiting, stage) if m.name == 'B4#13')
+    assert gripper.gap_for_angle(dest.open_angle) == pytest.approx(.082)
+    grasp = pd.Grasp(NS(code='B4', shape='box'), 0., gripper.OPEN_ANGLE, .03, None)
+    node = Mock(cable_travel=180.)
+    node.arm.return_value = node.solve_ik.return_value = [0.]*6
+    node.carry_height.return_value = .35
+    node.expected_gap.return_value = .072
+    monkeypatch.setattr(sim_restack.rv, 'attachment', lambda g: None)
+    monkeypatch.setattr(sim_restack, '_end', lambda p: [0.]*6)
+    sim_restack._plan(node, grasp, dict(x=.1, y=.345, base=pd.TABLE_Z), dest)
+    assert node.transfer_plan.call_args.args[0].open_angle == dest.open_angle
+    assert grasp.open_angle == gripper.OPEN_ANGLE

@@ -5,11 +5,27 @@ The late-heavy variant can relocate exposed fragile caps, keeping them
 uppermost. No live controller performs these elevated repicks.
 """
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import permutations
+import math
 
-from . import series_packing as sp
+from pbl_perception import side_box
+from pbl_perception.catalog import CATALOG
+
+from . import ba_tip, gripper, series_packing as sp
 from .packing import Item, Placement
+
+
+TURN_RELEASE = .003  # height above the support at horizontal release
+
+
+@dataclass(frozen=True)
+class Turn:
+    """Pick across the future vertical axis, then put down on a different face."""
+    item: Item
+    source_pose: str
+    target_pose: str
+    transverse: bool  # exchange the recorded closing and transverse axes
 
 
 @dataclass
@@ -17,6 +33,7 @@ class Move:
     name: str
     site: Placement
     temporary: bool
+    turn: Turn | None = None
 
 
 def placed_item(part):
@@ -72,14 +89,90 @@ def _pair(board, arrivals, left, right):
                     yield (a, pa), (b, pb)
 
 
-def repair(board, waiting, staging):
+def _turns(part):
+    """One quarter-turn of an exposed prism or box, preserving physical dimensions."""
+    code = part.name.split('#')[0]
+    model = CATALOG.get(code)
+    if (not model or part.shape != 'box' or part.label not in ('N', 'F')
+            or code in side_box.ANY_FACE):
+        return
+    if model.shape == 'hex':
+        poses = [side_box.HEX_SIDE]
+    elif model.shape == 'box':
+        poses = ['box', *side_box.poses(code)]
+    else:
+        return
+
+    def posed(pose):
+        return side_box.posed(code, pose) if pose in side_box.POSES else model
+
+    before = placed_item(part)
+
+    def matches_pose(part):
+        return (math.isclose(before.height, part.height, abs_tol=1e-6)
+                and math.isclose(before.along_closing, part.width, abs_tol=1e-6)
+                and math.isclose(before.along_other, part.length, abs_tol=1e-6))
+
+    matches = [pose for pose in poses if matches_pose(posed(pose))]
+    if len(matches) != 1:
+        return
+    source = matches[0]
+    for target in (['hex'] if model.shape == 'hex' else poses):
+        after = posed(target)
+        if math.isclose(after.height, part.height, abs_tol=1e-6):
+            continue
+        transverse = math.isclose(before.along_closing, after.height, abs_tol=1e-6)
+        grip = before.along_other if transverse else before.along_closing
+        if (not math.isclose(after.height, before.along_closing if transverse else before.along_other,
+                             abs_tol=1e-6) or max(grip, after.grip) > ba_tip.MAX_OPENING):
+            continue
+        # The horizontal release has 60 mm wide pads. Require clearance
+        # above the support even at the final resting pose.
+        if after.height/2 <= ba_tip.SIDE_HALF_WIDTH + .003:
+            continue
+        closing, other = ((after.length, after.width) if target == 'hex' else (after.width, after.length))
+        tcp = ba_tip.grasp_z(code, after.height, 0., after)
+        item = Item(part.name, part.label, closing, other, after.height, gripper.OPEN_ANGLE, tcp, after.shape)
+        yield Turn(item, source, target, transverse)
+
+
+def _turned_boards(board):
+    """Replace one exposed object on its original support, then require a fresh pick."""
+    covered = {n for p in board.placed for n in p.placement.on}
+    for part in board.placed:
+        old = part.placement
+        if part.name in covered or len(old.on) != 1:
+            continue
+        for turn in _turns(part):
+            trial = deepcopy(board)
+            trial.remove(part.name)
+            for axis in 'yx':
+                spot = site(trial, turn.item, old.x, old.y, axis, parent=old.on[0])
+                if not spot or math.hypot(spot.x-old.x, spot.y-old.y) > 1e-6:
+                    continue
+                changed = sp._after(trial, turn.item, spot)
+                if not changed.check():
+                    yield changed, Move(part.name, spot, False, turn)
+
+
+def repair(board, waiting, staging, *, reorient=True):
     """Return a fully checked move list or no change. Never modify input maps."""
     arrivals = [item for item in waiting if item.label in ('H', 'N')]
     if (board.check() or staging.placed or not board.centered_60
             or any(item.label not in ('H', 'N', 'F') for item in waiting)):
         return []
     if len(arrivals) == 1 and arrivals[0].label == 'H' and len(waiting) == 3:
-        return _late_heavy(board, staging, arrivals[0], [i for i in waiting if i.label == 'F'])
+        caps = [i for i in waiting if i.label == 'F']
+        # Try the unchanged faces first. Prefer a single turn over dismantling
+        # a second rear column. Keep the original repair as a fallback.
+        direct = _late_heavy(board, staging, arrivals[0], caps, allow_recenter=not reorient)
+        if direct or not reorient:
+            return direct
+        for changed, step in _turned_boards(board):
+            moves = _late_heavy(changed, staging, arrivals[0], caps, allow_recenter=False)
+            if moves and any(m.name == step.name for m in moves):
+                return [step, *moves]
+        return _late_heavy(board, staging, arrivals[0], caps)
     if len(arrivals) != 2:
         return []
     # Keep the original blocked-H repair. With normals, propose a plan
@@ -175,7 +268,7 @@ def _trial(board, staging, arrivals, left, right, corner, neighbour, column, tem
     return steps if not deck.check() and not stage.placed else []
 
 
-def _late_heavy(board, staging, heavy, caps):
+def _late_heavy(board, staging, heavy, caps, *, allow_recenter=True):
     """Try a three-column exchange before giving up on a blocked heavy.
 
     Reserve the two widest columns for large caps. A narrower base in
@@ -198,23 +291,33 @@ def _late_heavy(board, staging, heavy, caps):
     right = front[3].placement.box[0] - sp.GAP if len(front) > 3 else board.x_max - sp.MARGIN
     pairs = [(cap, receiver) for cap, receiver in permutations(tops, 2)
              if cap.label == 'F' and receiver.label == 'N' and len(cap.placement.on) == 1]
-    # Prefer a short central tower to adding a fourth level in the rear.
-    # For each height, try both front supports before moving a rear column.
-    for balanced in (True, False):
-        for recenter in (False, True):
-            for cap, receiver in pairs:
-                if recenter:
-                    if (receiver.placement.layer != 2 or len(receiver.placement.on) != 1
-                            or not any(p.name == receiver.placement.on[0] and p.label == 'N' for p in rear)):
+    # Keep the rear stack short. Try the original opening, then a narrower
+    # release and finally interchange the two heavy columns.
+    for layout in ('base', 'reverse', 'rear', 'mirror'):
+        openings = [heavy, _release(heavy, .003)] if layout != 'mirror' else [_release(heavy, .004)]
+        for candidate in openings:
+            for recenter in ((False, True) if allow_recenter else (False,)):
+                for cap, receiver in pairs:
+                    if recenter:
+                        if (receiver.placement.layer != 2 or len(receiver.placement.on) != 1
+                                or not any(p.name == receiver.placement.on[0] and p.label == 'N' for p in rear)):
+                            continue
+                    elif not any(site(board, placed_item(cap), 0., 0., axis, parent=receiver.name)
+                                 for axis in 'yx'):
                         continue
-                elif not any(site(board, placed_item(cap), 0., 0., axis, parent=receiver.name)
-                             for axis in 'yx'):
-                    continue
-                result = _exchange(board, staging, columns, rear[0], right, heavy, large, small,
-                                   cap, receiver, balanced, recenter)
-                if result:
-                    return result
+                    result = _exchange(board, staging, columns, rear[0], right, candidate, large, small,
+                                       cap, receiver, layout, recenter)
+                    if result:
+                        return result
     return []
+
+
+def _release(item, clearance):
+    """Reserve space on both sides of the part and both AG95 pad lips."""
+    gap = item.along_closing + 2*(ba_tip.LIP_INSET + clearance)
+    if gap >= gripper.gap_for_angle(item.open_angle):
+        return item
+    return replace(item, open_angle=gripper.angle_for_gap(gap))
 
 
 def _receiver_site(deck, foundation, receiver, cap, original):
@@ -237,7 +340,7 @@ def _receiver_site(deck, foundation, receiver, cap, original):
 
 
 def _exchange(board, staging, columns, rear_corner, right, heavy, large, small,
-              cap, receiver, balanced, recenter):
+              cap, receiver, layout, recenter):
     deck, stage = deepcopy(board), deepcopy(staging)
     (wide, lid), (base, top), (narrow, spacer) = [list(map(placed_item, col)) for col in columns]
     steps = []
@@ -266,18 +369,22 @@ def _exchange(board, staging, columns, rear_corner, right, heavy, large, small,
     edge = deck.x_min + sp.MARGIN
     front = deck.y_min + sp.MARGIN
     mid = (front + narrow.along_other + rear_corner.placement.box[1])/2
-    middle = spacer if balanced else top
+    middle = spacer if layout == 'base' else top
+    upper = {'base': top, 'reverse': spacer, 'mirror': spacer, 'rear': None}[layout]
+    if layout == 'mirror':
+        lid = _release(lid, .002)
     # Keep both fingers clear of the rear row and the next corner descent.
-    x = edge + middle.along_closing/2
-    mid = max(mid, front + narrow.along_other/2 + middle.along_other/2 + deck.side_half_width + .0035)
+    x = edge + max(middle.along_closing, upper.along_closing if upper else 0.)/2
+    depth = max(middle.along_other, upper.along_other if upper else 0.)
+    mid = max(mid, front + (narrow.along_other + depth)/2 + deck.side_half_width + .0035)
     if not any(move(middle, x, mid+delta*.0005, 'x')
                for delta in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6)):
         return []
-    if not balanced and not move(spacer, left, low, 'x', temp=True):
+    if middle is top and not move(spacer, left, low, 'x', temp=True):
         return []
     if not move(narrow, edge+narrow.along_closing/2, front+narrow.along_other/2, 'xy'):
         return []
-    if balanced and not move(top, closing='xy', parent=spacer.name):
+    if upper and not move(upper, closing='xy', parent=middle.name):
         return []
 
     # The lower lid can be placed first when the wide base supports
@@ -297,9 +404,14 @@ def _exchange(board, staging, columns, rear_corner, right, heavy, large, small,
             wide_y = front + max(wide.along_closing, lid.along_closing)/2
             heavy_y = front + max(dy, heavy.along_closing, base.along_closing)/2
             span = max(wide.along_other, lid.along_other) + max(dx, heavy.along_other, base.along_other)
-        inner = outer - span/2 - sp.GAP
+        if layout == 'mirror':
+            heavy_x = right - heavy.along_other/2
+            wide_x = heavy_x - span/2 - sp.GAP
+        else:
+            wide_x = outer
+            heavy_x = outer - span/2 - sp.GAP
         deck, stage, steps = deepcopy(prefix)
-        if not move(wide, outer, wide_y, 'yx'):
+        if not move(wide, wide_x, wide_y, 'yx'):
             continue
         if recenter:
             foundation = next(p for p in deck.placed if p.name == receiver.placement.on[0])
@@ -311,7 +423,7 @@ def _exchange(board, staging, columns, rear_corner, right, heavy, large, small,
             if not floor or not (move(bottom, floor.x, floor.y, floor.closing)
                                  and move(upper, parent=bottom.name)):
                 continue
-        if not (move(heavy, inner, heavy_y, 'yx')
+        if not (move(heavy, heavy_x, heavy_y, 'yx')
                 and move(base, closing='yx', parent=wide.name if swap else heavy.name)):
             continue
         if swap and not move(lid, closing='yx', parent=heavy.name):
@@ -319,7 +431,7 @@ def _exchange(board, staging, columns, rear_corner, right, heavy, large, small,
         if not move(placed_item(cap), closing='yx', parent=receiver.name):
             continue
         support = cap.placement.on[0]
-        if not balanced:
+        if layout == 'rear':
             if not move(spacer, closing='xy', parent=support):
                 continue
             support = spacer.name

@@ -5,7 +5,7 @@ the Z of each support. Never use this adapter to issue controller commands.
 """
 from collections import Counter
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import math
 
 from moveit_msgs.msg import AttachedCollisionObject, CollisionObject
@@ -54,7 +54,8 @@ def _plan(node, grasp, source, dest):
             node._check_strokes(grasp.obj.code, low, [], (gap,))
             lift = node.plan_straight(high, True, 'lift', start=low, payload=payload)
             node.check_arm_path(lift.joint_trajectory, 'lift', low)
-            node.transfer_plan(grasp, dest, preview=(high, _end(lift), payload))
+            node.transfer_plan(replace(grasp, open_angle=dest.open_angle), dest,
+                               preview=(high, _end(lift), payload))
             return q, high, pickup
         except (pd.BlockedDescent, pd.PathRejected) as exc:
             errors.append(f'{math.degrees(angle):.0f}° {exc}')
@@ -131,6 +132,10 @@ def _move(node, step, supply):
     node.straight(pd.tool_pose(p['x'], p['y'], pickup+.005, grasp.yaw), True, 'break contact')
     node.apply_objects([], [rv.attachment(grasp)])
     node.straight(high, True, 'lift')
+    # Source and destination may have different neighbour clearances.
+    if grasp.open_angle != dest.open_angle:
+        node.status(f'{step.name} 해제 폭 {1000*gripper.gap_for_angle(dest.open_angle):.1f} mm')
+        grasp.open_angle = dest.open_angle
     path, release, above = node.transfer_plan(grasp, dest)
     node.execute_straight(path, 'carry')
     node.straight(release, True, 'vertical release approach')
@@ -253,6 +258,7 @@ def _select_moves(node, waiting, stage):
 
 
 def run(node, supply):
+    from . import sim_turn
     from .sim_feed import SimFeed
 
     if not isinstance(node, SimFeed) or node.enabled or node.staged or node.attached():
@@ -261,6 +267,15 @@ def run(node, supply):
     stage = Pallet(*pd.CELL_LAYOUTS[node.cell_layout]['staging'], top=pd.TABLE_Z,
                    max_layers=1, fingers=node.FINGERS)
     moves = _select_moves(node, waiting, stage)
+    plan = None
+    if any(step.turn for step in moves[1:]):
+        raise pd.Failure('only an initial turn can be previewed against the original scene')
+    if moves and moves[0].turn:
+        try:
+            plan = sim_turn.preview(node, moves[0], supply)
+        except NoTransfer as exc:
+            node.status(f'자세 변경 보류 · 기존 방향 재탐색 · {exc}')
+            moves = restack.repair(node.pallet, waiting, stage, reorient=False)
     if not moves:
         node.status('재배치 후보 없음 · 기존 버퍼 이송 검토')
         return
@@ -268,6 +283,9 @@ def run(node, supply):
         node.status('받침 이동 경로 없음 · 재배치 시작 전 기존 배치 유지')
         return
     node.status(f"가상 재배치 {len(moves)}회 · 공급대 임시 이동 {sum(m.temporary for m in moves)}회 포함")
+    if plan is not None:
+        sim_turn.play(node, moves[0], plan)
+        moves = moves[1:]
     for step in moves:
         _move(node, step, supply)
     if node.pallet.check() or any(e.get('area') == 'temp' for e in node.saved):

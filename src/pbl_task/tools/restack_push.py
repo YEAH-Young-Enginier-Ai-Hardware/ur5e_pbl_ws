@@ -15,6 +15,7 @@ import numpy as np
 
 from pbl_perception.catalog import CATALOG
 from restack_eval import SOURCE, trial
+from pbl_task.restack import TURN_RELEASE
 from pbl_task.sim_feed import offset_snapshot
 
 
@@ -99,11 +100,33 @@ def run(m, entries, seed, mm, axis, duration):
     return rest.max()*1000, moved.max()*1000, tilt.max(), ' '.join(bad)
 
 
+def check_release(snapshot, turned, seed):
+    """Settle the first turn on its original support before the next repick."""
+    entries = [turned if e['name'] == turned['name'] else e
+               for e in snapshot['placed'] if not e.get('area')]
+    m = model(snapshot, entries)
+    d = mj.MjData(m)
+    i = entries.index(turned)
+    xyz = d.qpos[2:].reshape(-1, 7)[:, :3]
+    target = xyz[i].copy()
+    xyz[i, 2] += TURN_RELEASE
+    mj.mj_step(m, d, nstep=round(1/m.opt.timestep))
+    mj.mj_forward(m, d)
+    shift = xyz[i]-target
+    shift[:2] -= d.qpos[:2]
+    tilt = np.degrees(np.arccos(np.clip(d.xmat[2+i, 8], -1., 1.)))
+    if np.any(d.warning.number) or not np.all(np.isfinite(shift+tilt)):
+        raise ValueError(f'numerical failure: {seed}')
+    return np.linalg.norm(shift[:2])*1000, shift[2]*1000, tilt
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--trials', type=int, default=10)
     parser.add_argument('--output', required=True)
     parser.add_argument('--duration', type=float, default=1.)
+    parser.add_argument('--turn-release', action='store_true',
+                        help='measure settling after the initial quarter-turn on the stationary deck')
     parser.add_argument('--column-mm', type=float, default=0.,
                         help='also perturb the initial pallet columns before computing each exchange')
     args = parser.parse_args()
@@ -114,6 +137,16 @@ def main():
     m = None
     with open(args.output, 'w', newline='') as f:
         writer = csv.writer(f, lineterminator='\n')
+        if args.turn_release:
+            writer.writerow(['seed', 'column_mm', 'name', 'xy_mm', 'dz_mm', 'tilt_deg'])
+            for seed in range(1, args.trials+1):
+                snapshot = offset_snapshot(data, seed, args.column_mm, 3)
+                turns = []
+                _, result = trial(snapshot, turns=turns)
+                if result == 'ok' and turns:
+                    turned, = turns
+                    writer.writerow([seed, args.column_mm, turned['name'], *check_release(snapshot, turned, seed)])
+            return
         writer.writerow(['seed', 'offset_mm', 'duration_s', 'axis', 'settle_mm', 'drift_mm', 'tilt_deg', 'failed'])
         for seed in range(args.trials+1):
             mm = 3 if seed else 0
