@@ -431,3 +431,39 @@ def test_buffered_fragile_part_reserves_an_inset_base_only_after_heavy():
     assert sp.choose(board, normal, heavy=1).on == ['heavy']
     sp.update_cap(board, [])
     assert sp.choose(board, normal, heavy=1).on == ['normal']
+
+
+def test_reserve_upper_contact_for_buffered_cap_without_blocking_last_site():
+    board = deck()
+    board.centered_60 = True
+    board.add('base', 'H', site(board, .080, x=.25), .04)
+    deck_part = board.placed[0]
+    upper = square(.080)
+    spot = sp.exact_site(board, upper, 0., 0., 'x', deck_part)
+    board.add('wide', 'N', spot, upper.height)
+    board.add('other', 'H', site(board, .050, x=.43), .11)
+    small = square(.045)
+    preferred = sp.choose(board, small, upper=True)
+    assert preferred.on == ['wide']
+    board.buffered_cap = replace(square(.085, label='F'), name='large')
+    assert sp.choose(board, small, upper=True).on == ['other']
+    assert sp.choose(board, small, upper=True, preferred=preferred).on == ['wide']
+    board.remove('other')
+    preferred = sp.choose(board, small, upper=True)
+    assert preferred.on == ['wide']
+
+
+@pytest.mark.parametrize('x, y', [(.30515, .45986), (.3069502, .4598), (.25346, .37513)])
+def test_lying_hex_exact_sixty_percent_is_translation_invariant(x, y):
+    board = deck()
+    board.centered_60 = True
+    part = CATALOG['H1']
+    item = Item('H1#14', 'F', part.height, part.length, part.width, 0., .022, 'box')
+    for length, accepted in ((.042, True), (.04199, False)):
+        board.clear()
+        base = replace(site(board, length, x, y), box=(x-.0225, y-length/2, x+.0225, y+length/2))
+        board.add('B2#20', 'N', base, .080)
+        q = sp.exact_site(board, item, x, y, 'y', board.placed[0])
+        assert (q is not None) == accepted
+        if accepted:
+            assert q.support == pytest.approx(.60)

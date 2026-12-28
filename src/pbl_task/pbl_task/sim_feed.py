@@ -5,6 +5,7 @@ from copy import deepcopy
 import json
 import math
 import os
+import random
 from pathlib import Path
 import tempfile
 import time
@@ -240,7 +241,7 @@ class SimFeed(RealFeed):
         if label and not from_buffer:
             del self.staged[self.key(grasp.obj)]
 
-    def replay(self, mode, records):
+    def replay(self, mode, records, scenario='dec19'):
         for service in (self.scene, self.ik, self.cartesian, self.validity):
             if not service.wait_for_service(timeout_sec=20.):
                 raise pd.Failure(f'MoveIt unavailable: {service.srv_name}')
@@ -269,10 +270,10 @@ class SimFeed(RealFeed):
         if mode in ('resume', 'baseline'):
             self.status('버퍼 라벨 · ' + ' · '.join(
                 f"{e['name']} ({e['label']})" for e in self.saved if e.get('area')))
-            self.restoring = True
-            self.status('12/19 B2#10 근접 인식 중단 · 저장 위치에서 가상 재촬영 성공 가정')
-            if mode == 'resume':
-                from . import sim_restack
+            if scenario == 'dec19':
+                self.restoring = True
+                self.status('12/19 B2#10 근접 인식 중단 · 저장 위치에서 가상 재촬영 성공 가정')
+            if scenario == 'dec19' and mode == 'resume':
                 entry = next(e for e in self.saved if e['name'] == 'B2#10')
                 self.buffer_source = entry
                 try:
@@ -283,6 +284,8 @@ class SimFeed(RealFeed):
                 self.go_to_scan()
                 self.pause(.3)
                 self.require_scan()
+            if mode == 'resume':
+                from . import sim_restack
                 sim_restack.run(self, supply)
             buffer_transfer.drain(self, LABEL_TARGETS['H'], self.status, final=True)
         else:
@@ -318,16 +321,23 @@ class SimFeed(RealFeed):
                     self.pallet, restack.placed_item(part), spot, nominal_min=limit, shifted_min=limit)
                 if len(spot.on) != 1 or fraction < limit:
                     raise pd.Failure(f'{part.name} 받침 재검증 실패')
-                fractions.append(fraction)
+                fractions.append((fraction, part.name, spot.on[0]))
+        minimum = 1.
+        if fractions:
+            minimum, name, parent = min(fractions)
+            self.status(f'최소 지지율 위치 · {name} → 받침 {parent} · {minimum:.2%}')
         heavy = series_packing.heavy_on_deck(self.pallet)
         self.status(f'결과 검증 · 1층 H {heavy}/{list(expected.values()).count("H")} · '
-                    f'상층 {len(fractions)}개 · 최소 지지율 {min(fractions, default=1.):.1%}')
+                    f'상층 {len(fractions)}개 · 최소 지지율 {minimum:.1%}')
 
 
 def replay_snapshot(source, mode, labels):
     """Apply operator-confirmed labels to an in-memory copy of this session only."""
+    if source.stem == 'dec28' and (mode not in ('resume', 'baseline') or labels == 'corrected'):
+        raise ValueError('dec28 supports only recorded-label baseline and resume')
     snapshot = json.loads(source.read_text())
-    corrected = labels == 'corrected' or (labels == 'auto' and mode in ('resume', 'baseline'))
+    corrected = labels == 'corrected' or (
+        labels == 'auto' and source.stem == 'dec19' and mode in ('resume', 'baseline'))
     if corrected:
         updates = json.loads(source.with_name('dec19_labels.json').read_text())
         entries = {e['name']: e for e in snapshot['placed']}
@@ -339,20 +349,57 @@ def replay_snapshot(source, mode, labels):
     return snapshot
 
 
+def offset_snapshot(snapshot, seed, column_mm, buffer_mm):
+    """Perturb dec28 virtual pickup locations, retaining each column's contacts.
+
+    Each root has its own random stream so the buffer offsets are paired
+    across experiments. Apply no correction or resampling on a blocked layout.
+    """
+    if not all(0 <= v <= 3 for v in (column_mm, buffer_mm)):
+        raise ValueError('XY error must be between 0 and 3 mm per axis')
+    trial = deepcopy(snapshot)
+    roots = {}
+    for e in trial['placed']:
+        p = e['placement']
+        parent = p['on']
+        root = roots[parent[0]] if parent else e['name']
+        roots[e['name']] = root
+        limit = (buffer_mm if e.get('area') else column_mm) / 1000
+        if limit:
+            rng = random.Random(f'{seed}:{root}')
+            dx, dy = rng.uniform(-limit, limit), rng.uniform(-limit, limit)
+            p['x'] += dx
+            p['y'] += dy
+            p['box'] = [v + delta for v, delta in zip(p['box'], (dx, dy, dx, dy), strict=True)]
+    return trial
+
+
 def main():
     domain = os.getenv('PBL_SIM_FEED_DOMAIN')
     if not domain or domain == '0' or os.getenv('ROS_DOMAIN_ID') != domain or os.getenv('ROS_LOCALHOST_ONLY') != '1':
         raise RuntimeError('use sim_feed.launch.py in an isolated domain')
     parser = argparse.ArgumentParser()
+    parser.add_argument('--scenario', choices=['dec19', 'dec28'], default='dec19')
     parser.add_argument('--mode', choices=['resume', 'baseline', 'full', 'reach'], required=True)
     parser.add_argument('--labels', choices=['auto', 'recorded', 'corrected'], default='auto')
     parser.add_argument('--rate', type=float, required=True)
+    parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--column-mm', type=float, default=0.)
+    parser.add_argument('--buffer-mm', type=float, default=0.)
     parser.add_argument('--keep', action='store_true')
     args, _ = parser.parse_known_args()
     if not math.isfinite(args.rate) or args.rate < 0.:
         parser.error('rate must be finite and nonnegative')
-    source = Path(get_package_share_directory('pbl_task')) / 'scenarios/dec19.json'
-    snapshot = replay_snapshot(source, args.mode, args.labels)
+    source = Path(get_package_share_directory('pbl_task')) / 'scenarios' / f'{args.scenario}.json'
+    try:
+        snapshot = replay_snapshot(source, args.mode, args.labels)
+        if args.column_mm or args.buffer_mm:
+            if args.scenario != 'dec28':
+                parser.error('virtual XY offsets require scenario:=dec28')
+            snapshot = offset_snapshot(snapshot, args.seed, args.column_mm, args.buffer_mm)
+            print(f'[SIM] seed={args.seed} column_mm={args.column_mm} buffer_mm={args.buffer_mm}', flush=True)
+    except ValueError as exc:
+        parser.error(str(exc))
     records = sorted(snapshot['placed'], key=lambda e: int(e['name'].split('#')[1]))
     if args.mode == 'full':
         snapshot['placed'] = []
@@ -371,7 +418,7 @@ def main():
     rclpy.init(args=task_args(options) + ['-p', f'pallet_state:={path}'])
     node = SimFeed(args.rate)
     try:
-        node.replay(args.mode, records)
+        node.replay(args.mode, records, args.scenario)
         if args.keep:
             rclpy.spin(node)
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):

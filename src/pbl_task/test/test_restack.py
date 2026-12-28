@@ -1,4 +1,4 @@
-"""Replay geometry tests for the Dec 19 virtual pallet."""
+"""Replay geometry tests for the virtual pallet snapshots."""
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -12,7 +12,14 @@ from pbl_task import ba_tip, packing, pick_demo as pd, restack, series_packing a
 
 @pytest.fixture
 def scene():
-    data = json.loads((Path(__file__).parents[1]/'scenarios/dec19.json').read_text())
+    return _scene("dec19")
+
+
+def _scene(scenario, seed=None):
+    data = json.loads((Path(__file__).parents[1]/f'scenarios/{scenario}.json').read_text())
+    if seed is not None:
+        from pbl_task.sim_feed import offset_snapshot
+        data = offset_snapshot(data, seed, 3, 3)
     board = packing.Pallet(*data['pallet'], top=data['top'], fingers=ba_tip, carry_support=.82)
     board.centered_60 = True
     stage = packing.Pallet(*pd.CELL_LAYOUTS['vertical_x340']['staging'], top=pd.TABLE_Z,
@@ -113,3 +120,80 @@ def test_repair_requires_centered_mode_two_arrivals_and_empty_stage(scene):
     stage.add(item.name, item.label, site, item.height, item.shape)
     assert not restack.repair(board, waiting, stage)
     assert len(board.placed) == 17 and len(stage.placed) == 1
+
+
+@pytest.mark.parametrize('seed, count, temporary', [(None, 14, 4), (2, 15, 5), (8, 18, 6)])
+def test_late_heavy_exchange_from_recorded_buffers(seed, count, temporary):
+    board, waiting, stage = _scene('dec28', seed)
+    items = {p.name: restack.placed_item(p) for p in board.placed}
+    items.update({i.name: i for i in waiting})
+    assert not sp.next_buffer(board, waiting, 6, normal=9, final=True)
+    moves = restack.repair(board, list(reversed(waiting)), stage)
+    assert len(board.placed) == 19 and not stage.placed
+    assert len(moves) == count and sum(m.temporary for m in moves) == temporary
+    destinations = {m.name: m.site for m in moves}
+    if seed is None:
+        assert max(q.layer for q in destinations.values()) == 3
+        assert destinations['B2#22'].on == ['H1#21']
+        assert destinations['B1#8'].on == ['C2#6']
+    if seed == 2:
+        assert destinations['B4#9'].on == ['C3#1']
+        assert destinations['C4#17'].on == ['B4#13']
+    if seed == 8:
+        assert destinations['B2#20'].on == ['H2#18']
+        assert destinations['H2#18'].layer == 1
+    for move in moves:
+        item, spot = items[move.name], move.site
+        assert item.label != '?'
+        assert item.label != 'H' or spot.layer == 1
+        if item in waiting:
+            if item.label == 'F':
+                assert sp.fragile_ready(board, heavy=6, normal=9)
+            waiting.remove(item)
+        else:
+            src = stage if any(p.name == move.name for p in stage.placed) else board
+            src.remove(move.name)
+        dst = stage if move.temporary else board
+        assert spot == restack.site(dst, item, spot.x, spot.y, spot.closing,
+                                    parent=spot.on[0] if spot.on else None)
+        if spot.layer > 1:
+            assert len(spot.on) == 1
+            assert vp.verified_support(board, item, spot, nominal_min=.60, shifted_min=.60) >= .60
+        dst.add(item.name, item.label, spot, item.height, item.shape)
+        assert not board.check() and not stage.check() and len(stage.placed) <= 4
+    assert not waiting and not stage.placed
+    assert len(board.placed) == 22 and sp.heavy_on_deck(board) == 6
+    assert {p.name: p.label for p in board.placed} == {i.name: i.label for i in items.values()}
+
+
+def test_late_heavy_incomplete_plan_leaves_both_maps_untouched():
+    board, waiting, stage = _scene('dec28')
+    oversized = [replace(i, along_other=.4) if i.label == 'F' else i for i in waiting]
+    assert not restack.repair(board, oversized, stage)
+    assert len(board.placed) == 19 and not stage.placed
+    board.centered_60 = False
+    assert not restack.repair(board, waiting, stage)
+
+
+def test_recenter_path_rejection_restores_scene_before_any_transfer(monkeypatch):
+    from pbl_task.sim_feed import supply, offset_snapshot
+    data = json.loads((Path(__file__).parents[1]/'scenarios/dec28.json').read_text())
+    saved = offset_snapshot(data, 1, 3, 3)['placed']
+    for e in saved:
+        e['scene_id'] = e['name']
+    board, waiting, stage = _scene('dec28', 1)
+    moves = restack.repair(board, waiting, stage)
+    node = NS(saved=saved, status=Mock(), scene_object=lambda key, shape, spot, height: (key, spot))
+    apply = Mock()
+    monkeypatch.setattr(sim_restack.rv.RealVertical, 'apply_objects', apply)
+    plan = Mock(side_effect=sim_restack.NoTransfer('pickup'))
+    monkeypatch.setattr(sim_restack, '_plan', plan)
+    assert not sim_restack._preview_recenter(node, moves, supply)
+    assert plan.call_args.args[1].obj.code == 'H2'
+    assert len(apply.call_args_list) == 2
+    restored = dict(apply.call_args.args[1])
+    assert 'H2#18' in restored and 'B2#20' in restored
+    for e in saved:
+        if e['name'] in restored:
+            assert restored[e['name']] == packing.Placement(**e['placement'])
+    assert len(board.placed) == 19 and not stage.placed

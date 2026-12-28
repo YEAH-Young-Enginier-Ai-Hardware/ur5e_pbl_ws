@@ -63,16 +63,24 @@ def start(context):
     actions.append(Node(package='pbl_task', executable='sim_feed', output='screen',
                         additional_env={'PBL_SIM_FEED_DOMAIN': domain},
                         arguments=['--mode', LaunchConfiguration('mode'), '--rate', LaunchConfiguration('rate'),
+                                   '--scenario', LaunchConfiguration('scenario'),
                                    '--labels', LaunchConfiguration('labels'),
+                                   '--seed', LaunchConfiguration('seed'),
+                                   '--column-mm', LaunchConfiguration('column_mm'),
+                                   '--buffer-mm', LaunchConfiguration('buffer_mm'),
                                    *(['--keep'] if rviz else [])], on_exit=Shutdown()))
     return actions
 
 
 def generate_launch_description():
     return LaunchDescription([
+        DeclareLaunchArgument('scenario', default_value='dec19', choices=['dec19', 'dec28']),
         DeclareLaunchArgument('mode', default_value='resume', choices=['resume', 'baseline', 'full', 'reach']),
         DeclareLaunchArgument('labels', default_value='auto', choices=['auto', 'corrected', 'recorded'],
-                              description='auto uses confirmed labels for resume and baseline only'),
+                              description='auto uses confirmed labels only for dec19 resume and baseline'),
         DeclareLaunchArgument('rviz', default_value='true', choices=['true', 'false']),
+        DeclareLaunchArgument('seed', default_value='0', description='Seed for dec28 virtual XY offsets'),
+        DeclareLaunchArgument('column_mm', default_value='0', description='Per-stack XY error bound (0..3 mm)'),
+        DeclareLaunchArgument('buffer_mm', default_value='0', description='Per-buffer-item XY error bound (0..3 mm)'),
         DeclareLaunchArgument('rate', default_value='8', description='Playback speed, 0 for endpoints only'),
         OpaqueFunction(function=start)])

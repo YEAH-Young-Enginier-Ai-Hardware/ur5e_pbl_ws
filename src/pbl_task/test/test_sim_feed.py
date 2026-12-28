@@ -184,3 +184,38 @@ def test_front_only_label_checks_buffer_after_blocked_deck_and_reuses_only_for_t
     assert node.destination_for(NS(), 'H') == 'pallet'
     assert node.destination_for(grasp, 'F') == 'pallet'
     assert node.transfer_plan.call_count == 3
+
+
+def test_dec28_uses_only_recorded_buffer_labels():
+    source = Path(__file__).parents[1]/'scenarios/dec28.json'
+    data = json.loads(source.read_text())
+    for mode in ('baseline', 'resume'):
+        assert sim_feed.replay_snapshot(source, mode, 'auto') == data
+        with pytest.raises(ValueError, match='dec28'):
+            sim_feed.replay_snapshot(source, mode, 'corrected')
+    with pytest.raises(ValueError, match='dec28'):
+        sim_feed.replay_snapshot(source, 'full', 'auto')
+
+
+def test_virtual_offsets_are_paired_and_preserve_contacts():
+    source = Path(__file__).parents[1]/'scenarios/dec28.json'
+    saved = json.loads(source.read_text())
+    assert sim_feed.offset_snapshot(saved, 1, 0, 0) == saved
+    shifted = sim_feed.offset_snapshot(saved, 1, 3, 3)
+    assert shifted == sim_feed.offset_snapshot(saved, 1, 3, 3)
+    assert shifted != sim_feed.offset_snapshot(saved, 2, 3, 3)
+    offsets = {}
+    for before, after, buffer in zip(saved['placed'], shifted['placed'],
+                                     sim_feed.offset_snapshot(saved, 1, 0, 3)['placed'], strict=True):
+        assert buffer == (after if before.get('area') else before)
+        p, q = before['placement'], after['placement']
+        dx, dy = q['x']-p['x'], q['y']-p['y']
+        assert 0 < max(abs(dx), abs(dy)) <= .003
+        assert q['box'] == pytest.approx([v+d for v, d in zip(p['box'], (dx, dy, dx, dy))])
+        offsets[before['name']] = (dx, dy)
+        if p['on']:
+            assert offsets[p['on'][0]] == pytest.approx((dx, dy))
+    assert saved == json.loads(source.read_text())
+    for bad in (-.1, 3.01, float('nan')):
+        with pytest.raises(ValueError):
+            sim_feed.offset_snapshot(saved, 1, bad, 0)

@@ -164,6 +164,27 @@ def _fits(board, item, spot, *, fallback=False):
             and _finger_space(board, item, spot))
 
 
+def exact_site(board, item, x, y, closing, support=None):
+    """Check a deck point or the exact centre of an exposed support."""
+    hx, hy = item.along_closing/2, item.along_other/2
+    if closing == 'y':
+        hx, hy = hy, hx
+    base, layer, on = board.top, 1, []
+    if support:
+        q = support.placement
+        x, y = q.x, q.y
+        base, layer, on = q.base + support.height, q.layer + 1, [support.name]
+    spot = Placement(x, y, closing, base, layer, 1., (x-hx, y-hy, x+hx, y+hy),
+                     on, item.open_angle, item.tcp_above_bottom)
+    margin = MARGIN - 1e-8
+    if (board.x_min+margin <= x-hx and x+hx <= board.x_max-margin
+            and board.y_min+margin <= y-hy and y+hy <= board.y_max-margin
+            and _fits(board, item, spot)
+            and board.fingers_clear(x, y, hx, hy, closing, base, item.open_angle, item.tcp_above_bottom)):
+        return spot
+    return None
+
+
 def _reserve_top(board, item, support):
     """Avoid using a broad flat top for a much smaller normal part."""
     if item.label != 'N' or vp.lying_prism(support.name, support.shape):
@@ -222,6 +243,15 @@ def _sites(board, item, upper):
     if cap and not upper and board.max_layers == 1 and _base_candidate(item):
         yield from _cap_base_sites(board, item, cap)
     covered = {name for p in board.placed for name in p.placement.on}
+    reserved = set()
+    if (cap and cap.name != item.name and item.label in ('N', 'F')
+            and board.centered_60 and board.max_layers != 1):
+        # Protect usable supports at any layer. A broad top near the edge
+        # may still be unusable for the waiting cap in both orientations.
+        for part in board.placed:
+            if part.name not in covered and part.label in ('H', 'N') and any(
+                    exact_site(board, cap, 0., 0., axis, part) for axis in ('x', 'y')):
+                reserved.add(part.name)
     for closing in ('y', 'x'):
         hx, hy = item.along_other/2, item.along_closing/2
         if closing == 'x':
@@ -266,9 +296,12 @@ def _sites(board, item, upper):
             reserve = item.height if _reserve_top(board, item, part) else 0.
             key = (0, round(base + item.height + reserve, 6), q.layer,
                    mismatch + 2*math.hypot(q.x-x, q.y-y), -y, -x)
-            if cap and cap.name != item.name and part.label == 'N' and q.layer == 1 and _broad_base(
-                    part.name, part.shape, min(dx, dy), part.height):
-                # Leave the wide base available unless other supports are exhausted.
+            # Also keep the existing broad normal base preference for
+            # intermediate supports that can raise a future cap.
+            if part.name in reserved or (
+                    cap and cap.name != item.name and part.label == 'N' and q.layer == 1
+                    and _broad_base(part.name, part.shape, min(dx, dy), part.height)):
+                # Keep it eligible when no alternative fits.
                 key = (1, *key[1:])
             yield key, closing, hx, hy, x, y, base, q.layer+1, [part.name]
 

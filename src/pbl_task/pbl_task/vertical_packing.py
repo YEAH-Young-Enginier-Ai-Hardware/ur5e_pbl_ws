@@ -12,12 +12,13 @@ import numpy as np
 from pbl_perception.catalog import CATALOG
 
 
-def outline(spot, shape):
+def outline(spot, shape, *, origin=(0., 0.)):
     x0, y0, x1, y1 = spot.box
     length, width = x1-x0, y1-y0
     if spot.closing == 'x':
         length, width = width, length
-    x, y, yaw = spot.x, spot.y, 0. if spot.closing == 'y' else math.pi/2
+    x, y = spot.x-origin[0], spot.y-origin[1]
+    yaw = 0. if spot.closing == 'y' else math.pi/2
     if shape == 'hex' and width > length:
         # V-tip grasp: the longer, corner-to-corner axis is the closing axis.
         length, width = width, length
@@ -85,11 +86,11 @@ def lying_prism(name, shape):
     return part if part and part.shape == 'hex' and shape == 'box' else None
 
 
-def contact_outline(item, spot):
+def contact_outline(item, spot, *, origin=(0., 0.)):
     """Horizontal contact face in mm. Keep the full envelope for collision checks."""
     part = lying_prism(item.name, item.shape)
     if part is None:
-        return outline(spot, item.shape)
+        return outline(spot, item.shape, origin=origin)
     # Lying prisms have opposite flat faces one edge wide. Determine the
     # longitudinal axis from the saved envelope, including transverse H3 grasps.
     x0, y0, x1, y1 = spot.box
@@ -102,9 +103,9 @@ def contact_outline(item, spot):
         dx = part.length/2
     else:
         return None
-    x, y = spot.x, spot.y
-    return np.array([(x+dx/2, y+dy/2), (x-dx/2, y+dy/2),
-                     (x-dx/2, y-dy/2), (x+dx/2, y-dy/2)], dtype=np.float32) * 1000
+    x, y = spot.x-origin[0], spot.y-origin[1]
+    return (1000*np.array([(x+dx/2, y+dy/2), (x-dx/2, y+dy/2),
+                           (x-dx/2, y-dy/2), (x+dx/2, y-dy/2)])).astype(np.float32)
 
 
 def verified_support(board, item, spot, *, nominal_min=.82, shifted_min=.80):
@@ -115,17 +116,20 @@ def verified_support(board, item, spot, *, nominal_min=.82, shifted_min=.80):
     """
     if spot.layer == 1:
         return 1.
+    # Subtract the world translation before OpenCV rounds vertices to
+    # float32. A 42 mm overlap on 70 mm must be 60% anywhere on the deck.
+    origin = (spot.x, spot.y)
     supports = []
     for p in board.placed:
         if p.name not in spot.on:
             continue
-        face = contact_outline(p, p.placement)
+        face = contact_outline(p, p.placement, origin=origin)
         if face is None or p.label not in ('H', 'N'):
             return 0.
         supports.append(face)
     if not supports:
         return 0.
-    footprint = contact_outline(item, spot)
+    footprint = contact_outline(item, spot, origin=origin)
     if footprint is None:
         return 0.
     full = cv2.contourArea(footprint)
@@ -133,7 +137,7 @@ def verified_support(board, item, spot, *, nominal_min=.82, shifted_min=.80):
         return 0.
     for dx, dy in ((0., 0.), (3., 0.), (-3., 0.), (0., 3.), (0., -3.)):
         test = footprint + np.array([dx, dy], np.float32)
-        centre = (1000*spot.x + dx, 1000*spot.y + dy)
+        centre = (dx, dy)
         if not any(cv2.pointPolygonTest(p, centre, False) >= 0 for p in supports):
             return 0.
         area = sum(cv2.intersectConvexConvex(test, p)[0] for p in supports)

@@ -20,6 +20,10 @@ def _end(plan):
     return [jt.points[-1].positions[jt.joint_names.index(n)] for n in pd.ARM_JOINTS]
 
 
+class NoTransfer(pd.Failure):
+    """All compatible pickup orientations were rejected."""
+
+
 def _plan(node, grasp, source, dest):
     x, y = source['x'], source['y']
     # The common attachment and transfer code expects a table-relative grasp.
@@ -31,6 +35,9 @@ def _plan(node, grasp, source, dest):
     angles = [grasp.yaw, grasp.yaw-math.pi]
     if grasp.obj.code == 'B4':
         angles += [grasp.yaw-math.pi/2, grasp.yaw+math.pi/2]
+    if grasp.obj.shape == 'hex':
+        # Only upright prisms have three interchangeable vertex pairs.
+        angles += [grasp.yaw + i*math.pi/3 for i in (-1, 1, -2, 2)]
     if grasp.obj.shape == 'cylinder':
         angles += [grasp.yaw+i*math.pi/6 for i in range(1, 12) if i != 6]
     errors = []
@@ -51,7 +58,50 @@ def _plan(node, grasp, source, dest):
             return q, high, pickup
         except (pd.BlockedDescent, pd.PathRejected) as exc:
             errors.append(f'{math.degrees(angle):.0f}° {exc}')
-    raise pd.Failure(f'no transfer {grasp.obj.code}: {errors}')
+    raise NoTransfer(f'no transfer {grasp.obj.code}: {errors}')
+
+
+def _source_grasp(entry, supply):
+    p = entry['placement']
+    obj = supply(entry, p['x'], p['y'])
+    obj.accepted = True
+    yaw = math.pi/2 if p['closing'] == 'y' else 0.
+    return pd.Grasp(obj, yaw, p['open_angle'], pd.TABLE_Z+p['tcp_above_bottom'], None)
+
+
+def _preview_recenter(node, moves, supply):
+    """Check a buried normal base before committing to changes elsewhere.
+
+    Project the preceding moves with the original collision IDs. Keep the
+    simulator's saved entries, markers and joint feedback untouched.
+    """
+    records = {e['name']: e for e in node.saved}
+    projected = {}
+    for step in moves:
+        e = records[step.name]
+        if (step.name not in projected and not e.get('area') and e['label'] == 'N'
+                and e['placement']['layer'] == step.site.layer == 1 and not step.temporary):
+            break
+        projected[step.name] = step.site
+    else:
+        return True
+
+    def body(name, spot):
+        record = records[name]
+        return node.scene_object(record['scene_id'], record['shape'], spot, record['height'])
+
+    updates = [body(n, spot) for n, spot in projected.items()]
+    updates.append(CollisionObject(id=e['scene_id'], operation=CollisionObject.REMOVE))
+    restore = [body(n, Placement(**records[n]['placement'])) for n in (*projected, step.name)]
+    try:
+        rv.RealVertical.apply_objects(node, updates)
+        _plan(node, _source_grasp(e, supply), e['placement'], step.site)
+        return True
+    except NoTransfer as exc:
+        node.status(f'재배치 전 {step.name} 경로 보류 · {exc}')
+        return False
+    finally:
+        rv.RealVertical.apply_objects(node, restore)
 
 
 def _move(node, step, supply):
@@ -61,12 +111,9 @@ def _move(node, step, supply):
                 f'({dest.x*1000:.1f}, {dest.y*1000:.1f}) mm')
     if any(step.name in e['placement']['on'] for e in node.saved):
         raise pd.Failure('cannot remove a supporting part')
-    obj = supply(entry, p['x'], p['y'])
-    obj.accepted = True
-    yaw = math.pi/2 if p['closing'] == 'y' else 0.
-    grasp = pd.Grasp(obj, yaw, p['open_angle'], pd.TABLE_Z+p['tcp_above_bottom'], None)
+    grasp = _source_grasp(entry, supply)
     source = entry['scene_id']
-    node.virtual_gap = node.expected_gap(obj)
+    node.virtual_gap = node.expected_gap(grasp.obj)
     node.set_gripper(grasp.open_angle, 'open')
     # Exclude only the picked part for a hypothetical contact and lift.
     # Restore it even on rejection, before moving the open hand above it.
@@ -217,6 +264,10 @@ def run(node, supply):
     if not moves:
         node.status('재배치 후보 없음 · 기존 버퍼 이송 검토')
         return
+    if not _preview_recenter(node, moves, supply):
+        node.status('받침 이동 경로 없음 · 재배치 시작 전 기존 배치 유지')
+        return
+    node.status(f"가상 재배치 {len(moves)}회 · 공급대 임시 이동 {sum(m.temporary for m in moves)}회 포함")
     for step in moves:
         _move(node, step, supply)
     if node.pallet.check() or any(e.get('area') == 'temp' for e in node.saved):

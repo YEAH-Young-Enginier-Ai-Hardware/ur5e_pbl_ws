@@ -1,8 +1,8 @@
-"""Plan a two-row pallet repair to free floor space or clear transfer paths.
+"""Plan two-row repairs for the isolated simulation.
 
-The search moves a broad normal base onto a heavy corner and uses its
-vacated row for the two late arrivals. Only single-support columns and
-uncovered heavy corner neighbours are eligible. Never disturb a fragile cap.
+Work on copies and return moves only for complete, checked exchanges.
+The late-heavy variant can relocate exposed fragile caps, keeping them
+uppermost. No live controller performs these elevated repicks.
 """
 from copy import deepcopy
 from dataclasses import dataclass
@@ -30,26 +30,12 @@ def placed_item(part):
 
 def site(board, item, x, y, closing, *, parent=None):
     """Apply the live support, footprint and finger checks to a proposed move."""
-    hx, hy = item.along_closing/2, item.along_other/2
-    if closing == 'y':
-        hx, hy = hy, hx
-    base, layer, on = board.top, 1, []
+    support = None
     if parent:
         support = next((p for p in board.placed if p.name == parent), None)
         if support is None or any(parent in p.placement.on for p in board.placed):
             return None
-        q = support.placement
-        x, y = q.x, q.y
-        base, layer, on = q.base + support.height, q.layer + 1, [parent]
-    spot = Placement(x, y, closing, base, layer, 1., (x-hx, y-hy, x+hx, y+hy),
-                     on, item.open_angle, item.tcp_above_bottom)
-    margin = sp.MARGIN - 1e-8
-    if (board.x_min+margin <= x-hx and x+hx <= board.x_max-margin
-            and board.y_min+margin <= y-hy and y+hy <= board.y_max-margin
-            and sp._fits(board, item, spot)
-            and board.fingers_clear(x, y, hx, hy, closing, base, item.open_angle, item.tcp_above_bottom)):
-        return spot
-    return None
+    return sp.exact_site(board, item, x, y, closing, support)
 
 
 def _column(board, base):
@@ -89,8 +75,12 @@ def _pair(board, arrivals, left, right):
 def repair(board, waiting, staging):
     """Return a fully checked move list or no change. Never modify input maps."""
     arrivals = [item for item in waiting if item.label in ('H', 'N')]
-    if (len(arrivals) != 2 or board.check() or staging.placed or not board.centered_60
+    if (board.check() or staging.placed or not board.centered_60
             or any(item.label not in ('H', 'N', 'F') for item in waiting)):
+        return []
+    if len(arrivals) == 1 and arrivals[0].label == 'H' and len(waiting) == 3:
+        return _late_heavy(board, staging, arrivals[0], [i for i in waiting if i.label == 'F'])
+    if len(arrivals) != 2:
         return []
     # Keep the original blocked-H repair. With normals, propose a plan
     # only for a pending fragile transfer. The simulator compares routes
@@ -183,3 +173,160 @@ def _trial(board, staging, arrivals, left, right, corner, neighbour, column, tem
         stage.remove(item.name)
         record(item, spot)
     return steps if not deck.check() and not stage.placed else []
+
+
+def _late_heavy(board, staging, heavy, caps):
+    """Try a three-column exchange before giving up on a blocked heavy.
+
+    Reserve the two widest columns for large caps. A narrower base in
+    the corner leaves room for a ninth column between the two rows.
+    No serial numbers or measured world positions are assumed.
+    """
+    if sp.choose(board, heavy):
+        return []
+    middle = (board.y_min + board.y_max)/2
+    bases = sorted((p for p in board.placed if p.placement.layer == 1), key=lambda p: p.placement.x)
+    front = [p for p in bases if p.placement.y <= middle]
+    rear = [p for p in bases if p.placement.y > middle]
+    if len(front) < 3 or not rear:
+        return []
+    columns = [_column(board, p) for p in front[:3]]
+    if [[p.label for p in col] for col in columns] != [['H', 'F'], ['N', 'N'], ['H', 'N']]:
+        return []
+    tops = [col[-1] for p in rear if (col := _column(board, p))]
+    large, small = sorted(caps, key=lambda i: -i.area)
+    right = front[3].placement.box[0] - sp.GAP if len(front) > 3 else board.x_max - sp.MARGIN
+    pairs = [(cap, receiver) for cap, receiver in permutations(tops, 2)
+             if cap.label == 'F' and receiver.label == 'N' and len(cap.placement.on) == 1]
+    # Prefer a short central tower to adding a fourth level in the rear.
+    # For each height, try both front supports before moving a rear column.
+    for balanced in (True, False):
+        for recenter in (False, True):
+            for cap, receiver in pairs:
+                if recenter:
+                    if (receiver.placement.layer != 2 or len(receiver.placement.on) != 1
+                            or not any(p.name == receiver.placement.on[0] and p.label == 'N' for p in rear)):
+                        continue
+                elif not any(site(board, placed_item(cap), 0., 0., axis, parent=receiver.name)
+                             for axis in 'yx'):
+                    continue
+                result = _exchange(board, staging, columns, rear[0], right, heavy, large, small,
+                                   cap, receiver, balanced, recenter)
+                if result:
+                    return result
+    return []
+
+
+def _receiver_site(deck, foundation, receiver, cap, original):
+    """Try shifting the normal column inward, checking both of its contacts."""
+    y = min(original.y, deck.y_max-sp.MARGIN-max(
+        foundation.along_closing, receiver.along_closing, cap.along_closing)/2)
+    for delta in (0, -1, 1, -2, 2, -3, 3, -4, 4):
+        x = original.x + delta*.001
+        for shift in (0, -.001, -.002, -.003):
+            floor = site(deck, foundation, x, y+shift, original.closing)
+            if not floor:
+                continue
+            one = sp._after(deck, foundation, floor)
+            middle = site(one, receiver, 0., 0., 'y', parent=foundation.name)
+            if not middle:
+                continue
+            two = sp._after(one, receiver, middle)
+            if any(site(two, cap, 0., 0., axis, parent=receiver.name) for axis in 'yx'):
+                return floor
+
+
+def _exchange(board, staging, columns, rear_corner, right, heavy, large, small,
+              cap, receiver, balanced, recenter):
+    deck, stage = deepcopy(board), deepcopy(staging)
+    (wide, lid), (base, top), (narrow, spacer) = [list(map(placed_item, col)) for col in columns]
+    steps = []
+
+    def move(item, x=0., y=0., closing='y', *, parent=None, temp=False):
+        for source in (deck, stage):
+            if any(item.name in p.placement.on for p in source.placed):
+                return False
+            if any(p.name == item.name for p in source.placed):
+                source.remove(item.name)
+        dst = stage if temp else deck
+        for axis in closing:
+            spot = site(dst, item, x, y, axis, parent=parent)
+            if spot is not None:
+                dst.add(item.name, item.label, spot, item.height, item.shape)
+                steps.append(Move(item.name, spot, temp))
+                return True
+        return False
+
+    left, far = stage.x_min+.09, stage.x_max-.11
+    low, high = stage.y_min+.12, stage.y_max-.12
+    if not (move(top, left, low, temp=True) and move(base, far, high, temp=True)
+            and move(lid, far, low, temp=True) and move(wide, left, high, temp=True)):
+        return []
+
+    edge = deck.x_min + sp.MARGIN
+    front = deck.y_min + sp.MARGIN
+    mid = (front + narrow.along_other + rear_corner.placement.box[1])/2
+    middle = spacer if balanced else top
+    # Keep both fingers clear of the rear row and the next corner descent.
+    x = edge + middle.along_closing/2
+    mid = max(mid, front + narrow.along_other/2 + middle.along_other/2 + deck.side_half_width + .0035)
+    if not any(move(middle, x, mid+delta*.0005, 'x')
+               for delta in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6)):
+        return []
+    if not balanced and not move(spacer, left, low, 'x', temp=True):
+        return []
+    if not move(narrow, edge+narrow.along_closing/2, front+narrow.along_other/2, 'xy'):
+        return []
+    if balanced and not move(top, closing='xy', parent=spacer.name):
+        return []
+
+    # The lower lid can be placed first when the wide base supports
+    # the taller stack. In that order the upper envelopes are at different
+    # heights. Always check actual contacts and descent at each step.
+    outer = min(right-wide.along_other/2, deck.x_max-sp.MARGIN-lid.along_other/2)
+    prefix = deck, stage, steps
+    for swap, axis in ((False, 'x'), (False, 'y'), (True, 'x'), (True, 'y')):
+        dx, dy = large.along_closing, large.along_other
+        if axis == 'y':
+            dx, dy = dy, dx
+        if swap:
+            wide_y = front + max(dy, wide.along_closing, base.along_closing)/2
+            heavy_y = front + max(lid.along_closing, heavy.along_closing)/2
+            span = max(wide.along_other, base.along_other) + max(heavy.along_other, lid.along_other)
+        else:
+            wide_y = front + max(wide.along_closing, lid.along_closing)/2
+            heavy_y = front + max(dy, heavy.along_closing, base.along_closing)/2
+            span = max(wide.along_other, lid.along_other) + max(dx, heavy.along_other, base.along_other)
+        inner = outer - span/2 - sp.GAP
+        deck, stage, steps = deepcopy(prefix)
+        if not move(wide, outer, wide_y, 'yx'):
+            continue
+        if recenter:
+            foundation = next(p for p in deck.placed if p.name == receiver.placement.on[0])
+            bottom, upper = placed_item(foundation), placed_item(receiver)
+            if not move(upper, left, high, temp=True):
+                continue
+            deck.remove(bottom.name)
+            floor = _receiver_site(deck, bottom, upper, placed_item(cap), foundation.placement)
+            if not floor or not (move(bottom, floor.x, floor.y, floor.closing)
+                                 and move(upper, parent=bottom.name)):
+                continue
+        if not (move(heavy, inner, heavy_y, 'yx')
+                and move(base, closing='yx', parent=wide.name if swap else heavy.name)):
+            continue
+        if swap and not move(lid, closing='yx', parent=heavy.name):
+            continue
+        if not move(placed_item(cap), closing='yx', parent=receiver.name):
+            continue
+        support = cap.placement.on[0]
+        if not balanced:
+            if not move(spacer, closing='xy', parent=support):
+                continue
+            support = spacer.name
+        if not move(large, closing=axis, parent=base.name):
+            continue
+        if not swap and not move(lid, closing='yx', parent=wide.name):
+            continue
+        if move(small, closing='yx', parent=support) and not deck.check() and not stage.placed:
+            return steps
+    return []
