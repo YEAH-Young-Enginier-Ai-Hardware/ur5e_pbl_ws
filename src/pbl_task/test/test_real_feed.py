@@ -2349,6 +2349,62 @@ def test_b3_buffer_repick_uses_short_j6_turn_from_close_view(tmp_path, monkeypat
     n.pick.assert_not_called()
 
 
+def test_buffer_repick_dec28_b2_corner_beyond_n_lower_edge(tmp_path):
+    from copy import deepcopy
+    from pbl_task import buffer_transfer as bt
+
+    n = buffer_test_node(tmp_path, 'N')
+    n.full_open = True
+    n.solve_ik = Mock(return_value=[0.]*6)
+    entry = dict(name='B2#20', area='N', label='N', scene_id='buffer_N_B2_20',
+                 shape='box', stl_pose='box_side_length', height=.080,
+                 placement=dict(x=-.024, y=.3325, closing='x', base=pd.TABLE_Z, layer=1,
+                                box=(-.045, .310, -.003, .355), open_angle=0., tcp_above_bottom=.0578))
+    initial, _ = bt.reference(n, entry)
+    fresh = deepcopy(initial.obj)
+    fresh.pose.position.x, fresh.pose.position.y = -.023, .330
+    yaw = np.radians(-9.5)
+    fresh.pose.orientation.z, fresh.pose.orientation.w = np.sin(yaw/2), np.cos(yaw/2)
+    n.capture_at_rest = Mock(return_value=[fresh])
+    n.close_entries = [dict(close=dict(method='top_iou', targeted=True, aligned=True,
+                                       top_iou={'B2': .858}, identity='B2', buffer_dz=0.))]
+    assert min(y for x, y in pd.outline(fresh)) == pytest.approx(.304343, abs=1e-6)
+    assert bt.verify(n, entry, initial).obj is fresh
+    assert any('이탈 0.66 mm' in c.args[0] for c in n.status.call_args_list)
+    assert n.areas['N'][2] == .305
+    entry['placement']['box'] = (-.045, .304, -.003, .349)
+    with pytest.raises(pd.Failure, match='저장 위치'):
+        bt.source_region(n, entry)
+
+
+@pytest.mark.parametrize('area', ['F', 'N'])
+@pytest.mark.parametrize('edge', range(4))
+def test_buffer_repick_outline_limit_before_collision_checks(tmp_path, area, edge):
+    from pbl_task import buffer_transfer as bt
+
+    n = buffer_test_node(tmp_path, area)
+    n.closed_world = False
+    entry, = n.saved
+    initial, _ = bt.reference(n, entry)
+    n.capture_at_rest = Mock(return_value=[initial.obj])
+    n.close_entries = [dict(close=dict(method='top_iou', targeted=True, aligned=True,
+                                       top_iou={'B1': .90}, identity='B1', buffer_dz=0.))]
+    # Isolate the footprint test from the independent 10 mm centre-shift limit.
+    point = [initial.obj.pose.position.x, initial.obj.pose.position.y]
+    sign = 1 if edge % 2 else -1
+    with patch.object(pd, 'outline', return_value=[point]), \
+            patch.object(bt.rv, 'lift_blocked', return_value=True) as blocked:
+        point[edge//2] = n.areas[area][edge] + sign*.015
+        with pytest.raises(pd.Failure, match=bt.rv.LIFT_COLLISION_REASON):
+            bt.verify(n, entry, initial)
+        blocked.assert_called_once()
+        point[edge//2] += sign*.0001
+        with pytest.raises(pd.Failure, match='15.10 mm · 허용 15 mm 초과'):
+            bt.verify(n, entry, initial)
+        blocked.assert_called_once()
+    n.pick.assert_not_called()
+
+
 @pytest.mark.parametrize('area', ['F', 'N'])
 def test_buffer_repick_respects_closed_world_after_matching(tmp_path, area):
     from copy import deepcopy

@@ -11,6 +11,10 @@ from . import ba_tip, pick_demo as pd, real_vertical as rv, series_packing
 from .real_pick import RealPick
 
 
+# Per edge, in metres. Only for a fresh repick observation, never a placement.
+BUFFER_OUTLINE_TOLERANCE = .015
+
+
 def source_region(node, entry):
     """Resolve a saved pickup by its entire footprint, never move a recorded pose."""
     area = entry['area']
@@ -81,8 +85,17 @@ def verify(node, entry, initial, *, neighbours=()):
             or not abs(obj.grasp_width-initial.obj.grasp_width) <= .001):
         raise pd.Failure(f"{entry['name']} 버퍼 실측 자세 또는 장애물 확인 실패")
     x0, x1, y0, y1 = source_region(node, entry)
-    if not all(x0 <= x <= x1 and y0 <= y <= y1 for x, y in pd.outline(obj)):
-        raise pd.Failure('버퍼 실측 외곽이 지정 영역 밖입니다.')
+    excess = 0.
+    for x, y in pd.outline(obj):
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise pd.Failure(f"{entry['name']} 버퍼 실측 외곽 좌표 오류")
+        excess = max(excess, x0-x, x-x1, y0-y, y-y1)
+    if excess > 0:
+        message = (f"{entry['name']} · {entry['area']} 버퍼 실측 외곽 이탈 {excess*1000:.2f} mm"
+                   f" · 허용 {BUFFER_OUTLINE_TOLERANCE*1000:.0f} mm")
+        if excess > BUFFER_OUTLINE_TOLERANCE + 1e-9:
+            raise pd.Failure(message + ' 초과')
+        node.status(message + ' 이내 · 간섭 검사 진행')
     # Match against the complete observation first. Use the same closed-world
     # policy as supply only for the subsequent lift and finger checks.
     obstacles = seen
