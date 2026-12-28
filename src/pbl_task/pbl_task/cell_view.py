@@ -85,6 +85,7 @@ def cloud_points(points):
 
 class CellView:
     _scan_parts = ()
+    _before_lift = ()
 
     def __init__(self, viewer, pallet, camera):
         self.viewer, self.pallet, self.camera = viewer, pallet, camera
@@ -131,8 +132,7 @@ class CellView:
         if kind in ('scene', 'pallet', 'clear', 'done') or (kind == 'placement' and data is None):
             self.set(approach=[], forecast=[], route=[])
         if kind == 'cell':
-            # Once MoveIt attaches a supply item, the last scan of its old
-            # position no longer represents the scene, even after release.
+            # A detach alone doesn't tell us where the part was released.
             target = self.state['target']
             if 'held' in data:
                 self.set(approach=[], route=[])
@@ -144,10 +144,15 @@ class CellView:
                     except Exception:
                         LOG.exception('Held STL unavailable, displaying collision body')
             if data.get('held') and target and not target['sid']:
+                self._before_lift = self.state['parts']
                 self.set(parts=[e for e in self.state['parts']
                                 if math.hypot(e.center[0]-target['x'], e.center[1]-target['y']) >= .023],
                          points=[], blockers=[])
             self.set(**data)
+        elif kind == 'returned':
+            # Restore the close-view model only after a successful source return.
+            self.set(parts=self._before_lift, target=None, placement=None, route=[],
+                     status=f'{data} · 작업대 반환 완료')
         elif kind == 'arm':
             self.pose_stamp, q, gap = data
             angle = gripper.angle_for_gap(gap) if gap is not None else 0.

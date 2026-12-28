@@ -1663,6 +1663,7 @@ class RealVertical(RealPick):
         return super().look_at_held(grasp)
 
     def cycle(self, objects, grasp=None):
+        """Return the final supply detection if a manual-feed part was put back unclassified."""
         if grasp is None:
             grasp = self.choose_part(objects)
         self.source_index = next(i for i, obj in enumerate(objects) if obj is grasp.obj)
@@ -1719,6 +1720,13 @@ class RealVertical(RealPick):
                     raise Failure('front image unavailable, returned to supply')
             label = self.feed_label(obj, seen)
             grasp, label = self.resolve_unknown(grasp, label, objects)
+            if label == '?':
+                # Use the last verified grip, including any reclassification on regrip.
+                self.status(f'{grasp.obj.code} · 최종 라벨 미확인 (?) · 적재 제외 · 공급 원위치로 복귀')
+                self.deliver(grasp)
+                self.require_empty()
+                self.status(f'{grasp.obj.code} · 작업대 반환 완료 · 적재 수량 유지')
+                return grasp.obj
             self.destination = self.destination_for(grasp, label)
             if self.destination is None:
                 self.deliver(grasp)

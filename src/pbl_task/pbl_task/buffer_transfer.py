@@ -134,7 +134,8 @@ def drain(node, heavy, progress, *, final):
         refs = {name: reference(node, e) for name, e in waiting.items()}
         # A deferred part is still a physical neighbour. Only exclude it from
         # selection until a successful transfer changes the scene.
-        candidates = [item for name, (_, item) in refs.items() if name not in deferred]
+        candidates = [item for name, (_, item) in refs.items()
+                      if name not in deferred and item.label != '?']
         targets = dict(heavy=heavy, normal=normal)
         move = series_packing.next_buffer(node.pallet, candidates, final=final, **targets)
         if complete and not move:
@@ -175,7 +176,9 @@ def drain(node, heavy, progress, *, final):
                         continue
                     if not complete and entry['label'] == 'N' and placed_h < heavy:
                         reason = f'1층 H {placed_h}/{heavy} · N은 1층 대기 중 · 조건을 만족하는 상층 없음'
-                    elif entry['label'] in ('H', '?'):
+                    elif entry['label'] == '?':
+                        reason = '라벨 미확인 · 기존 버퍼 위치 유지'
+                    elif entry['label'] == 'H':
                         reason = '1층에 놓을 공간 또는 그리퍼 여유 부족'
                     else:
                         reason = '바닥과 상층에 지지·간격·그리퍼 조건을 모두 만족하는 자리 없음'

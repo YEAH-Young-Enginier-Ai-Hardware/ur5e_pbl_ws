@@ -772,9 +772,12 @@ class RealFeed(RealVertical):
     def delivery_labels(self, grasp):
         if self.buffer_source:
             return (self.buffer_source['label'],)
-        top = self.top_decision() if self.front_yolo else '?'
-        # A front-only sticker cannot be read until the part has been lifted.
-        return ('?', 'H', 'N', 'F') if top is None else (top,)
+        # Only preview packing routes. A final '?' goes back to the source,
+        # checked by deliver() once the source is no longer a world obstacle.
+        if self.front_yolo:
+            top = self.top_decision()
+            return (top,) if top else ('H', 'N', 'F')
+        return ('H', 'F') if self.detector else ()
 
     def finish_buffers(self, progress):
         """Operator-requested buffer retries start with a fresh survey of the supply area."""
@@ -899,7 +902,7 @@ class RealFeed(RealVertical):
         Before every later part a single 585 mm vertical capture updates the
         positions. Identities come from the multi-view result (with_identities).
         Series runs also move buffered items onto the pallet. Only new
-        supply picks count towards this round.
+        placements count towards the result. Returned parts wait for a new batch.
         """
         if not 1 <= count <= BATCH_COUNT:
             raise ValueError('한 번에 최대 4개까지 처리합니다.')
@@ -938,6 +941,7 @@ class RealFeed(RealVertical):
         done = 0
         deferred = []
         blocked = []
+        returned = []
         rescan = False
         self.use_buffers = True
         try:
@@ -945,14 +949,14 @@ class RealFeed(RealVertical):
                 if self.using_series_packing:
                     series_packing.update_cap(self.pallet, self.saved)
                 grasp = None
-                if done + len(deferred) < count:
+                if done + len(returned) + len(deferred) < count:
                     self.wait_for_front()
                     self.require_scan()
                     if rescan:
                         objects, origin = self.with_identities(self.capture_at_rest(), known)
                     self.relax(objects)
                     self.sync_supply(objects)
-                    skip = deferred + blocked
+                    skip = deferred + blocked + returned
                     grasp = self.select_part(objects, deferred=skip) if skip else self.select_part(objects)
                 rescan = True
                 if grasp is None:
@@ -972,7 +976,17 @@ class RealFeed(RealVertical):
                 self.moving_cycle = True
                 try:
                     try:
-                        self.cycle(objects, grasp)
+                        put_back = self.cycle(objects, grasp)
+                        if put_back is not None:
+                            # Keep the corrected model as an obstacle. Neither a new
+                            # support nor a buffer transfer changes the label evidence.
+                            p = put_back.pose.position
+                            returned.append((p.x, p.y))
+                            index = origin.get(id(grasp.obj))
+                            if index is not None:
+                                known[index] = deepcopy(put_back)
+                            progress(f'{put_back.code} (?) · 이번 회차 재파지 보류 · 작업대 유지')
+                            skipped = True
                     except (real_vertical.NoSlotBeforePick, real_vertical.NoDescentBeforePick) as error:
                         self.require_empty()
                         p = grasp.obj.pose.position
@@ -1045,6 +1059,7 @@ class RealFeed(RealVertical):
         return out, origin
 
     def feed_step(self, *, preview=False, multiview=False):
+        """True on placement/preview, False if no pick, None on an unclassified return."""
         # A refill can change the driver state, geometry and every detection.
         self.check_drivers()
         self.check_layout()
@@ -1089,7 +1104,7 @@ class RealFeed(RealVertical):
             blocked = []
             while True:
                 try:
-                    self.cycle(objects, grasp)
+                    put_back = self.cycle(objects, grasp)
                     break
                 except real_vertical.NoDescentBeforePick as error:
                     self.require_empty()
@@ -1116,8 +1131,12 @@ class RealFeed(RealVertical):
             self.moving_cycle = False
         self.pause(.3)
         self.require_scan()
-        if len(self.saved) != previous + 1 or self.pallet.check():
+        expected = previous if put_back is not None else previous + 1
+        if len(self.saved) != expected or self.pallet.check():
             raise Failure('check pallet after unexpected placement state')
+        if put_back is not None:
+            self.get_logger().info(f'{put_back.code} (?) 작업대 반환 · 스캔 복귀 완료')
+            return None
         self.get_logger().info(f'Completed {self.saved[-1]["name"]}, {len(self.saved)} on deck, back at scan.')
         return True
 

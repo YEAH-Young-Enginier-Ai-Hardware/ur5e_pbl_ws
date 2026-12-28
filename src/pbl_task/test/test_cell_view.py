@@ -56,6 +56,9 @@ def test_supply_correction_then_attachment_retires_only_selected():
     assert cell.state['parts'] == [b]
     assert scene[0] == [a, b]
     cell.observe('cell', dict(held=None))
+    assert cell.state['parts'] == [b]
+    cell.observe('returned', 'B1')
+    assert cell.state['parts'] == [refined, b] and cell.state['target'] is None
     cell.observe('close', (([a], []), 102, 0, '', [], 0, 0, ''))
     assert cell.state['parts'] == [a, b]
 

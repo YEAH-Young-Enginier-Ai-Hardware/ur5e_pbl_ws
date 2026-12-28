@@ -15,6 +15,7 @@ from pbl_task.real_feed import RealFeed
 
 def node():
     n = RealFeed.__new__(RealFeed)
+    n.status = Mock()
     n.inspection_pose = 'front90'
     n.check_closed_grasp = Mock()
     n.preview_delivery = Mock()
@@ -60,14 +61,15 @@ def test_bad_registration_preserves_scene_and_skips_grasp_selection():
 
 def test_fresh_scan_and_one_inspection_per_go():
     n = node()
+    n.front_yolo = object()
     b2, c3, c1 = obj('B2'), obj('C3'), obj('C1')
     n.detect_here.side_effect = [[b2, c3], [b2, c1]]
     events = []
     n.pick.side_effect = lambda g: events.append(('pick', g.obj.code))
-    n.inspect_held.side_effect = lambda g: events.append(('photo', g.obj.code)) or '?'
+    n.inspect_held.side_effect = lambda g: events.append(('photo', g.obj.code)) or 'H'
 
     def place(g, label):
-        assert n.moving_cycle and label == '?'
+        assert n.moving_cycle and label == 'H'
         it = n.item(g, label)
         spot = n.placement(it)
         assert spot.layer == 1
@@ -201,7 +203,10 @@ def test_sticker_compatibility(top, held, label):
     o = obj('B2')
     n.cycle([o], n.plan_grasp(o, [o])[0])
     n.inspect_held.assert_called_once()
-    assert n.deliver.call_args.args[1] == label
+    if label == '?':
+        assert n.deliver.call_args.args == (n.pick.call_args.args[0],)
+    else:
+        assert n.deliver.call_args.args[1] == label
 
 
 def test_failed_capture_returns_to_supply():
@@ -287,6 +292,8 @@ def test_missing_front_camera_blocks_before_scan():
 
 def test_multiview_load_never_uses_a_preview_or_old_detection():
     n = node()
+    n.front_yolo = object()
+    n.inspect_held.return_value = 'H'
     fresh = obj('C4')
     obstacle = obj('C3')
     obstacle.accepted = False
@@ -306,7 +313,7 @@ def test_multiview_load_never_uses_a_preview_or_old_detection():
 
 
 @pytest.mark.parametrize('held', ['H', 'F', 'N', '?'])
-def test_front_yolo_label_is_used_for_placement_and_photo_stays_unknown(held):
+def test_only_confirmed_labels_are_placed_and_photo_returns_to_supply(held):
     n = node()
     n.front_yolo = object()
     n.status = Mock()
@@ -315,14 +322,44 @@ def test_front_yolo_label_is_used_for_placement_and_photo_stays_unknown(held):
     n.deliver = Mock()
     o = obj('B2')
     g = n.plan_grasp(o, [o])[0]
-    n.cycle([o], g)
-    n.deliver.assert_called_once_with(g, held)
+    returned = n.cycle([o], g)
+    if held == '?':
+        assert returned is o
+        n.deliver.assert_called_once_with(g)
+    else:
+        assert returned is None
+        n.deliver.assert_called_once_with(g, held)
     n.turned_grasp.assert_not_called()
     n.inspect_held.assert_called_once_with(g)
     n.front_yolo = None
     n.deliver.reset_mock()
-    n.cycle([o], g)
-    n.deliver.assert_called_once_with(g, '?')
+    assert n.delivery_labels(g) == ()
+    assert n.cycle([o], g) is o
+    n.deliver.assert_called_once_with(g)
+
+
+def test_single_unknown_returns_without_creating_a_record():
+    n = node()
+    n.front_yolo = object()
+    n.detect_here.return_value = [obj('C3')]
+    n.deliver, n.destination_for = Mock(), Mock()
+    assert n.feed_step() is None
+    n.destination_for.assert_not_called()
+    n.deliver.assert_called_once_with(n.pick.call_args.args[0])
+    n.go_to_scan.assert_called_once()
+    assert not n.saved and not n.moving_cycle
+
+
+def test_failed_unknown_return_stops_batch_before_next_pick():
+    n = batch_node()
+    n.multiview = Mock(return_value=[obj('C4'), obj('C1')])
+    n.front_yolo = object()
+    n.deliver = Mock(side_effect=pd.Failure('return path blocked'))
+    with pytest.raises(pd.Failure, match='return path blocked'):
+        n.feed_batch(2)
+    n.pick.assert_called_once()
+    n.go_to_scan.assert_not_called()
+    assert not n.saved and not n.moving_cycle
 
 
 def test_front_yolo_rejects_stickers_outside_the_held_volume():
@@ -950,12 +987,14 @@ def test_lying_b2_is_planned_moved_and_packed_at_its_posed_size():
     assert (item.height, item.along_closing, item.along_other) == pytest.approx((.080, .042, .045))
     n.cycle([b2], g)
     n.pick.assert_called_once()
-    n.deliver.assert_called_once_with(g, '?')
+    n.deliver.assert_called_once_with(g)
 
 
 def test_cycle_continues_with_the_identity_the_close_view_found():
     from pbl_task import real_vertical as rv
     n = node()
+    n.front_yolo = object()
+    n.inspect_held.return_value = 'H'
     n.deliver = Mock()
     c1 = obj('C1')
     b2 = lying_b2()
@@ -968,7 +1007,7 @@ def test_cycle_continues_with_the_identity_the_close_view_found():
     assert n.report_placement.call_args.args[0] is grasp
     assert n.report_placement.call_args.args[1].layer == 1
     n.pick.assert_called_once_with(grasp)
-    n.deliver.assert_called_once_with(grasp, '?')
+    n.deliver.assert_called_once_with(grasp, 'H')
     other = lying_b2()
     other.accepted = True
     n.refine_grasp = lambda g, objects: NS(obj=other, tcp_z=0., open_angle=0.)
@@ -1466,6 +1505,22 @@ def reclassified_return(monkeypatch):
     return n, first, scan, confirmed
 
 
+def test_unknown_after_regrip_returns_corrected_grasp_without_placement(monkeypatch):
+    n, first, _, confirmed = reclassified_return(monkeypatch)
+    n.destination_for = Mock()
+
+    def miss(g):
+        n.front_views_exhausted = True
+        return '?'
+
+    n.inspect_held.side_effect = miss
+    assert n.cycle([first.obj], first) is confirmed
+    other = n.pick.call_args.args[0]
+    assert other.obj is confirmed and n.pick.call_count == 2
+    assert [c.args for c in n.deliver.call_args_list] == [(first,), (other,)]
+    n.destination_for.assert_not_called()
+
+
 @pytest.mark.parametrize('vertical_agrees', [True, False])
 def test_reclassified_return_rescans_then_replans_before_second_pick(monkeypatch, vertical_agrees):
     from copy import deepcopy
@@ -1826,6 +1881,33 @@ def test_batch_needs_a_destination_for_the_actual_label_before_gripping():
     assert n.batch_available() and n.has_destination(g, '?')
 
 
+def test_unknown_stays_on_table_during_other_picks_and_buffer_retry():
+    n = batch_node()
+    n.close_detector = Mock(return_value=nullcontext())
+    n.series_active, n.pallet.max_layers = True, 0
+    first, second = obj('C4'), obj('C1')
+    second.pose.position.y = .12
+    n.multiview = Mock(return_value=[first, second])
+    n.capture_at_rest = Mock(side_effect=[[first, second], [first], [first]])
+    n.front_yolo = object()
+    n.inspect_held.side_effect = ['?', 'H']
+
+    def deliver(g, label=None):
+        if g.obj.code == 'C4':
+            assert label is None
+            return
+        assert label == 'H'
+        n.saved.append(dict(name='C1#1', label=label, placement=dict(layer=1)))
+
+    n.deliver = deliver
+    with patch.object(feed.buffer_transfer, 'drain', side_effect=[1, 0]) as drain:
+        assert n.feed_batch(3, Mock()) == 1
+    assert drain.call_count == 2
+    assert [c.args[0].obj.code for c in n.pick.call_args_list] == ['C4', 'C1']
+    assert [o.code for o in n.sync_supply.call_args.args[0]] == ['C4']
+    assert len(n.saved) == 1 and n.saved[0]['name'] == 'C1#1'
+
+
 def test_batch_defers_only_an_empty_hand_destination_veto_and_keeps_obstacle():
     n = batch_node()
     first, second = obj('C4'), obj('C1')
@@ -1976,7 +2058,7 @@ def test_series_checks_possible_normal_before_front_inspection():
     assert n.destination_for(g, 'F') is None
     n.top_label = '?'
     assert not n.has_destination(g, '?')  # fixed camera can still find an N
-    assert n.delivery_labels(g) == ('?', 'H', 'N', 'F')
+    assert n.delivery_labels(g) == ('H', 'N', 'F')
     n.spot = Mock(side_effect=lambda g, area, label: 'tmp' if area == 'F' else None)
     assert n.has_destination(g, '?') and n.destination_for(g, 'N') == 'F'
 
@@ -2333,6 +2415,17 @@ def test_fragile_waits_without_close_inspection_or_pick(tmp_path, area, final):
     assert n.saved[0]['area'] == area and '버퍼 유지' in progress.call_args.args[0]
 
 
+def test_legacy_unknown_buffer_is_not_loaded(tmp_path):
+    from pbl_task import buffer_transfer as bt
+    n = buffer_test_node(tmp_path, 'N', '?')
+    progress = Mock()
+    assert bt.drain(n, 5, progress, final=True) == 0
+    n.move_for_close.assert_not_called()
+    n.pick.assert_not_called()
+    assert len(n.saved) == len(n.buffers.placed) == 1
+    assert '라벨 미확인' in progress.call_args.args[0]
+
+
 def load_test_pallet(n, labels='H'*5 + 'N'*12):
     from dataclasses import asdict
     g = n.plan_grasp(obj('B1'), [])[0]
@@ -2683,7 +2776,7 @@ def test_transfer_labels_cover_front_only_and_keep_buffer_label():
     n = node()
     n.front_yolo = object()
     n.top_label = None
-    assert set(n.delivery_labels(None)) == {'?', 'H', 'N', 'F'}
+    assert set(n.delivery_labels(None)) == {'H', 'N', 'F'}
     n.top_label = 'N'
     assert n.delivery_labels(None) == ('N',)
     n.buffer_source = {'label': 'F', 'area': 'N'}

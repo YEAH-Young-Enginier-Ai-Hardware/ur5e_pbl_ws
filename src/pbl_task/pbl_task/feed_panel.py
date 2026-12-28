@@ -498,6 +498,8 @@ def operate(node, commands, report):
             node.report_scene()
             report_detections(node, [], report)
             report('log', '정합 보류 · 적재 취소 · 다각도 저장 가능')
+        elif found is None:
+            report('log', '라벨 미확인 (?) · 작업대 반환 및 스캔 복귀 완료 · 추가 공급 보류')
         elif not found:
             report('log', '파지 가능한 물체가 없습니다. 위치와 검출 결과를 확인하세요.')
         elif preview:
@@ -629,7 +631,7 @@ def worker(speed, inspection, commands, events, poses=None, virtual_dir=None):
 
         def run_feed(self):
             self.report_board(self.saved)
-            report('log', '라벨 검사 · ' + ('YOLO H/F/N · 윗면 우선' if self.front_yolo else '사진만 · 미확인 (?)'))
+            report('log', '라벨 검사 · ' + ('YOLO H/F/N · 윗면 우선' if self.front_yolo else '사진만 · 촬영 후 작업대 반환'))
             return operate(self, commands, report)
 
         def report_board(self, entries):
@@ -684,6 +686,11 @@ def worker(speed, inspection, commands, events, poses=None, virtual_dir=None):
                 report('placement', None)
                 report('cell', dict(held_label=label))
             return label
+
+        def deliver(self, grasp, label=None, *, from_buffer=None):
+            super().deliver(grasp, label, from_buffer=from_buffer)
+            if label is None:
+                report('returned', grasp.obj.code)
 
         def run_action(self, client, goal, timeout, what):
             report('log', what)
@@ -997,7 +1004,7 @@ class Panel:
                 self.cell.observe(kind, text)
             except Exception:
                 logging.exception('Ignored invalid cell display event')
-            if kind in ('cell', 'blockers'):
+            if kind in ('cell', 'blockers', 'returned'):
                 continue
             if kind == 'pallet':
                 self.pallet.set_board(*text)
