@@ -919,6 +919,8 @@ def close_summary(e):
     info = e.close
     if info.get('method') == 'top_iou':
         use = '선택 대상' if info['targeted'] else '정지 미리보기'
+        if 'buffer_dz' in info:
+            use = f"버퍼 저장 모델 고정 · 높이 차이 {info['buffer_dz']*1000:+.1f} mm"
         aligned = ''
         if info.get('aligned'):
             aligned = (f" (스캔 위치 {info['scan_iou']:.1%}) · 근접 정렬 이동 {info['shift_mm']:.1f} mm"

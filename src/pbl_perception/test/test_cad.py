@@ -631,7 +631,8 @@ def test_close_top_selects_highest_overlap_even_for_small_leads(monkeypatch, b2,
         assert obj.shape == side_box.LENGTH and obj.grip == pytest.approx(.042)
 
 
-def test_close_top_verifies_a_posed_lying_box():
+@pytest.mark.parametrize('buffer', [False, True])
+def test_close_top_verifies_a_posed_lying_box(buffer):
     """B2 on its 45 x 42 mm end, 80 mm tall: the task grasps it as it stands."""
     import math
     from pbl_perception import side_box
@@ -652,12 +653,19 @@ def test_close_top_verifies_a_posed_lying_box():
     view.cloth = view.depth > .335
     part = side_box.posed('B2', pose)
     closing = side_box.closing_yaw('B2', pose, axis)
-    reference = dict(code='B2', pose=pose, center=[x+.004, y-.003, P.table_z+part.height], yaw=closing+math.radians(4),
+    reference = dict(code='B2', pose=pose, buffer=buffer,
+                     center=[x+.004, y-.003, P.table_z+part.height], yaw=closing+math.radians(4),
                      length=part.length, width=part.width, height=part.height)
     obj, = cad.detect_cad(view, P, W, close=True, top_only=True, reference=reference)
     assert obj.ok, obj.reason
     assert obj.shape == pose and obj.grip == pytest.approx(.042)
-    assert 'C1' in obj.close['top_iou']                       # the 80 mm tall rival
+    if buffer:
+        assert set(obj.close['top_iou']) == {'B2 누움'}
+        assert '버퍼 저장 모델 고정' in cad.close_summary(obj)
+        assert 'reclassified' not in obj.close
+        assert obj.center[2] == reference['center'][2]
+    else:
+        assert 'C1' in obj.close['top_iou']                   # the 80 mm tall rival
     assert np.hypot(*(obj.center[:2]-[x, y])) < .0015
     assert abs(wrap(obj.yaw-closing, math.pi)) < math.radians(1.5)
 
@@ -925,24 +933,30 @@ def test_buffer_repick_uses_actual_depth_on_non_green_table_and_requires_the_rec
         cad.detect_cad(empty, P, W, close=True, top_only=True, reference=reference)
 
 
-def test_buffer_b2_side_keeps_recorded_pose_when_upright_b1_is_below_threshold(monkeypatch):
+@pytest.mark.parametrize('buffer', [False, True])
+def test_only_supply_compares_b2_side_to_other_models(monkeypatch, buffer):
     from pbl_perception import close_top, side_box
 
     part = side_box.posed('B2', side_box.WIDTH)
     scan = dict(code='B2', pose=side_box.WIDTH, center=[.646, 0., P.table_z+part.height],
-                yaw=0., length=part.length, width=part.width, height=part.height, buffer=True)
-    scores = {'B2 누움': .643, 'B1': .725}
+                yaw=0., length=part.length, width=part.width, height=part.height, buffer=buffer)
+    scores = {'B2 누움': .926, 'B1': .933}
 
     def align(ref, face, camera, *, full_turn=False):
+        if buffer:
+            assert not full_turn and close_top.identity(ref) == 'B2 누움'
         return scores.get(close_top.identity(ref), .3), .009, 0., 0.
 
     monkeypatch.setattr(close_top, '_align', align)
     view = close_top_view('B1', yaw=0.)
     obj, *_ = cad.detect_cad(view, P, W, close=True, top_only=True, reference=scan)
-    assert obj.close['top_iou']['B1'] == .725
-    assert obj.close['top_iou']['B2 누움'] == .643
-    assert obj.ok and obj.shape == side_box.WIDTH and 'reclassified' not in obj.close
-    assert '기준 60%' in cad.close_summary(obj)
+    assert obj.ok
+    if buffer:
+        assert obj.close['top_iou'] == {'B2 누움': .926}
+        assert obj.code == 'B2' and obj.shape == side_box.WIDTH and 'reclassified' not in obj.close
+        assert '기준 60%' in cad.close_summary(obj)
+    else:
+        assert obj.code == 'B1' and obj.close['reclassified'] == {'scan': 'B2 누움', 'close': 'B1'}
 
 
 @pytest.mark.parametrize('off, enabled', [(.004, True), (.030, True), (None, True), (.004, False)])

@@ -313,14 +313,17 @@ def _verify_rgb(wrist, reference):
         model = _template(reference, camera, labels.shape)
     else:
         score, dx, dy, turn = initial, 0., 0., 0.
-    # Determine the surface type before filtering candidates by scan height.
-    flat = top_flatness(wrist, face)
+    # A buffer reference is a recorded placement. Only fit that outline's
+    # XY/yaw above; never search other models, side faces or unrestricted yaws.
+    buffer = reference_at_scan.get('buffer', False)
+    flat = None if buffer else top_flatness(wrist, face)
     sloped = flat is not None and flat < SLOPED_BELOW
     scan = reference_at_scan
     scan_key = identity(scan)
     scores, poses = {scan_key: float(score)}, {scan_key: (reference, dx, dy, turn)}
     lying_hex = {scan_key: scan.get('pose') == side_box.HEX_SIDE}
-    for candidate in _candidates(scan, sloped=sloped):
+    candidates = () if buffer else _candidates(scan, sloped=sloped)
+    for candidate in candidates:
         key = identity(candidate)
         if key == scan_key:
             continue
