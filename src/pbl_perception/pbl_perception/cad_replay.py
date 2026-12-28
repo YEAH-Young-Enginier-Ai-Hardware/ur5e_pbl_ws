@@ -23,14 +23,28 @@ def replay(path, table_z=None, workspace=None, *, close=None, scan_floor=None, d
             workspace = Workspace(*s.get('workspace', (.46, .85, -.27, .27)))
         if table_z is None:
             table_z = float(s.get('table_z', -.015))
+        scan = json.loads(str(s['scan_result'])) if 'scan_result' in s else None
+        params = Params(**scan['params']) if scan else Params(min_top_area=.0011)
+        params.table_z = table_z
         if str(s.get('stage', '')) == 'finish':
             if close:
                 raise ValueError('multi-view snapshots cannot be replayed as close-ups')
             from .multiview import replay_views
-            return replay_views(s, Params(table_z=table_z, min_top_area=.0011), workspace,
-                                {} if debug is None else debug)
+            return replay_views(s, params, workspace, {} if debug is None else debug)
+        if scan and 'stage' in s:
+            # A failed intermediate burst is not an independent single scan.
+            from .multiview import Sequence
+            sequence = Sequence()
+            route = s['stages']
+            for index, (stage, stamp) in enumerate(zip(route, s['history_ns'], strict=True)):
+                prefix = '' if index == len(route)-1 else stage+'_'
+                sequence.capture(stage, View.from_snapshot(s, prefix), s[prefix+'stamps'], int(stamp),
+                                 params, workspace, {}, diagnostic=True)
+            raise ValueError('다각도 중간 촬영까지만 저장됨 · 최종 정합 없음')
         wrist = View.from_snapshot(s)
         front = View.from_snapshot(s, 'front_') if 'front_depth' in s else None
+        if scan and scan['detector'] == 'cad_dual' and front is None:
+            raise ValueError('고정 카메라 입력 누락 · 두 카메라 재생 불가')
         if close is None:
             close = bool(s.get('close', False))
         top_only = close and bool(s.get('top_only', False))
@@ -38,8 +52,9 @@ def replay(path, table_z=None, workspace=None, *, close=None, scan_floor=None, d
     # Same height cutoff as the live single scan (cad_runtime).
     from .multiview import VERTICAL_VIEW_MIN_Z
     vertical = not close and -wrist.rotation[2, 2] >= 0.996194698
-    return detect_cad(wrist, Params(table_z=table_z, min_top_area=.0011), workspace, front,
+    return detect_cad(wrist, params, workspace, front, debug,
                       close=close, top_only=top_only, reference=reference,
+                      merge_near_surface_for_replay=bool(scan and vertical and front is None),
                       **({'min_z': VERTICAL_VIEW_MIN_Z} if vertical else {}))
 
 
@@ -57,6 +72,10 @@ def main():
     for path in args.snapshot:
         print(path.name)
         with np.load(path, allow_pickle=False) as data:
+            if 'scan_result' in data:
+                print('  [촬영 당시 3D 검사]')
+                print(json.loads(str(data['scan_result']))['report'])
+                print('  [현재 코드로 재검사]')
             if 'close_result' in data:
                 then = json.loads(str(data['close_result']))
                 print('   촬영 당시', 'MATCH' if then['ok'] else 'REJECT', then['summary'], then['reason'])

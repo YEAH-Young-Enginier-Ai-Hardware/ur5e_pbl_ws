@@ -735,6 +735,8 @@ def replay_views(data, params, workspace, debug, *, diagnostic=False):
         front = cad.View.from_snapshot(data, 'front_')
         fixed = fuse_front(front, params, workspace, debug, result,
                            calibrated=bool(data.get('front_validated', False)))
-    result = grasp_obstacles.separate_for_replay(result, batch, debug, params.table_z)
+    # Compare automatic inspection records with the same obstacle list as the live service.
+    separate = grasp_obstacles.separate if 'scan_result' in data else grasp_obstacles.separate_for_replay
+    result = separate(result, batch, debug, params.table_z)
     lower_preview.collect(result, batch, fixed, debug, params.table_z, MIN_SIDE_Z)
     return result

@@ -19,7 +19,7 @@ from . import consensus, side_box, side_hex, supplement
 from .wrist_views import EXTRA, VIEW_RGB
 from .cad import MAX_SKEW, MIN_SIDE_TOP_IOU, MIN_TOP_IOU, STL_TOLERANCE_MM, View, applied_scan_floor, detect_cad, top_iou_min
 from .catalog import CATALOG, RESIDUAL_BOX
-from .geometry import Params, fuse
+from .geometry import Estimate, Params, fuse
 from .scene_alignment import preview
 from .segmentation import Workspace
 from .fragments import FRAGMENT_REASONS, end_faces, footprint, fragment_groups, from_messages
@@ -178,11 +178,28 @@ def with_front_preview(scene, points_mm):
             warning)
 
 
+def recorded_scene(data):
+    """Display the original service result even when the current detector behaves differently."""
+    if 'scan_result' not in data:
+        raise ValueError('촬영 당시 3D 검사 기록이 없는 파일입니다.')
+    result = json.loads(str(data['scan_result']))
+    if 'scan_cloud' not in data:
+        raise ValueError(result['error'] or '촬영 당시 점군이 없습니다.')
+    objects = []
+    for row in result['objects']:
+        fields = {key: row[key] for key in ('code', 'shape', 'ok', 'reason', 'yaw', 'grip',
+                                            'num_points', 'length', 'width', 'height')}
+        objects.append(Estimate(box=(0.,)*4, center=np.asarray(row['center']), **fields))
+    attach_metrics(objects, result['objects'])
+    scene = objects, data['scan_cloud']*1000, data['scan_view_ids'], result['error']
+    return with_front_preview(scene, data.get('scan_front_unshared', np.empty((0, 3)))*1000)
+
+
 def attach_metrics(objects, entries):
     for e, entry in zip(objects, entries):
         if entry['fit']:
             e.cad = [SimpleNamespace(**entry['fit'])]
-        if entry['close']:
+        if entry.get('close'):
             e.close = entry['close']
         if entry.get('floor'):
             e.floor_info = entry['floor']
@@ -464,6 +481,12 @@ class Viewer:
                 reference = None
                 if self.args.snapshot:
                     with np.load(self.args.snapshot, allow_pickle=False) as s:
+                        if getattr(self.args, 'recorded', False):
+                            scene = recorded_scene(s)
+                            note = '촬영 당시 3D 검사 · ' + (scene[3] or
+                                    f'{sum(e.ok for e in scene[0])}/{len(scene[0])}개 인식')
+                            self.queue.put(([scene], note, stamp, wrist_tilt(w.rotation)))
+                            return
                         if str(s.get('stage', '')) == 'finish':
                             from .multiview import replay_views
                             from .lower_preview import display_cloud
@@ -516,7 +539,9 @@ class Viewer:
             self.message.config(text=f'갱신 실패 · 이전 장면 유지   {result}', fg=BAD)
             return
         self.modes, note, stamp, tilt = result
-        if self.args.snapshot:
+        if getattr(self.args, 'recorded', False):
+            self.tabs[0].config(text='촬영 당시')
+        elif self.args.snapshot:
             self.tabs[1].config(text='다각도 3D' if any(np.any(m[2] == 2) for m in self.modes) else MODES[1])
         source = '파일 재생' if self.args.snapshot else ('비교 전용' if self.operator else '촬영')
         self.comparison = (note, source, stamp, tilt)
@@ -944,11 +969,14 @@ class Viewer:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--snapshot', type=Path, help='paired depth NPZ for offline viewing')
+    parser.add_argument('--recorded', action='store_true', help='show the original saved 3D inspection without refitting')
     parser.add_argument('--close', action=argparse.BooleanOptionalAction, default=None,
                         help='preview wrist close correction on a saved snapshot')
     parser.add_argument('--preview', type=Path, default=Path('data/analysis/front_preview.json'))
     parser.add_argument('--view-only', action='store_true', help='hide all real robot controls')
     args = parser.parse_args()
+    if args.recorded and (not args.snapshot or args.close is not None):
+        parser.error('--recorded requires --snapshot and cannot override the capture mode')
     if args.close is not None and not args.snapshot:
         parser.error('--close and --no-close require --snapshot')
     if not args.snapshot and not args.view_only:

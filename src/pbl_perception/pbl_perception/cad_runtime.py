@@ -94,11 +94,11 @@ def add_stl(markers, header, estimates, table):
         markers.markers.append(label)
 
 
-CLOSE_FREE_BYTES = 5e9     # stop recording below this much free disk space, never delete a record
+RECORD_FREE_BYTES = 5e9     # stop recording below this much free disk space, never delete a record
 
 
 class CadRuntime:
-    close_pool = None       # set by __init__ on a live node
+    record_pool = None       # set by __init__ on a live node
 
     def __init__(self, node, front):
         self.node = node
@@ -110,7 +110,9 @@ class CadRuntime:
         self.directory = Path(node.declare_parameter('cad_directory', str(Path.home()/'.ros/pbl_cad')).value)
         # Every check of a scan target above the part, passed or not, for offline replay.
         node.declare_parameter('save_close', True)
-        self.close_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='save_close')
+        node.declare_parameter('save_scans', True)
+        self.record_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='save_cad')
+        self.pending_scans = deque()
         node.create_service(Trigger, '/pbl/perception/save_cad', self.save)
         node.create_service(Trigger, '/pbl/perception/multiview/save', self.save_multiview)
         self.dual = node.detector == 'cad_dual'
@@ -197,7 +199,7 @@ class CadRuntime:
         self.snapshot = None
         if self.dual:
             try:
-                front, _ = self.fixed_burst(stamps)
+                front, front_stamps = self.fixed_burst(stamps)
             except TransformException as exc:
                 raise ValueError('missing fixed optical TF') from exc
         if stage:
@@ -208,6 +210,11 @@ class CadRuntime:
                     front, front_stamps = self.fixed_burst(stamps)
                 except (TransformException, ValueError, OSError, KeyError) as exc:
                     debug['front_status'] = f'고정 제외 · {exc}'
+        if front is not None:
+            # Keep this exposure available for diagnosis even if the fit raises.
+            debug['front_inputs'] = {f'front_{k}': v for k, v in vars(front).items()}
+            debug['front_inputs'].update(front_stamps=front_stamps, front_validated=bool(self.calibration))
+        if stage:
             def capture():
                 return self.sequence.capture(stage, wrist, stamps, stamp_ns,
                                              node.params, node.workspace, debug, diagnostic=True)
@@ -252,9 +259,8 @@ class CadRuntime:
                 if front is not None and 'cloth_pixels' in front_debug:
                     counts += f" · 고정 {front_debug['cloth_pixels']}"
             self.snapshot['cloth_report'] = '초록 천 마스크 · 높이 필터 후 제외 픽셀 수 · '+counts
-        for prefix, view in [('', wrist), ('front_', front)]:
-            if view is not None:
-                self.snapshot.update({prefix+k: v for k, v in vars(view).items()})
+        self.snapshot.update(vars(wrist))
+        self.snapshot.update(debug.pop('front_inputs', {}))
         if stage:
             self.snapshot.update(stage=stage, stages=[s.stage for s in batch],
                                  history_ns=[s.stamp_ns for s in batch])
@@ -266,8 +272,6 @@ class CadRuntime:
                     self.snapshot['lower_points'] = len(debug['lower_cloud'])
                 self.snapshot['view_yaw_tolerance_deg'] = cad.VIEW_YAW_TOLERANCE_DEG
                 self.snapshot['min_view_overlap'] = cad.MIN_VIEW_OVERLAP
-                if front is not None:
-                    self.snapshot.update(front_stamps=front_stamps, front_validated=bool(self.calibration))
                 for key in ('front_status', 'front_shift', 'angles', 'extra_stats',
                             'noise_report', 'obstacle_report'):
                     if key in debug:
@@ -278,10 +282,7 @@ class CadRuntime:
                     self.snapshot['shifts_mm'] = debug['shifts']
                     self.snapshot['side_stats'] = debug['side_stats']
                     self.snapshot['overlap_stats'] = np.asarray(debug['overlap_stats'])
-                for sample in batch[:-1]:
-                    key = sample.stage
-                    self.snapshot.update({key+'_'+k: v for k, v in vars(sample.view).items()})
-                    self.snapshot[key+'_stamps'] = sample.stamps
+                self.add_history(self.snapshot, batch[:-1])
                 # One diagnostic copy survives a subsequent close-up. This is
                 # never consumed by capture(), registration or object selection.
                 self.last_multiview = self.snapshot
@@ -299,9 +300,60 @@ class CadRuntime:
             snapshot['top_reference'] = json.dumps(reference, allow_nan=False)
         return snapshot
 
+    @staticmethod
+    def add_history(snapshot, history):
+        for sample in history:
+            key = sample.stage + '_'
+            snapshot.update({key+k: v for k, v in vars(sample.view).items()})
+            snapshot[key+'stamps'] = sample.stamps
+
+    def record_scan(self, report, estimates=(), *, failed_view=None, history=(), stage=None,
+                    stamps=(), stamp_ns=None, front_inputs=None):
+        """Record one requested scan, including rejected and empty scenes, outside the ROS hot path."""
+        if self.record_pool is None:
+            return
+        try:
+            if not self.node.get_parameter('save_scans').value:
+                return
+            # A multiview record can hold many full-resolution depth arrays.
+            while self.pending_scans and self.pending_scans[0].done():
+                self.pending_scans.popleft()
+            if len(self.pending_scans) >= 2:
+                raise RuntimeError('이전 3D 검사 2건 저장 중')
+            if failed_view is not None:
+                # Sequence.capture clears its state on failure. Use only this attempt's views.
+                record = dict(self.inputs(stamps, False, None), **vars(failed_view))
+                if front_inputs:
+                    record.update(front_inputs)
+                if stage:
+                    record.update(stage=stage, stages=[s.stage for s in history]+[stage],
+                                  history_ns=[s.stamp_ns for s in history]+[stamp_ns])
+                    self.add_history(record, history)
+                error = report
+            else:
+                record = dict(self.snapshot)
+                error = record.get('registration_error', '')
+            objects = [dict(code=e.code, shape=e.shape, ok=bool(e.ok), reason=e.reason,
+                            center=e.center, yaw=e.yaw, grip=e.grip, num_points=e.num_points,
+                            length=e.length, width=e.width, height=e.height, fit=cad.fit_metrics(e),
+                            floor=getattr(e, 'floor_info', None), consensus=getattr(e, 'consensus', None),
+                            extra=getattr(e, 'extra', None)) for e in estimates]
+            accepted = sum(obj['ok'] for obj in objects)
+            result = dict(report=report, error=error, objects=objects, accepted=accepted,
+                          detector=self.node.detector, params=vars(self.node.params))
+            record['scan_result'] = json.dumps(result, ensure_ascii=False, default=lambda v: np.asarray(v).tolist())
+            now = time.time_ns()
+            date = time.strftime('%Y%m%d_%H%M%S', time.localtime(now//10**9))
+            kind = 'multi' if 'stage' in record else 'single'
+            status = 'error' if error else f'{accepted}of{len(objects)}'
+            path = self.directory/'scans'/f'scan_{date}_{now % 10**9:09d}_{kind}_{status}.npz'
+            self.pending_scans.append(self.record_pool.submit(self._write_record, path, record, '3D 검사'))
+        except Exception as exc:
+            self.node.get_logger().warning(f'3D 검사 자동 저장 실패 · {exc}')
+
     def record_close(self, snapshot, wrist, reference, estimates=(), error=''):
         """Queue one close check for writing. A failure here never reaches the detection."""
-        if self.close_pool is None:
+        if self.record_pool is None:
             return
         try:
             if not self.node.get_parameter('save_close').value:
@@ -316,23 +368,23 @@ class CadRuntime:
             name = f"{time.strftime('%Y%m%d_%H%M%S', time.localtime(now))}_{int(now*1000) % 1000:03d}_{reference['code']}"
             record = dict(snapshot, **vars(wrist),
                           close_result=json.dumps(result, ensure_ascii=False, default=lambda v: np.asarray(v).tolist()))
-            self.close_pool.submit(self._write_close, self.directory/'close'/f'close_{name}.npz', record)
+            self.record_pool.submit(self._write_record, self.directory/'close'/f'close_{name}.npz', record)
         except Exception as exc:
             self.node.get_logger().warning(f'근접 촬영 자동 저장 실패 · {exc}')
 
-    def _write_close(self, path, record):
+    def _write_record(self, path, record, kind='근접 촬영'):
         partial = path.with_suffix('.part')
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            if shutil.disk_usage(path.parent).free < CLOSE_FREE_BYTES:
-                raise OSError(f'디스크 여유 {CLOSE_FREE_BYTES/1e9:.0f} GB 미만')
+            if shutil.disk_usage(path.parent).free < RECORD_FREE_BYTES:
+                raise OSError(f'디스크 여유 {RECORD_FREE_BYTES/1e9:.0f} GB 미만')
             with partial.open('xb') as out:
                 np.savez_compressed(out, **record)
             os.replace(partial, path)       # a file with the final name is always complete
-            self.node.get_logger().info(f'근접 촬영 자동 저장 · {path}')
+            self.node.get_logger().info(f'{kind} 자동 저장 · {path}')
         except Exception as exc:
             partial.unlink(missing_ok=True)
-            self.node.get_logger().warning(f'근접 촬영 자동 저장 실패 · {exc}')
+            self.node.get_logger().warning(f'{kind} 자동 저장 실패 · {exc}')
 
     def save(self, request, response):
         return self._save(self.snapshot, response)

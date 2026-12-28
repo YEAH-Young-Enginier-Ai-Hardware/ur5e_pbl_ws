@@ -71,7 +71,7 @@ ros2 run pbl_task real_feed --panel --speed standard --inspection yolo
 패널이 자동 연결을 시도한다. 내장 YOLO를 사용하므로 별도 YOLO 노드는 필요 없다. 스캔과 적재 버튼은 실제 로봇을 움직인다.
 
 - 수직 자세가 아니면 **수직 스캔**을 선택한다. **정지 인식**은 현재 자세에서 인식한다.
-- 촬영만 하려면 **다각도 3D 스캔만**을 선택하고 필요하면 **다각도 저장**을 누른다.
+- 촬영만 하려면 **다각도 3D 스캔만**을 선택한다. 검사 결과는 자동 저장되며 **다각도 저장**으로 별도 사본을 만들 수 있다.
 - 22개 작업은 **전체 적재 시작**으로 진행한다. 기본 공급량은 4개씩 5회, 마지막 2개다. 회차마다 다각도 촬영을 자체 실행한다. 잔여 물체가 있으면 추가 공급을 보류한다.
 - 최종 라벨이 **미확인(?)**이면 작업대 원위치에 돌려놓고 나머지 물체를 처리한다. 반환한 물체는 적재 수량에서 제외하며 다음 촬영 때 다시 검사할 수 있다.
 - **상층 중앙 정렬 · 지지율 60% 이상**은 해당 회차 또는 버퍼 이송에서 별도 버튼으로 선택한다. 일반 적재 기본값은 유지된다.
@@ -80,7 +80,15 @@ ros2 run pbl_task real_feed --panel --speed standard --inspection yolo
 
 ## 6. 촬영 저장과 오프라인 재생
 
-실물 인식 노드가 실행 중이고 작업이 대기 중일 때 직전 판정을 저장한다. 패널에서 이미 저장했다면 생략한다.
+단일·다각도 검사는 [3D 검사 자동 저장](real_cad.md#3d-검사-자동-저장) 폴더에 쌓인다. 아래 명령은 최근 다각도 검사 한 건의 당시 판정과 현재 코드 재검사 결과를 비교하고, 당시 화면을 연다. 실물 런치는 필요 없다.
+
+```bash
+snapshot=$(ls -t "$HOME"/.ros/pbl_cad/scans/*_multi_*.npz | head -n 1)
+ros2 run pbl_perception cad_replay "$snapshot"
+ros2 run pbl_perception cad_viewer --snapshot "$snapshot" --recorded --view-only
+```
+
+직전 판정의 사본이 필요하면 실물 인식 노드가 실행 중이고 작업이 대기 중일 때 아래 명령으로 추가 저장한다.
 
 ```bash
 ros2 service call /pbl/perception/save_cad std_srvs/srv/Trigger '{}'

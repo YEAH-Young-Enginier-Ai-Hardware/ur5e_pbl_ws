@@ -1,4 +1,6 @@
 """Synthetic depth, actual catalog meshes, stamped service results. No robot."""
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
 from types import SimpleNamespace as NS
@@ -13,7 +15,7 @@ from std_srvs.srv import Trigger
 from pbl_perception import cad, multiview as mv, side_box
 from pbl_perception.cad_runtime import CadRuntime
 from pbl_perception.cad_replay import replay
-from pbl_perception.cad_viewer import task_scene
+from pbl_perception.cad_viewer import recorded_scene, task_scene
 from pbl_perception.geometry import Params
 from pbl_perception.object_node import ObjectEstimator
 from pbl_perception.segmentation import Workspace
@@ -117,8 +119,85 @@ def estimator():
     return node
 
 
-def test_four_view_snapshot_replay_and_missing_front(tmp_path):
+@pytest.fixture
+def recording_node(tmp_path):
     node = estimator()
+    node.get_parameter = Mock(return_value=NS(value=True))
+    node.cad.directory = tmp_path
+    node.cad.pending_scans = deque()
+    with ThreadPoolExecutor(1) as node.cad.record_pool:
+        yield node
+
+
+def test_scan_recording_single_replay_and_no_background_files(recording_node, views, tmp_path):
+    node = recording_node
+    request(node, views[0], 0)
+    node.on_timer()
+    node.get_parameter.return_value.value = False
+    assert node.on_detect(None, Trigger.Response()).success
+    node.get_parameter.assert_called_with('save_scans')
+    node.get_parameter.return_value.value = True
+    response = node.on_detect(None, Trigger.Response())
+    assert response.success
+    node.cad.record_pool.shutdown()
+    path, = tmp_path.rglob('*.npz')
+    assert path.parent.name == 'scans' and '_single_' in path.name
+    with np.load(path, allow_pickle=False) as data:
+        assert json.loads(str(data['scan_result']))['report'] == response.message
+        objects, points, ids, error = recorded_scene(data)
+        assert not error and len(points) == len(ids) > 0
+        assert any(not e.ok for e in objects)
+    assert [(e.code, e.ok, e.reason) for e in objects] == [(e.code, e.ok, e.reason) for e in replay(path)]
+
+
+def test_scan_recording_empty_and_failed_start(recording_node, views, tmp_path):
+    node = recording_node
+    empty = replace(views[0], depth=np.zeros_like(views[0].depth))
+    request(node, views[0], 0)
+    node.capture = Mock(return_value=(node.capture()[0], empty.depth, empty.rotation, empty.translation, 5))
+    result = node.on_detect(None, Trigger.Response())
+    assert result.success and result.message.startswith('0/0')
+    failed = node.on_detect(None, Trigger.Response(), stage='start')
+    assert not failed.success and '수직 기준 점' in failed.message
+    node.cad.record_pool.shutdown()
+    single, = tmp_path.rglob('*_single_0of0.npz')
+    assert replay(single) == []
+    path, = tmp_path.rglob('*_multi_error.npz')
+    with np.load(path, allow_pickle=False) as data:
+        assert json.loads(str(data['scan_result']))['error'] == failed.message
+        assert not data['depth'].any() and data['stages'].tolist() == ['start']
+    with pytest.raises(ValueError, match='수직 기준 점'):
+        replay(path)
+
+
+def test_scan_write_failure_does_not_change_response(recording_node, views, tmp_path, monkeypatch):
+    node = recording_node
+    monkeypatch.setattr('pbl_perception.cad_runtime.shutil.disk_usage', lambda path: NS(free=10))
+    request(node, views[0], 0)
+    assert node.on_detect(None, Trigger.Response()).success
+    node.cad.record_pool.shutdown()
+    assert '디스크 여유' in node.get_logger().warning.call_args.args[0]
+    assert not list(tmp_path.rglob('*.*'))
+
+
+def test_scan_recording_retains_both_views_on_failed_dual_fit(recording_node, views, tmp_path):
+    node = recording_node
+    request(node, views[0], 0)
+    node.detector, node.cad.dual, node.cad.calibration = 'cad_dual', True, True
+    front = replace(views[1], depth=np.zeros_like(views[1].depth))
+    node.cad.fixed_burst = Mock(return_value=(front, node.capture()[0]['stamps']))
+    failed = node.on_detect(None, Trigger.Response())
+    assert not failed.success and 'no matching foreground' in failed.message
+    node.cad.record_pool.shutdown()
+    path, = tmp_path.rglob('*_single_error.npz')
+    with np.load(path, allow_pickle=False) as data:
+        assert data['depth'].any() and not data['front_depth'].any()
+    with pytest.raises(ValueError, match='no matching foreground'):
+        replay(path)
+
+
+def test_four_view_snapshot_replay_and_missing_front(tmp_path, recording_node):
+    node = recording_node
     top = render(0, detail=True)
     frames = (top, render(1, detail=True), render(-1, detail=True), top)
     node.cad.multi_front, node.cad.calibration = True, None
@@ -137,6 +216,17 @@ def test_four_view_snapshot_replay_and_missing_front(tmp_path):
     _, shown, ids, err = task_scene(objects, node.cad.cloud.publish.call_args.args[0])
     assert not err and set(ids) == {0, 1, 2, 3}
     assert {o.code for o in objects.objects if o.accepted} == {'C1', 'H2', 'B6'}
+    node.cad.record_pool.shutdown()
+    auto, = tmp_path.rglob('*.npz')
+    assert '_multi_' in auto.name
+    with np.load(auto, allow_pickle=False) as data:
+        assert json.loads(str(data['scan_result']))['report'] == payload['report']
+        assert data['stages'].tolist() == list(mv.STAGES) and 'front_depth' in data
+        original, cloud, sources, error = recorded_scene(data)
+        assert not error and {e.code for e in original if e.ok} == {'C1', 'H2', 'B6'}
+        np.testing.assert_allclose(cloud[:len(shown)], shown, atol=.001)
+        np.testing.assert_array_equal(sources[:len(ids)], ids)
+    assert {e.code for e in replay(auto) if e.ok} == {'C1', 'H2', 'B6'}
     node.cad.directory = tmp_path
     path = node.cad.save_multiview(None, Trigger.Response()).message
     with np.load(path) as data:
@@ -390,8 +480,8 @@ def test_low_returns_survive_cutoff_but_a_missing_surface_still_blocks():
 
 
 @pytest.mark.parametrize('with_front', [False, True])
-def test_diagnostic_capture_has_no_grasp_and_saves_raw_views(tmp_path, views, with_front):
-    node = estimator()
+def test_diagnostic_capture_has_no_grasp_and_saves_raw_views(tmp_path, views, with_front, recording_node):
+    node = recording_node
     node.cad.multi_front, node.cad.calibration = with_front, None
     node.cad.fixed_burst = Mock(return_value=(views[1], [30.72, 30.79, 30.86, 30.93, 31.]))
     node.cad.directory = tmp_path
@@ -405,6 +495,13 @@ def test_diagnostic_capture_has_no_grasp_and_saves_raw_views(tmp_path, views, wi
     assert not objects.objects
     _, points, ids, err = task_scene(objects, node.cad.cloud.publish.call_args.args[0])
     assert not err and set(ids) == {0, 1, 2}
+    node.cad.record_pool.shutdown()
+    auto, = tmp_path.rglob('*.npz')
+    assert auto.name.endswith('_multi_error.npz')
+    with np.load(auto, allow_pickle=False) as data:
+        assert recorded_scene(data)[3] == result['registration_error']
+        assert 'start_depth' in data and 'left_depth' in data and 'right_depth' in data
+        assert ('front_depth' in data) == with_front
     saved = node.cad.save(None, Trigger.Response())
     assert saved.success
     with np.load(saved.message, allow_pickle=False) as data:

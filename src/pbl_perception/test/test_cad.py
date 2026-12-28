@@ -976,13 +976,13 @@ def test_every_targeted_close_check_is_recorded_for_replay(tmp_path, monkeypatch
     runtime = cad_runtime.CadRuntime.__new__(cad_runtime.CadRuntime)
     runtime.node, runtime.dual, runtime.directory = Mock(params=P, workspace=W, world='world'), False, tmp_path
     runtime.node.get_parameter.return_value.value = enabled
-    runtime.close_pool = ThreadPoolExecutor(1)
+    runtime.record_pool = ThreadPoolExecutor(1)
     live = error = None
     try:
         live = runtime.estimate(view, [1., 2.], dict(cloth_pixels=0), close=True, target=NS())[0]
     except ValueError as exc:
         error = str(exc)
-    runtime.close_pool.shutdown(wait=True)
+    runtime.record_pool.shutdown(wait=True)
     files = list(tmp_path.rglob('*'))
     if not enabled:
         assert files == []
@@ -1008,8 +1008,8 @@ def test_a_failed_close_recording_never_stops_the_check(tmp_path, monkeypatch):
     from pbl_perception import cad_runtime
     runtime = cad_runtime.CadRuntime.__new__(cad_runtime.CadRuntime)
     runtime.node, runtime.directory = Mock(), tmp_path
-    runtime.close_pool = Mock(submit=Mock(side_effect=RuntimeError('shutdown')))
+    runtime.record_pool = Mock(submit=Mock(side_effect=RuntimeError('shutdown')))
     runtime.record_close({}, close_view(), dict(code='B4'))
     monkeypatch.setattr(cad_runtime.shutil, 'disk_usage', lambda p: Mock(free=1e9))
-    runtime._write_close(tmp_path/'close/close_x.npz', dict(a=1))
+    runtime._write_record(tmp_path/'close/close_x.npz', dict(a=1))
     assert runtime.node.get_logger().warning.call_count == 2 and not list(tmp_path.rglob('*.*'))

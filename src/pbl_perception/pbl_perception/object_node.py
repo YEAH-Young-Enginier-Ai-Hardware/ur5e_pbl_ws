@@ -347,7 +347,7 @@ class ObjectEstimator(Node):
         depth = fuse(chosen) if len(chosen) > 1 else chosen[0]
         return frame, depth, rotation, translation, len(chosen)
 
-    def run(self, *, close=False, stage=None, target=None):
+    def run(self, *, close=False, stage=None, target=None, periodic=False):
         if self.detector.startswith('cad_'):
             self.cad.snapshot = None
         frame, depth, rotation, translation, used = self.capture()
@@ -362,9 +362,17 @@ class ObjectEstimator(Node):
                         scan_floor=getattr(self, 'scan_floor', False))
             if frame.get('cloth') is not None:
                 view.cloth = frame['cloth']
-            estimates = self.cad.estimate(view, frame['stamps'], debug, close=close, stage=stage,
-                                          target=target,
-                                          stamp_ns=Time.from_msg(frame['header'].stamp).nanoseconds)
+            stamp_ns = Time.from_msg(frame['header'].stamp).nanoseconds
+            history = tuple(self.cad.sequence.samples) if stage and stage != 'start' else ()
+            try:
+                estimates = self.cad.estimate(view, frame['stamps'], debug, close=close, stage=stage,
+                                              target=target, stamp_ns=stamp_ns)
+            except ValueError as error:
+                if not close and not periodic:
+                    self.cad.record_scan(str(error), failed_view=view, stage=stage, history=history,
+                                         stamps=frame['stamps'], stamp_ns=stamp_ns,
+                                         front_inputs=debug.get('front_inputs'))
+                raise
         elif self.detector == 'depth':
             estimates = detect_objects(depth, frame['intrinsics'], rotation, translation,
                                        self.params, self.workspace, debug)
@@ -391,7 +399,12 @@ class ObjectEstimator(Node):
             extra = debug.pop('front_unshared', None)
             if extra is not None and hasattr(self.cad, 'front_preview'):
                 self.cad.front_preview.publish(cloud_message(header, extra, np.full(len(extra), 3)))
-            self.cad.cloud.publish(cloud_message(header, *display_cloud(debug)))
+            points, ids = display_cloud(debug)
+            self.cad.cloud.publish(cloud_message(header, points, ids))
+            if not periodic and not close and stage in (None, 'finish'):
+                self.cad.snapshot.update(scan_cloud=points, scan_view_ids=ids)
+                if extra is not None:
+                    self.cad.snapshot['scan_front_unshared'] = extra
             for key in ('cloud', 'view_ids', 'lower_cloud', 'lower_view_ids'):
                 debug.pop(key, None)
         else:
@@ -470,6 +483,8 @@ class ObjectEstimator(Node):
         response.success = True
         response.message = f'{accepted}/{len(estimates)} objects accepted ({used} frames fused)\n' + '\n'.join(lines)
         self.get_logger().info(response.message)
+        if self.detector.startswith('cad_') and not close and stage in (None, 'finish'):
+            self.cad.record_scan(response.message, estimates)
         if close or stage:
             from .cad import fit_metrics
             # Bind each dedicated response to its exact exposure and scan session.
@@ -623,7 +638,7 @@ class ObjectEstimator(Node):
 
     def on_timer(self):
         try:
-            self.run()
+            self.run(periodic=True)
         except ValueError as error:
             self.get_logger().debug(str(error))
 
@@ -694,6 +709,8 @@ def main():
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if node.detector.startswith('cad_'):
+            node.cad.record_pool.shutdown(wait=True)
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
