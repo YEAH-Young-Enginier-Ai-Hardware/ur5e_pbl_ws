@@ -1,0 +1,5 @@
+<library path="pbl_lift_preview">
+  <class name="pbl/LiftPreview" type="pbl::LiftPreview" base_class_type="move_group::MoveGroupCapability">
+    <description>Preview separation and loaded lift in an isolated planning scene.</description>
+  </class>
+</library>

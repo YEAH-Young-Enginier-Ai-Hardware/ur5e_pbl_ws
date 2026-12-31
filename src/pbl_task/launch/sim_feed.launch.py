@@ -51,6 +51,7 @@ def start(context):
              parameters=[desc, {'publish_frequency': 100.}]),
         Node(package='moveit_ros_move_group', executable='move_group', output='screen',
              additional_env=move_group_environment(), parameters=common + [{
+                 'capabilities': 'pbl/LiftPreview',
                  'allow_trajectory_execution': False, 'publish_planning_scene': True,
                  'publish_geometry_updates': True, 'publish_state_updates': True,
                  'publish_transforms_updates': True, 'publish_robot_description_semantic': True}]),

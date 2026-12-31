@@ -2331,6 +2331,7 @@ def test_buffer_blocked_approach_replans_yaw_before_moving_and_never_retries_exe
     endpoint = [.201]*6
     checked = buffer_path(n.arm(), endpoint)
     n.check_arm_path, n.plan_pick_descent = Mock(), Mock()
+    n.preview_pick_lift = Mock()
     n.plan_straight = Mock(side_effect=[pd.PathRejected('80%'), checked])
     n.execute_straight = Mock(side_effect=RuntimeError('execution failed'))
     prepare = Mock()
@@ -3037,6 +3038,7 @@ def test_descent_blocked_before_or_after_approach_rechecks_other_yaw(measured):
     n.check_arm_path = Mock()
     n.arm = Mock(return_value=[.01]*6)
     bad = pd.PathRejected('descend: straight path only 81% feasible')
+    n.preview_pick_lift = Mock()
     n.plan_straight = Mock(side_effect=([Mock()] if measured else []) + [bad, Mock(), Mock()])
     # End the test at the execution boundary, with the source still in the scene.
     n.execute_straight = Mock(side_effect=pd.Failure('execution fault'))
@@ -3056,7 +3058,8 @@ def test_descent_blocked_before_or_after_approach_rechecks_other_yaw(measured):
     assert all(call.args[1] == 'open' for call in n.set_gripper.call_args_list)
 
 
-def test_all_descent_yaws_blocked_then_other_part_first_and_rescan():
+@pytest.mark.parametrize('blocked', [feed.real_vertical.DescentRejected, feed.real_vertical.LiftRejected])
+def test_all_pick_yaws_blocked_then_other_part_first_and_rescan(blocked):
     n = batch_node()
     first, second = obj('C4'), obj('B1')
     second.pose.position.y = .12
@@ -3068,7 +3071,7 @@ def test_all_descent_yaws_blocked_then_other_part_first_and_rescan():
     def pick(g):
         calls.append(g.obj.code)
         if len(calls) < 3:
-            raise feed.real_vertical.DescentRejected('81%')
+            raise blocked('path blocked')
 
     def cycle(objects, grasp):
         n.source_index = objects.index(grasp.obj)
@@ -3227,3 +3230,75 @@ def test_series_layout_and_heavy_limit_selected_by_execution_file(feed_type):
     n.saved.extend(dict(label='N') for _ in range(17))
     n.configure_series(n.pallet)
     assert n.pallet.scan_pending is (False if feed_type is CompetitionFeed else None)
+
+
+@pytest.mark.parametrize('measured', [False, True])
+@pytest.mark.parametrize('buffer_id', [None, 'buffer_N_B4_1'])
+def test_blocked_lift_changes_direction_before_descent(measured, buffer_id):
+    from pbl_task import gripper, real_vertical as rv
+    n = batch_node()
+    target = obj('B4')
+    target.shape = 'box'
+    target.pose.position.x, target.pose.position.y = .708, -.147
+    first, second = [pd.Grasp(target, np.radians(angle), 0., pd.TABLE_Z+.0395, [.1]*6)
+                     for angle in (94.3, 4.3)]
+    first.alternatives = (second,)
+    del n.pick
+    n.source_index = 2
+    n.set_gripper, n.apply_objects, n.move_to, n.require_empty = Mock(), Mock(), Mock(), Mock()
+    n.checked_open_angle = Mock(return_value=0.)
+    n.execute_straight = Mock(side_effect=pd.Failure('execution boundary'))
+    n.check_arm_path = Mock()
+    n.plan_pick_descent = Mock(return_value=buffer_path([.1]*6, [.2]*6))
+    n.lift_preview = Mock()
+    n.wait = lambda result, *_: result
+    ok = rv.PreviewLift.Response(status=rv.PreviewLift.Response.OK)
+    from trajectory_msgs.msg import JointTrajectoryPoint
+    for path, a, b in [(ok.separation, .2, .21), (ok.lift, .21, .3)]:
+        path.joint_names = pd.ARM_JOINTS
+        path.points = [JointTrajectoryPoint(positions=[v]*6) for v in (a, b)]
+    blocked = rv.PreviewLift.Response(status=rv.PreviewLift.Response.BLOCKED,
+                                      reason='lift: collision B4 / neighbour')
+    n.lift_preview.call_async.side_effect = ([ok] if measured else []) + [blocked, ok, ok]
+    prepare = Mock()
+    with pytest.raises(pd.Failure, match='execution boundary'):
+        n.pick_with_fallback(first, prepare, buffer_id=buffer_id)
+    assert [c.args[0] for c in prepare.call_args_list] == [first, second]
+    assert n.move_to.call_count == 1 + int(measured)
+    assert n.move_to.call_args.args[0] is second.above_joints
+    n.execute_straight.assert_called_once_with(n.plan_pick_descent.return_value, 'descend')
+    assert all(c.args[1] == 'open' for c in n.set_gripper.call_args_list)
+    n.apply_objects.assert_not_called()
+    n.pending.write_text.assert_not_called()
+    n.require_empty.assert_called_once()
+    assert n.check_arm_path.call_count == 2 * (2 + int(measured))
+    for call in n.lift_preview.call_async.call_args_list:
+        req = call.args[0]
+        assert req.source_id == (buffer_id or rv.SUPPLY + '2')
+        assert req.closed.name == [*pd.ARM_JOINTS, gripper.JOINT]
+        assert list(req.closed.position) == pytest.approx([.2]*6 + [gripper.angle_for_gap(n.expected_gap(target))])
+        assert req.payload.object.id == rv.HELD
+        assert req.separation.position.z == pytest.approx(first.tcp_z + .005)
+        assert req.lift.position.z == pytest.approx(n.carry_height(first))
+
+
+@pytest.mark.parametrize('fault', ['unavailable', 'missing source', 'timeout', 'invalid trajectory'])
+def test_lift_infrastructure_fault_does_not_retry(fault):
+    from pbl_task import real_vertical as rv
+    n = batch_node()
+    target = obj('B4')
+    target.shape = 'box'
+    first, second = [pd.Grasp(target, angle, 0., .025, [.1]*6) for angle in (0., np.pi)]
+    first.alternatives = (second,)
+    n.lift_preview = Mock()
+    n.lift_preview.wait_for_service.return_value = fault != 'unavailable'
+    n.wait = Mock(return_value=rv.PreviewLift.Response(reason='missing source'))
+    if fault == 'timeout':
+        n.wait.side_effect = pd.Failure('timeout')
+    if fault == 'invalid trajectory':
+        n.wait.return_value.status = rv.PreviewLift.Response.OK
+    n.pick.side_effect = lambda g: n.preview_pick_lift(g, buffer_path([.1]*6, [.2]*6), rv.SUPPLY+'1')
+    with pytest.raises(pd.Failure, match='미연결|missing source|timeout|cannot verify'):
+        n.pick_with_fallback(first, Mock())
+    n.pick.assert_called_once_with(first)
+    n.pending.write_text.assert_not_called()

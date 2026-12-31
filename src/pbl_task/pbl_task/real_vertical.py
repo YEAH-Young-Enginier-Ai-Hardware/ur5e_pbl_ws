@@ -22,7 +22,7 @@ from shape_msgs.msg import SolidPrimitive
 from std_msgs.msg import Bool
 
 from pbl_cell.cell_layouts import FORWARD_PALLETS
-from pbl_interfaces.srv import VerifyTop
+from pbl_interfaces.srv import PreviewLift, VerifyTop
 from pbl_perception import side_box, side_hex
 from pbl_perception.cad import MIN_TOP_IOU, top_iou_min
 from pbl_perception.close_top import (
@@ -43,6 +43,7 @@ ARM = 'scaled_joint_trajectory_controller'
 SPEEDS = {'standard': (.10, .08, .08), 'fast': (.15, .10, .08)}
 HELD = 'real_vertical_held'
 SUPPLY = 'real_vertical_supply_'
+SEPARATION = .005
 # Newest frame to the result in hand (s). Only the multi-view finish may take longer.
 DETECTION_AGE = 2.5
 RELEASE_TOLERANCE = .002  # m, measured against commanded stroke after the release
@@ -481,6 +482,10 @@ class DescentRejected(Failure):
     """Only the open approach was rejected. No descent command has been sent."""
 
 
+class LiftRejected(Failure):
+    """The predicted lift is blocked and the hand has not descended."""
+
+
 class NoDescentBeforePick(Failure):
     """All verified directions failed before descending. The source is still in the scene."""
 
@@ -647,6 +652,7 @@ class RealVertical(RealPick):
 
     def __init__(self):
         super().__init__()
+        self.lift_preview = self.create_client(PreviewLift, '/pbl/preview_lift')
         self.inspection_scaling = self.declare_parameter('inspection_scaling', SPEEDS['standard'][2]).value
         if not 0 < self.inspection_scaling <= .08:
             raise ValueError('inspection_scaling must be greater than 0 and at most 0.08')
@@ -848,6 +854,12 @@ class RealVertical(RealPick):
             controllers = query(ListControllers, 'list_controllers').controller
             if not any(c.name == controller and c.state == 'active' for c in controllers):
                 raise Failure(f'{controller} is not active')
+        if self.mode in ('check', 'pick', 'inspect', 'load'):
+            self.require_lift_preview()
+
+    def require_lift_preview(self):
+        if not self.lift_preview.wait_for_service(timeout_sec=2.):
+            raise Failure('/pbl/preview_lift 미연결 · 실물 런치와 빌드 버전 확인 필요')
 
     def run_action(self, client, goal, timeout, what):
         # Execution errors must escape all planning fallbacks in the shared code.
@@ -1223,7 +1235,7 @@ class RealVertical(RealPick):
     def pick_with_fallback(self, grasp, prepare, *, buffer_id=None):
         """Only retry a plan rejection with an empty hand, never an execution failure."""
         candidates = (grasp, *getattr(grasp, 'alternatives', ()))
-        descent_blocked = False
+        pickup_blocked = False
         for i, candidate in enumerate(candidates, 1):
             # Skipped delivery sites are specific to a single yaw and payload.
             self._preview_grasp = None
@@ -1236,7 +1248,7 @@ class RealVertical(RealPick):
             except (NoSlotBeforePick, pd.PathRejected) as error:
                 # An alternative can change both the inspection pose and the release yaw.
                 # Only skip geometric failures here, outside the execution boundary.
-                if i == len(candidates) and not descent_blocked:
+                if i == len(candidates) and not pickup_blocked:
                     if i > 1 or (self.COMPETITION_POLICY and buffer_id is not None
                                  and isinstance(error, pd.PathRejected)):
                         raise NoSlotBeforePick(
@@ -1252,11 +1264,13 @@ class RealVertical(RealPick):
                 else:
                     self.pick(candidate, buffer_id=buffer_id)
                 return candidate
-            except DescentRejected as error:
-                descent_blocked = True
+            except (DescentRejected, LiftRejected) as error:
+                pickup_blocked = True
                 self.require_empty()
-                self.status(f'{candidate.obj.code} 닫힘 {math.degrees(candidate.yaw):+.1f}° · {error}')
-        raise NoDescentBeforePick(f'{grasp.obj.code} 하강·운반 가능한 파지 방향 없음 · {len(candidates)}방향 검토')
+                message = f'{candidate.obj.code} 닫힘 {math.degrees(candidate.yaw):+.1f}° · {error}'
+                self.status(message)
+                self.get_logger().warning(message)
+        raise NoDescentBeforePick(f'{grasp.obj.code} 하강·상승·운반 가능한 파지 방향 없음 · {len(candidates)}방향 검토')
 
     @staticmethod
     def path_arm(path, index=-1):
@@ -1364,6 +1378,38 @@ class RealVertical(RealPick):
             raise DescentRejected(str(error)) from error
         return path
 
+    def lift_targets(self, grasp):
+        p = grasp.obj.pose.position
+        return (tool_pose(p.x, p.y, grasp.tcp_z + SEPARATION, grasp.yaw),
+                tool_pose(p.x, p.y, self.carry_height(grasp), grasp.yaw))
+
+    def preview_pick_lift(self, grasp, descent, source):
+        """Validate both lift segments from this descent's endpoint, without editing the live scene."""
+        self.require_lift_preview()
+        start = self.path_arm(descent)
+        request = PreviewLift.Request(source_id=source, payload=attachment(grasp), speed=self.slow)
+        request.closed.name = [*pd.ARM_JOINTS, gripper.JOINT]
+        request.closed.position = [*start, gripper.angle_for_gap(self.expected_gap(grasp.obj))]
+        request.separation, request.lift = self.lift_targets(grasp)
+        result = self.wait(self.lift_preview.call_async(request), 10., 'lift preview')
+        if result.status == PreviewLift.Response.BLOCKED:
+            raise LiftRejected(f'상승 사전 검증 보류 · {result.reason}')
+        if result.status != PreviewLift.Response.OK:
+            raise Failure(f'상승 검증 오류 · {result.reason}')
+        for stage, path in [('분리', result.separation), ('상승', result.lift)]:
+            try:
+                self.check_arm_path(path, f'{stage} 사전 검증', start)
+            except pd.PathRejected as error:
+                raise LiftRejected(str(error)) from error
+            if len(path.points) < 2 or list(path.joint_names) != pd.ARM_JOINTS:
+                raise Failure(f'{stage} 검증 경로 형식 오류')
+            if not np.allclose(path.points[0].positions, start, atol=1e-5, rtol=0):
+                raise Failure(f'{stage} 검증 경로 시작 관절 불일치')
+            start = list(path.points[-1].positions)
+        if getattr(self, '_preview_grasp', None) is grasp and (
+                np.max(np.abs(np.asarray(start) - self._preview_lift_joints)) > .3):
+            raise LiftRejected('상승 종료 관절과 운반 시작 관절 불일치')
+
     def checked_open_angle(self, grasp):
         stroke = self.check_gap(gripper.gap_for_angle(grasp.open_angle), .002)
         obj = grasp.obj
@@ -1394,7 +1440,9 @@ class RealVertical(RealPick):
             except pd.PathRejected as error:
                 raise DescentRejected(f'버퍼 파지 접근 불가 · {error}') from error
         start = self.path_arm(approach) if approach is not None else grasp.above_joints
-        self.plan_pick_descent(grasp, start, open_angle, '하강 사전 검증')
+        source = buffer_id or SUPPLY + str(self.source_index)
+        preview = self.plan_pick_descent(grasp, start, open_angle, '하강 사전 검증')
+        self.preview_pick_lift(grasp, preview, source)
         self.status(f'{obj.code} 하강 사전 검증 통과 · 닫힘 {math.degrees(grasp.yaw):+.1f}°')
         if buffer_id is not None:
             current, target = map(math.degrees, (self.arm()[5], grasp.above_joints[5]))
@@ -1408,7 +1456,8 @@ class RealVertical(RealPick):
             self.execute_straight(approach, f'above {obj.code}')
         open_angle = self.checked_open_angle(grasp)
         descent = self.plan_pick_descent(grasp, self.arm(), open_angle, '하강 실측 검증')
-        source = buffer_id or SUPPLY + str(self.source_index)
+        self.preview_pick_lift(grasp, descent, source)
+        self.status(f'{obj.code} 상승 사전 검증 통과 · {SEPARATION*1000:.0f} mm 분리 및 운반 높이까지 확인')
         self.execute_straight(descent, 'descend')
         self.apply_objects([CollisionObject(id=source, operation=CollisionObject.REMOVE)])
         # Leave evidence of an interrupted cycle even if the task or MoveIt restarts.
@@ -1419,12 +1468,13 @@ class RealVertical(RealPick):
         self._check_strokes(obj.code, grasp.above_joints, [attachment(grasp)], (actual,))
         self.check_held_gap(obj)
         # Separate from the support before introducing the part as collision geometry.
-        self.straight(tool_pose(x, y, grasp.tcp_z + .005, grasp.yaw), True, 'break contact')
+        separation, lift = self.lift_targets(grasp)
+        self.straight(separation, True, 'break contact')
         self.check_held_gap(obj)
         self.apply_objects([], [attachment(grasp)])
         if self.attached() != {HELD}:
             raise Failure('MoveIt did not attach the held part')
-        self.straight(tool_pose(x, y, self.carry_height(grasp), grasp.yaw), True, 'lift')
+        self.straight(lift, True, 'lift')
         self.check_held_gap(obj)
 
     def delivery_labels(self, grasp):
@@ -1498,6 +1548,7 @@ class RealVertical(RealPick):
             else:
                 raise NoSlotBeforePick(f'{obj.code} ({label}) 파지 전 운반 불가 · {problem}')
         self._preview_grasp = grasp
+        self._preview_lift_joints = np.asarray(start)
         self._preview_skips = skips
 
     def transfer_plan(self, grasp, spot, *, preview=None):

@@ -237,6 +237,7 @@ def start(context):
     actions += [
         Node(package='moveit_ros_move_group', executable='move_group', output='screen',
              additional_env=move_group_environment(), parameters=common + [{
+            'capabilities': 'pbl/LiftPreview',
             'moveit_controller_manager': 'moveit_simple_controller_manager/MoveItSimpleControllerManager',
             'moveit_simple_controller_manager': controllers,
             # Real hardware: tight start check, little slack on execution time.

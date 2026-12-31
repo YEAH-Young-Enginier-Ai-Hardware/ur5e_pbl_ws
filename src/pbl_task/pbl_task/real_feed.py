@@ -1042,7 +1042,7 @@ class RealFeed(RealVertical):
                 done += 1
                 if blocked:
                     blocked.clear()
-                    progress('공급 배치 변경 · 하강 보류 물체 다시 확인')
+                    progress('공급 배치 변경 · 하강·상승 보류 물체 다시 확인')
                 # A regrip rescan may have reordered the supply collision IDs.
                 index = origin.get(id(grasp.obj))
                 if index is not None:

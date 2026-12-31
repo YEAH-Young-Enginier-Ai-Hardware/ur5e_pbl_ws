@@ -146,6 +146,7 @@ def test_69_checks_for_drop_after_breaking_contact_before_lift(state):
     n.straight = move
     n.arm = Mock(return_value=[0.]*6)
     n.plan_pick_descent = Mock(side_effect=['preview', 'measured'])
+    n.preview_pick_lift = Mock()
     n.execute_straight = lambda solution, step: move(solution, True, step)
     if state == 3:
         with pytest.raises(rv.Failure, match='상태 3'):

@@ -11,10 +11,10 @@ source ~/realsense_ws/install/local_setup.bash
 source install/local_setup.bash
 ```
 
-작업 패키지 코드를 변경했을 때만 기존 작업을 정상 종료한 뒤 빌드한다. 빌드 후 다른 터미널에서도 환경을 다시 불러온다.
+상승 검증 기능을 처음 설치할 때는 기존 작업을 정상 종료하고 아래 패키지를 함께 빌드한다. 빌드 후 각 터미널에서 환경을 다시 불러오고 실물 런치와 패널을 모두 다시 시작한다. MoveIt이 시작할 때 상승 검증 플러그인을 불러온다.
 
 ```bash
-colcon build --packages-select pbl_perception pbl_task
+colcon build --packages-select pbl_interfaces pbl_perception ur5e_ag95_moveit_config pbl_task
 source install/local_setup.bash
 ```
 
@@ -50,10 +50,11 @@ ros2 launch ur5e_ag95_moveit_config real.launch.py \
 ros2 control list_hardware_components -c /controller_manager
 ros2 control list_controllers -c /controller_manager
 ros2 control list_controllers -c /gripper/controller_manager
+ros2 service type /pbl/preview_lift
 ros2 topic echo /io_and_status_controller/robot_program_running --once
 ```
 
-팔의 `scaled_joint_trajectory_controller`와 그리퍼의 `forward_position_controller`가 각각 `active`이고 프로그램이 `data: true`인지 확인한다. 응답이 없거나 비활성이면 터미널 1의 드라이버 로그를 확인하고 진행을 보류한다.
+팔의 `scaled_joint_trajectory_controller`와 그리퍼의 `forward_position_controller`가 각각 `active`이고 프로그램이 `data: true`인지 확인한다. 상승 검증 서비스 유형은 `pbl_interfaces/srv/PreviewLift`다. 응답이 없거나 비활성이면 터미널 1의 드라이버와 MoveIt 로그를 확인하고 진행을 보류한다.
 
 ```bash
 ros2 launch pbl_task real_vertical.launch.py \
