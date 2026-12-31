@@ -1,0 +1,7 @@
+seed,trial,result,supplied,pallet,buffer,item,deferrals,last_attempt,remaining,first_error,stop_reason
+155,0,stopped,20,15,5,B2#12,0,interrupted,,no IK solution above or at the object,return to scan pose: MoveIt error -2
+155,1,buffer,22,16,6,B2#12,3,deferred,H3#4 B1#8 B2#11 B2#12 H1#20 C4#21,,
+155,2,stopped,22,16,6,B2#12,1,interrupted,,B2 하강·운반 가능한 파지 방향 없음 · 1방향 검토,return to scan pose: MoveIt error -2
+155,3,buffer,22,16,6,B2#12,3,deferred,H3#4 B1#8 B2#11 B2#12 H1#20 C4#21,,
+155,4,buffer,22,16,6,B2#12,3,deferred,H3#4 B1#8 B2#11 B2#12 H1#20 C4#21,,
+155,5,buffer,22,16,6,B2#12,3,deferred,H3#4 B1#8 B2#11 B2#12 H1#20 C4#21,,

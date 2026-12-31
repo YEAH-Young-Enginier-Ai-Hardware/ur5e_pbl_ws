@@ -1,0 +1,7 @@
+seed,trial,result,supplied,pallet,buffer,item,deferrals,last_attempt,remaining,first_error,stop_reason
+179,0,stopped,22,16,6,H2#13,10,interrupted,,H2 하강·운반 가능한 파지 방향 없음 · 3방향 검토,return to scan pose: MoveIt error -2
+179,1,buffer,22,21,1,H2#13,11,moved,H3#20,,
+179,2,buffer,22,21,1,H2#13,11,moved,H3#20,,
+179,3,buffer,22,21,1,H2#13,11,moved,H3#20,,
+179,4,buffer,22,21,1,H2#13,11,moved,H3#20,,
+179,5,buffer,22,21,1,H2#13,11,moved,H3#20,,

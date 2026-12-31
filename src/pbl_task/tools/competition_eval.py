@@ -212,17 +212,20 @@ def buffer_paths(seed, text):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('logs', type=Path, help='directory with 1.log ... 100.log')
+    parser.add_argument('logs', type=Path, help='directory containing <seed>.log for each run')
+    parser.add_argument('--first-seed', type=int, default=1, help='first seed in the consecutive range')
     parser.add_argument('--trials', type=int, default=100)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--supports', type=Path, help='requires the original simulation snapshots')
     parser.add_argument('--caps', type=Path, help='final C4 and H3 sites from simulation snapshots')
     parser.add_argument('--buffer-paths', type=Path, help='audit preflight and execution order in buffer transfers')
     args = parser.parse_args()
+    if args.first_seed < 0:
+        parser.error('--first-seed must be nonnegative')
     if args.trials < 1:
         parser.error('--trials must be positive')
     rows = [audit(seed, (args.logs / f'{seed}.log').read_text(errors='replace'))
-            for seed in range(1, args.trials+1)]
+            for seed in range(args.first_seed, args.first_seed + args.trials)]
     inventory = sorted(rows[0]['supply_order'].split())
     if any(sorted(r['supply_order'].split()) != inventory for r in rows):
         raise ValueError('inventory changed between seeds')

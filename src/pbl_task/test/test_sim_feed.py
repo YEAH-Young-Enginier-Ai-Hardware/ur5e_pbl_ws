@@ -283,3 +283,22 @@ def test_buffer_audit_rejects_reused_previews_and_motion_during_deferral(monkeyp
     with pytest.raises(ValueError, match='복귀 사전 검증'):
         list(buffer_paths(12, begin + preview + '[SIM] B2 다른 방향 검토 2/2\n'
                           '[SIM] B2#8 버퍼 이송 완료 · 팔레트 14개\n'))
+
+
+@pytest.mark.parametrize('first,options', [(1, []), (101, ['--first-seed', '101'])])
+def test_competition_audit_keeps_original_seed_numbers(tmp_path, monkeypatch, first, options):
+    import csv
+    import sys
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1]/'tools'))
+    import competition_eval
+
+    order = ' '.join(f'B1#{i}:{label}' for i, label in enumerate('H'*5 + 'N'*12 + 'F'*5, 1))
+    for seed in (first, first+1):
+        (tmp_path / f'{seed}.log').write_text(
+            f'[SIM] competition seed={seed} {order}\n[SIM] full · 팔레트 0개 · 버퍼 0개\n')
+    out = tmp_path / 'results.csv'
+    monkeypatch.setattr(sys, 'argv', ['competition_eval', str(tmp_path), *options,
+                                     '--trials', '2', '--output', str(out)])
+    competition_eval.main()
+    with out.open() as f:
+        assert [int(r['seed']) for r in csv.DictReader(f)] == [first, first+1]
