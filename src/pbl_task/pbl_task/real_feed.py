@@ -478,13 +478,22 @@ class RealFeed(RealVertical):
             raise Failure('재파지 후 정면 영상 확인 실패 · 공급 위치에 반환됨')
         return other, self.feed_label(other.obj, result)
 
+    def heavy_quota_full(self):
+        """Include buffered H when checking a new vote, never when opening the floor to N."""
+        return (self.COMPETITION_POLICY and self.using_series_packing and not self.buffer_source
+                and sum(e.get('label') == 'H' for e in self.saved) >= LABEL_TARGETS['H'])
+
     def top_decision(self):
         """Only a confirmed wrist vote can bypass fixed-camera inspection."""
         top = getattr(self, 'top_label', None)
+        if top == 'H' and self.heavy_quota_full():
+            return None
         return top if top in LABELS else None
 
     def front_needed(self):
         top = self.top_decision()
+        if getattr(self, 'top_label', None) == 'H' and top is None:
+            self.status('윗면 H 수량 초과 · 기존 H 기록 확인 필요 · 정면 재검사')
         if not getattr(self, 'front_yolo', None) or top is None:
             return True
         self.status(f'근접 윗면 YOLO {top} 확정 · 정면 90° 검사 생략')
@@ -497,6 +506,8 @@ class RealFeed(RealVertical):
                 self.label_view = 'top'
                 return top
             self.label_view = 'front'
+            if held == 'H' and self.heavy_quota_full():
+                return '?'
             return held if held in LABELS else '?'
         return sticker_label(self.prelabel(obj), held) if self.detector else '?'
 
@@ -571,6 +582,10 @@ class RealFeed(RealVertical):
         if valid and label == '?' and self.front_yolo.associated_frames > 0:
             label = self.closer_read(grasp)
             valid = self.front_yolo.valid_inspection
+        if label == 'H' and self.heavy_quota_full():
+            names = ', '.join(e['name'] for e in self.saved if e.get('label') == 'H')
+            self.status(f'정면 H 수량 초과 · 미확인 처리 · 기존 H 기록 확인 필요 ({names})')
+            label = '?'
         return label, valid
 
     def inspect_front_sides(self, grasp):
@@ -710,10 +725,17 @@ class RealFeed(RealVertical):
         """When the deck is full, a batch may still use buffers and a supported second layer."""
         return any(self.spot(g, 'N', '?') or self.wrist_only_slot(g) for g in self.nominal_grasps())
 
+    def configure_series(self, board):
+        if self.COMPETITION_POLICY:
+            series_packing.start_series(board, len(self.saved))
+        else:
+            board.scan_pending = None
+
     def series_available(self, *, centered_60=False):
         # Compact floor sites can still accept H when N is restricted to upper layers.
         board = copy(self.pallet)
         board.centered_60 = centered_60
+        self.configure_series(board)
         labels = ('?', 'N') if self.front_yolo else ('?',)
         if centered_60 and self.front_yolo and series_packing.fragile_ready(board):
             labels += ('F',)
@@ -776,7 +798,9 @@ class RealFeed(RealVertical):
         # checked by deliver() once the source is no longer a world obstacle.
         if self.front_yolo:
             top = self.top_decision()
-            return (top,) if top else ('H', 'N', 'F')
+            if top:
+                return (top,)
+            return ('N', 'F') if self.heavy_quota_full() else ('H', 'N', 'F')
         return ('H', 'F') if self.detector else ()
 
     def finish_buffers(self, progress):
@@ -789,6 +813,7 @@ class RealFeed(RealVertical):
         self.require_scan()
         self.sync_supply(self.capture_at_rest())
         self.require_scan()
+        self.configure_series(self.pallet)
         return buffer_transfer.drain(self, LABEL_TARGETS['H'], progress, final=True)
 
     def wrist_only_slot(self, grasp):
@@ -914,9 +939,12 @@ class RealFeed(RealVertical):
             raise Failure('팔레트 또는 버퍼 적재 기록 오류 · 다각도 촬영 중단')
         progress = progress or (lambda text: None)
         if self.using_series_packing:
+            self.configure_series(self.pallet)
             heavy = series_packing.heavy_on_deck(self.pallet)
             if heavy < LABEL_TARGETS['H']:
                 rule = 'N 상층 또는 버퍼만 허용'
+            elif series_packing.prefer_normal_floor(self.pallet, LABEL_TARGETS['H']):
+                rule = '폭이 좁고 높은 N은 1층 우선 · 총 8열까지 우선 탐색'
             elif series_packing.normal_base_pending(self.pallet):
                 rule = '넓고 낮은 N 1개 1층 우선 · 나머지 상층 우선'
             else:
@@ -924,6 +952,10 @@ class RealFeed(RealVertical):
             fragile = 'F 적재 허용' if series_packing.fragile_ready(self.pallet) else 'F 버퍼 보관만 허용'
             progress(f"팔레트 1층 H {heavy}/{LABEL_TARGETS['H']} · N {series_packing.normal_on_pallet(self.pallet)}"
                      f"/{LABEL_TARGETS['N']} · {rule} · {fragile} · 상층 균등 적재")
+            if self.pallet.scan_pending:
+                progress('큰 F 받침 2곳 우선 확보 · C4와 누운 H3 배치 고려')
+                progress(f'다음 사선 촬영 대비 · {series_packing.SCAN_LAYER}층 이상 또는 '
+                         f'상단 Z {series_packing.SCAN_TOP*1000:.0f} mm 이상 배치 보류')
         self.check_drivers()
         self.check_layout()
         self.pause(.3)

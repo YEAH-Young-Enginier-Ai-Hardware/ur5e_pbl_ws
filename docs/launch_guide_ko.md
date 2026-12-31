@@ -33,6 +33,15 @@ ros2 launch pbl_task sim_feed.launch.py mode:=resume
 | `baseline` | 같은 저장본과 파지 전 운반 경로 검증을 사용한다. 기존 팔레트 물체를 옮기지 않고 버퍼 이송만 시도한다. |
 | `reach` | 16시 55분의 C2 운반 실패를 재구성한다. 팔레트 7개와 F 버퍼의 H3#1을 두고, C2를 (753, 68) mm에서 (382, 337) mm로 운반한다. H3 초기 버퍼 위치와 C2 높이는 당시 로그에 맞춘 근삿값이다. 이 한 건을 처리한 뒤 종료한다. |
 | `full` | 빈 팔레트에서 기록된 22개를 번호순으로 4·4·4·4·4·2개씩 공급한다. 각 묶음의 공급 좌표와 초기 각도는 가상으로 정한다. 실제 적재 순서는 현재 선택 로직이 결정하므로 저장본과 다를 수 있다. |
+| `scenario:=competition mode:=full` | 팔레트와 버퍼가 모두 빈 상태에서 H 5개, N 12개, F 5개를 공급한다. `seed`로 공급 순서를 바꾼다. [버퍼 이송 경로 개선 후 100개 시드 비교와 재현 방법](analysis/competition/camera_return/README.md)을 참고한다. |
+
+가상 적재와 실물 개선판은 300 × 200 mm 팔레트에서 중앙 정렬 60% 전체 적재를 실행할 때 C4와 누운 H3를 서로 다른 열에 올릴 수 있도록 받침을 배치한다. H 다섯 개가 1층에 놓이면 폭이 좁고 높은 N을 1층에 둘 자리를 먼저 찾는다. 그전에도 N은 상층에 놓을 수 있다. 다음 묶음 촬영을 위해 공급 중에는 5층 이상 또는 상단 Z 320 mm 이상의 후보를 보류한다. 22개 처리 후 버퍼 이송에서는 이 제한을 해제한다. 이후 노출된 물체를 다른 열로 옮기거나 버퍼에서 90° 돌려 다시 잡는 추가 탐색은 `competition` 가상 작업에서만 실행한다.
+
+빈 팔레트부터 시드 1의 공급 순서를 RViz에서 보려면 다음 명령을 사용한다.
+
+```bash
+ros2 launch pbl_task sim_feed.launch.py scenario:=competition mode:=full seed:=1 rviz:=true rate:=3
+```
 
 RViz에서 주황색은 중량물(H), 청록색은 일반(N), 분홍색은 취급주의(F)를 뜻한다. 물체는 MoveIt 충돌 형상으로 표시하므로 세운 육각기둥은 외접 원기둥으로 보인다. 표시 속도는 기본 8배다. `rate:=1`은 계획 시간에 맞춰 재생한다. 결과는 화면에 유지되며 RViz 창을 닫거나 Ctrl+C로 종료한다. 화면 없이 경로를 모두 계산하고 각 궤적의 끝 자세만 반영하려면 다음과 같이 실행한다.
 
@@ -138,7 +147,11 @@ ros2 launch pbl_task real_vertical.launch.py \
 ros2 run pbl_task real_feed --panel --speed standard --inspection yolo
 ```
 
-전체 적재와 상층 중앙 정렬 60%는 패널에서 선택한다. 패널을 쓰는 동안 별도 실물 작업 노드를 동시에 실행하지 않는다.
+위 명령은 기존판이다. [실물 개선판](real_feed.md#실물-패널-선택)을 사용하려면 위 명령 대신 아래 명령을 실행한다. 같은 실물 런치와 기록을 사용하므로 패널은 하나만 실행한다.
+
+```bash
+ros2 run pbl_task real_feed_competition --panel --speed standard --inspection yolo
+```
 
 ### 서비스가 보이지 않을 때
 

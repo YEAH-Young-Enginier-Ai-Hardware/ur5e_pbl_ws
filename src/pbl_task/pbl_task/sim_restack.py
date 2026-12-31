@@ -162,7 +162,7 @@ def _move(node, step, supply):
     node.status(f'재배치 완료 {step.name}')
 
 
-def _can_finish(node, entries, moves):
+def _can_finish(node, entries, moves, *, first_only=False):
     """Preview the remaining buffer sequence in a temporary MoveIt scene.
 
     Use the same collision IDs so objects are present at exactly one site.
@@ -232,6 +232,8 @@ def _can_finish(node, entries, moves):
             if site is None:
                 return False
             board.add(item.name, item.label, site, item.height, item.shape)
+            if first_only:
+                return not board.check()
             rv.RealVertical.apply_objects(node, [project(item.name, site)])
         return not board.check()
     finally:
@@ -293,3 +295,50 @@ def run(node, supply):
     node.go_to_scan()
     node.pause(.3)
     node.require_scan()
+
+
+def finish_competition(node, supply):
+    """Only replay verified changes in a full virtual cell with no incoming parts."""
+    from . import sim_turn
+    from .sim_feed import SimFeed
+
+    if (not isinstance(node, SimFeed) or node.enabled or not node.competition or node.staged
+            or node.attached() or Counter(e['label'] for e in node.saved) != sp.LABEL_TARGETS):
+        raise pd.Failure('competition recovery requires a complete, isolated virtual inventory')
+    while node.buffers.placed:
+        node.require_scan()
+        node.require_empty()
+        node.supply_scene()
+        entries = [e for e in node.saved if e.get('area')]
+        waiting = [buffer_transfer.reference(node, e)[1] for e in entries]
+        regions = {e['name']: buffer_transfer.source_region(node, e) for e in entries}
+        node.status(f'최종 재배치 검사 · 버퍼 {len(entries)}개')
+        for step in restack.exposed_moves(node.pallet, waiting):
+            if not _can_finish(node, node.saved, [step], first_only=True):
+                continue
+            try:
+                _move(node, step, supply)
+            except NoTransfer as error:
+                node.status(f'재배치 경로 보류 · {error}')
+                continue
+            break
+        else:
+            for step in restack.buffer_turns(node.pallet, node.buffers, regions):
+                try:
+                    plan = sim_turn.preview(node, step, supply)
+                except NoTransfer as error:
+                    node.status(f'버퍼 자세 변경 보류 · {error}')
+                    continue
+                sim_turn.play(node, step, plan)
+                break
+            else:
+                node.status('최종 재배치 · 검증된 추가 후보 없음')
+                return
+        node.go_to_scan()
+        node.pause(.3)
+        node.require_scan()
+        if node.pallet.check() or node.buffers.check() or node.attached():
+            raise pd.Failure('invalid state after competition recovery')
+        # A new cycle requires actual progress, even if a turn was feasible.
+        if not buffer_transfer.drain(node, sp.HEAVY_COUNT, node.status, final=True):
+            return

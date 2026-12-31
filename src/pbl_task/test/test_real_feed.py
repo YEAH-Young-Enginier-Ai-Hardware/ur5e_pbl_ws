@@ -11,10 +11,11 @@ from pbl_perception.catalog import CATALOG
 from pbl_task import real_feed as feed, pick_demo as pd
 from pbl_task.packing import Pallet
 from pbl_task.real_feed import RealFeed
+from pbl_task.real_feed_competition import CompetitionFeed
 
 
-def node():
-    n = RealFeed.__new__(RealFeed)
+def node(feed_type=RealFeed):
+    n = feed_type.__new__(feed_type)
     n.status = Mock()
     n.inspection_pose = 'front90'
     n.check_closed_grasp = Mock()
@@ -1034,8 +1035,8 @@ def test_top_view_keeps_a_sticker_whose_box_reaches_past_a_small_top():
                            occlusion=False)                  # the close top view
 
 
-def batch_node(*, buffers=None):
-    n = node()
+def batch_node(*, buffers=None, feed_type=RealFeed):
+    n = node(feed_type)
     layout = pd.CELL_LAYOUTS['vertical_x340']
     n.areas = dict(buffers or layout['buffers'])
     n.buffers = Pallet(*pd.buffer_bounds('vertical_x340', n.areas),
@@ -2174,10 +2175,10 @@ def test_alternate_buffer_target_is_rechecked_and_can_be_skipped():
     assert n.placement(n.item(g, 'H')).layer == 1
 
 
-def buffer_test_node(tmp_path, area='F', label=None):
+def buffer_test_node(tmp_path, area='F', label=None, *, feed_type=RealFeed):
     from dataclasses import asdict
     from pbl_task import series_packing as sp
-    n = batch_node()
+    n = batch_node(feed_type=feed_type)
     n.pallet.max_layers = sp.UNLIMITED
     n.series_active = True
     n.state_path, n.pending = str(tmp_path/'state.json'), tmp_path/'pending'
@@ -2196,8 +2197,8 @@ def buffer_test_node(tmp_path, area='F', label=None):
     return n
 
 
-def buffer_view_node(tmp_path):
-    n = real_cables(buffer_test_node(tmp_path, 'N'))
+def buffer_view_node(tmp_path, feed_type=CompetitionFeed):
+    n = real_cables(buffer_test_node(tmp_path, 'N', feed_type=feed_type))
     del n.move_for_close
     n.check_cables = n.vertical = True
     n.cable_travel = 180.
@@ -2210,6 +2211,164 @@ def buffer_view_node(tmp_path):
     return n
 
 
+def buffer_path(start, end):
+    # MoveIt is free to return joints in a different order.
+    return NS(joint_trajectory=NS(joint_names=pd.ARM_JOINTS[::-1],
+                                  points=[NS(positions=q[::-1]) for q in (start, end)]))
+
+
+def test_buffer_return_checks_future_world_without_applying_or_moving(tmp_path):
+    from pbl_task import buffer_transfer as bt, gripper
+    n = buffer_test_node(tmp_path, 'N', feed_type=CompetitionFeed)
+    n.buffer_source = n.saved[0]
+    g, _ = bt.reference(n, n.saved[0])
+    n.carry_speed, n.carry_height = .08, Mock(return_value=.22)
+    n.seed_towards, n.solve_ik, n.check_arm_path = Mock(), Mock(return_value=[1.]*6), Mock()
+    n.move, n.execute, n.apply_objects = Mock(), Mock(), Mock()
+    n.execute_straight = Mock()
+    q = [.1, .2, .3, .4, .5, .6]
+    n.plan_straight = Mock(side_effect=[buffer_path([0.]*6, [1.]*6), buffer_path([1.]*6, [2.]*6),
+                                        buffer_path([2.]*6, q)])
+    n.run_action = Mock(return_value=NS(error_code=NS(val=1), planned_trajectory=buffer_path(q, n.scan_joints)))
+    site = NS(x=.3, y=.4, base=.1, box=(.27, .38, .33, .42), closing='x')
+    n.transfer_plan(g, site, preview=(pd.tool_pose(.1, .5, .22, 0.), [0.]*6, (Mock(), .45)))
+    n.run_action.assert_called_once()
+    client, goal = n.run_action.call_args.args[:2]
+    assert client is n.move and goal.planning_options.plan_only
+    state = goal.request.start_state.joint_state
+    assert state.name == [*pd.ARM_JOINTS, gripper.JOINT]
+    assert list(state.position) == [*q, g.open_angle]
+    diff = goal.planning_options.planning_scene_diff
+    assert diff.is_diff and diff.robot_state.is_diff
+    removed, added = diff.world.collision_objects
+    assert removed.id == 'buffer_N_B1_1' and removed.operation == removed.REMOVE
+    assert added.id == 'pallet_B1_1' and added.operation == added.ADD
+    assert added.primitive_poses[0].position.z == pytest.approx(site.base + g.obj.height/2)
+    n.apply_objects.assert_not_called()
+    n.execute_straight.assert_not_called()
+    assert n.saved[0]['area'] == 'N'
+
+
+@pytest.mark.parametrize('fault', ['wrong_start', 'wrong_end', 'feedback', 'start_collision'])
+def test_buffer_joint_plan_rejects_mismatched_endpoints_and_propagates_faults(fault):
+    n = node()
+    n.move, n.run_action, n.check_arm_path = Mock(), Mock(), Mock()
+    q = [.1]*6
+    path = buffer_path([1.]*6 if fault == 'wrong_start' else q,
+                       [2.]*6 if fault == 'wrong_end' else n.scan_joints)
+    n.run_action.return_value = NS(error_code=NS(val=-10 if fault == 'start_collision' else 1),
+                                   planned_trajectory=path)
+    if fault == 'feedback':
+        n.run_action.side_effect = pd.Failure('feedback unavailable')
+    malformed = fault.startswith('wrong')
+    with pytest.raises(pd.Failure) as exc:
+        n.plan_buffer_joints(q, n.scan_joints, 0., 'test')
+    assert isinstance(exc.value, pd.PathRejected) == malformed
+    assert n.run_action.call_count == (pd.PLAN_ATTEMPTS if malformed else 1)
+
+
+@pytest.mark.parametrize('persistent', [False, True])
+def test_buffer_unknown_moveit_failure_requires_control_plan(persistent):
+    from moveit_msgs.msg import CollisionObject
+    n = node()
+    n.move, n.execute, n.check_arm_path = Mock(), Mock(), Mock()
+    start = [.1]*6
+    obstacle = CollisionObject(id='pallet_C2_5')
+    failed = NS(error_code=NS(val=pd.MoveItErrorCodes.FAILURE))
+    clear = NS(error_code=NS(val=pd.SUCCESS), planned_trajectory=buffer_path(start, n.scan_joints))
+    n.run_action = Mock(side_effect=[failed, failed if persistent else clear])
+    with pytest.raises(pd.Failure, match='99999') as exc:
+        n.plan_buffer_joints(start, n.scan_joints, 0., 'return', future=[obstacle])
+    assert isinstance(exc.value, pd.PathRejected) == (not persistent)
+    forecast, control = n.run_action.call_args_list
+    for call in (forecast, control):
+        assert call.args[0] is n.move and call.args[1].planning_options.plan_only
+    assert forecast.args[1].request == control.args[1].request
+    assert forecast.args[1].planning_options.planning_scene_diff.world.collision_objects == [obstacle]
+    assert not control.args[1].planning_options.planning_scene_diff.world.collision_objects
+
+
+def test_empty_buffer_return_limits_joint_excursion_only_after_rejection(tmp_path):
+    n = buffer_view_node(tmp_path)
+    del n.go_to_scan
+    n.require_empty, n.refill_off, n.check_arm_path = Mock(), Mock(), Mock()
+    start = [-.1, -1.2, .1, -1.8, -.1, -.5]
+    n.scan_joints = [-.2, -1., .2, -1.7, -.2, .5]
+    n.arm.return_value = start
+    n.buffer_empty_path = Mock(side_effect=pd.PathRejected('no valid direct path'))
+    checked = buffer_path(start, n.scan_joints)
+    n.run_action = Mock(return_value=NS(error_code=NS(val=1), planned_trajectory=checked))
+    n.execute_straight = Mock(side_effect=RuntimeError('execution failed'))
+    with patch('pbl_task.vertical_preview.tcp_pose'), pytest.raises(RuntimeError, match='execution failed'):
+        n.go_to_scan()
+    n.run_action.assert_called_once()
+    goal = n.run_action.call_args.args[1]
+    assert goal.planning_options.plan_only
+    limits = goal.request.path_constraints.joint_constraints
+    assert [limit.joint_name for limit in limits] == pd.ARM_JOINTS
+    for i, limit in enumerate(limits):
+        low, high = limit.position-limit.tolerance_below, limit.position+limit.tolerance_above
+        assert low <= min(start[i], n.scan_joints[i]) <= max(start[i], n.scan_joints[i]) <= high
+        if i == 2:
+            assert low >= 0.
+        if i == 4:
+            assert high <= 0.
+    n.execute_straight.assert_called_once_with(checked, 'return to scan pose')
+    assert n.require_empty.call_count == 2
+
+
+def test_buffer_blocked_approach_replans_yaw_before_moving_and_never_retries_execution(tmp_path):
+    from pbl_task import buffer_transfer as bt
+    n = buffer_test_node(tmp_path, 'N', feed_type=CompetitionFeed)
+    n.buffer_source = n.saved[0]
+    a, _ = bt.reference(n, n.saved[0])
+    a.above_joints = [.1]*6
+    b = pd.Grasp(a.obj, a.yaw + np.pi, 0., a.tcp_z, [.2]*6)
+    a.alternatives = (b,)
+    del n.pick
+    n.set_gripper, n.checked_open_angle, n.apply_objects = Mock(), Mock(return_value=0.), Mock()
+    n.plan_buffer_joints = Mock(side_effect=pd.PathRejected('no path'))
+    endpoint = [.201]*6
+    checked = buffer_path(n.arm(), endpoint)
+    n.check_arm_path, n.plan_pick_descent = Mock(), Mock()
+    n.plan_straight = Mock(side_effect=[pd.PathRejected('80%'), checked])
+    n.execute_straight = Mock(side_effect=RuntimeError('execution failed'))
+    prepare = Mock()
+    with pytest.raises(RuntimeError, match='execution failed'):
+        n.pick_with_fallback(a, prepare, buffer_id=n.saved[0]['scene_id'])
+    assert [c.args[0] for c in prepare.call_args_list] == [a, b]
+    n.execute_straight.assert_called_once_with(checked, 'above B1')
+    n.plan_pick_descent.assert_called_once_with(b, endpoint, 0., '하강 사전 검증')
+    n.apply_objects.assert_not_called()
+    assert not n.pending.exists()
+
+
+def test_buffer_single_rejected_grasp_defers_without_closing(tmp_path):
+    n = buffer_test_node(tmp_path, 'N', feed_type=CompetitionFeed)
+    load_test_pallet(n, 'H'*5)
+    n.check_closed_grasp.side_effect = pd.PathRejected('closed fingers blocked')
+    progress = Mock()
+    with patch('pbl_task.buffer_transfer.verify', side_effect=lambda n, e, g, **kw: g):
+        assert feed.buffer_transfer.drain(n, 5, progress, final=True) == 0
+    n.pick.assert_not_called()
+    n.go_to_scan.assert_called_once()
+    assert n.saved[0]['area'] == 'N'
+    assert any('버퍼 이송 보류' in c.args[0] for c in progress.call_args_list)
+
+
+def test_buffer_camera_joint_detour_requires_empty_return_before_approach(tmp_path):
+    from pbl_task import buffer_transfer as bt
+    n = buffer_view_node(tmp_path)
+    g, _ = bt.reference(n, n.saved[0])
+    n.straight = Mock(side_effect=pd.PathRejected('camera line blocked'))
+    n.plan_buffer_joints = Mock(side_effect=[pd.PathRejected('no return'), Mock()])
+    n.move_to = Mock()
+    n.move_for_close(g)
+    assert n.plan_buffer_joints.call_count == 2
+    assert all(c.args[1] == n.scan_joints for c in n.plan_buffer_joints.call_args_list)
+    n.move_to.assert_called_once_with(n.solve_ik.return_value, 'look at B1 from close')
+
+
 def test_buffer_view_replans_after_collision_and_vertical_branch_rejection(tmp_path):
     from pbl_task import buffer_transfer as bt
     from moveit_msgs.msg import RobotTrajectory
@@ -2220,11 +2379,24 @@ def test_buffer_view_replans_after_collision_and_vertical_branch_rejection(tmp_p
     bad.joint_trajectory.points = [pd.JointTrajectoryPoint(positions=[0.] * 6)]
     invalid = NS(error_code=NS(val=-2))
     n.run_action = Mock(side_effect=[invalid, NS(error_code=NS(val=1), planned_trajectory=bad), invalid])
-    n.straight = Mock(side_effect=[pd.PathRejected('80% feasible'), None])
-    n.move_for_close(g)
+    n.straight = Mock(side_effect=pd.PathRejected('80% feasible'))
+    n.plan_buffer_joints = Mock(return_value=Mock())
+    n.solve_ik.side_effect = [[0.]*6, None, None, None]
+    with pytest.raises(pd.BlockedBufferApproach):
+        n.move_for_close(g)
     assert len(n.run_action.call_args_list) == 3
     assert all(c.args[0] is n.move and c.args[1].planning_options.plan_only
                for c in n.run_action.call_args_list)
+
+
+def test_buffer_view_prefers_next_direct_angle_over_joint_detour(tmp_path):
+    from pbl_task import buffer_transfer as bt
+    n = buffer_view_node(tmp_path)
+    g, _ = bt.reference(n, n.saved[0])
+    n.run_action = Mock()
+    n.straight = Mock(side_effect=[pd.PathRejected('80% feasible'), None])
+    n.move_for_close(g)
+    n.run_action.assert_not_called()
     a, b = [c.args[0].position for c in n.solve_ik.call_args_list]
     p = g.obj.pose.position
     assert (b.x-p.x, b.y-p.y, b.z) == pytest.approx((p.y-a.y, a.x-p.x, p.z+.3))
@@ -2247,7 +2419,12 @@ def test_buffer_view_does_not_retry_faults(tmp_path, failure):
         n.tf.lookup_transform.side_effect = RuntimeError('TF failed')
     with pytest.raises((pd.Failure, RuntimeError), match='execution failed|feedback missing|no TF|MoveIt error -10'):
         bt.drain(n, 5, Mock(), final=True)
-    assert n.solve_ik.call_count <= 1
+    if failure == 'start_collision':
+        # All direct views were rejected before the first joint detour.
+        assert n.solve_ik.call_count == 4
+        n.run_action.assert_called_once()
+    else:
+        assert n.solve_ik.call_count <= 1
     n.pick.assert_not_called()
     assert not n.moving_cycle and n.buffer_source is n.buffer_target is None
 
@@ -2624,7 +2801,7 @@ def test_buffer_failure_never_picks_or_deletes_the_record(tmp_path, failure):
     (14, ('B1', 'B2'), False, 0, 0), (362, tuple(CATALOG), False, 0, 0),
     (41, tuple(CATALOG), False, 0, 0), (500, tuple(CATALOG), False, 0, 0),
     (4930, tuple(CATALOG), True, 1, 0),
-    (465, tuple(CATALOG), True, 0, 0), (12, tuple(CATALOG), False, 2, 0),
+    (465, tuple(CATALOG), True, 0, 0), (12, tuple(CATALOG), False, 7, 0),
     # Same orders in the smaller legacy buffers must stop without unloading F.
     (465, tuple(CATALOG), True, 4, 8), (12, tuple(CATALOG), False, 5, 9)])
 def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, codes, mixed, remaining, unprocessed):
@@ -2634,7 +2811,8 @@ def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, cod
     from pbl_perception import side_box, side_hex
     from pbl_task import ba_tip, buffer_transfer, gripper, real_vertical as rv, series_packing as sp
 
-    n = batch_node(buffers=pd.CELL_LAYOUTS['vertical_compact']['buffers'] if unprocessed else None)
+    n = batch_node(buffers=pd.CELL_LAYOUTS['vertical_compact']['buffers'] if unprocessed else None,
+                   feed_type=CompetitionFeed)
     n.state_path, n.pending = str(tmp_path/'state.json'), tmp_path/'pending'
     n.pallet_area = pd.CELL_LAYOUTS['vertical_x340']['pallet']
     n.pallet = Pallet(*n.pallet_area, top=.025, max_layers=sp.UNLIMITED, fingers=ba_tip,
@@ -2739,7 +2917,10 @@ def test_single_pallet_series_22_with_real_placement_records(tmp_path, seed, cod
             if p.placement.layer == 1:
                 assert heavy == 5
         elif p.label == 'F':
-            assert (heavy, normal) == (5, 12) or (len(n.saved) == 22 and p.name in repicked)
+            assert (heavy, normal) == (5, 12)
+    if seed == 12 and not unprocessed:
+        # Two N cannot be placed. All five F must still be in the buffers.
+        assert Counter(p.label for p in n.buffers.placed) == {'F': 5, 'N': 2}
     if unprocessed:
         assert not sp.fragile_ready(n.pallet)
         assert Counter(p.label for p in n.buffers.placed) == {'F': 2, 'N': remaining-2}
@@ -2973,3 +3154,76 @@ def test_preflight_keeps_all_failed_yaws_empty_and_does_not_retry_faults():
     with pytest.raises(pd.PathRejected, match='execution failure'):
         n.pick_with_fallback(a, Mock())
     n.pick.assert_called_once_with(a)
+
+
+def test_excess_heavy_rechecks_other_views_without_rewriting_records():
+    n = node(CompetitionFeed)
+    n.series_active, n.pallet.max_layers = True, feed.series_packing.UNLIMITED
+    n.front_yolo = NS(valid_inspection=True, associated_frames=10)
+    n.top_label = 'H'
+    n.saved = [dict(name=f'B4#{i}', label='H') for i in range(1, 5)]
+    assert not n.front_needed()
+    n.saved.append(dict(name='C2#5', label='H', area='N'))
+    assert n.front_needed()
+    assert n.delivery_labels(None) == ('N', 'F')
+    assert n.feed_label(None, 'H') == '?'
+    assert n.feed_label(None, '?') == '?'
+    g = NS(obj=obj('H1'))
+    n.read_front = Mock(return_value=('H', True))
+    n.inspect_front_sides = Mock(return_value='N')
+    assert n.feed_label(g.obj, n.look_at_held(g)) == 'N'
+    n.inspect_front_sides.assert_called_once_with(g)
+    assert all(e['label'] == 'H' for e in n.saved)
+    n.buffer_source = n.saved[-1]
+    assert n.delivery_labels(g) == ('H',)
+
+
+@pytest.mark.parametrize('feed_type', [RealFeed, CompetitionFeed])
+def test_only_standard_panel_tries_final_fragile_fallback_with_normal_waiting(tmp_path, feed_type):
+    from pbl_task import buffer_transfer as bt
+    n = buffer_test_node(tmp_path, 'N', feed_type=feed_type)
+    load_test_pallet(n, 'H'*5 + 'N'*11)
+    # Only the scheduling decision is under test. No buffer pickup is executed.
+    n.saved.extend(dict(name=f'B1#{i}', label='F', area='F',
+                        placement=n.saved[0]['placement']) for i in range(18, 23))
+    n.buffers = NS(check=lambda: False, placed=[NS(name=e['name']) for e in n.saved if e.get('area')])
+    with patch.object(bt, 'reference', side_effect=lambda _, e: (None, NS(label=e['label']))), patch.object(
+            bt.series_packing, 'next_buffer', return_value=None) as schedule:
+        assert bt.drain(n, 5, Mock(), final=True) == 0
+    assert schedule.call_args_list[0].kwargs == {'heavy': 5, 'normal': 12, 'final': True}
+    if feed_type is CompetitionFeed:
+        assert schedule.call_count == 1
+    else:
+        assert schedule.call_count == 3
+        assert all(it.label == 'F' for it in schedule.call_args.args[1])
+
+
+def test_standard_camera_still_tries_joint_path_at_first_angle(tmp_path):
+    from pbl_task import buffer_transfer as bt
+    n = buffer_view_node(tmp_path, RealFeed)
+    g, _ = bt.reference(n, n.saved[0])
+    n.straight = Mock(side_effect=pd.PathRejected('80% feasible'))
+    n.move_to, n.plan_buffer_joints = Mock(), Mock()
+    n.move_for_close(g)
+    n.move_to.assert_called_once_with(n.solve_ik.return_value, 'look at B1 from close')
+    n.plan_buffer_joints.assert_not_called()
+    assert n.solve_ik.call_count == 1
+
+
+@pytest.mark.parametrize('feed_type', [RealFeed, CompetitionFeed])
+def test_series_layout_and_heavy_limit_selected_by_execution_file(feed_type):
+    n = node(feed_type)
+    n.pallet.max_layers = feed.series_packing.UNLIMITED
+    n.series_active = n.pallet.centered_60 = True
+    n.saved = [dict(label='H') for _ in range(5)]
+    n.top_label = 'H'
+    n.configure_series(n.pallet)
+    if feed_type is CompetitionFeed:
+        assert n.pallet.scan_pending is True
+        assert n.top_decision() is None
+    else:
+        assert n.pallet.scan_pending is None
+        assert n.top_decision() == 'H'
+    n.saved.extend(dict(label='N') for _ in range(17))
+    n.configure_series(n.pallet)
+    assert n.pallet.scan_pending is (False if feed_type is CompetitionFeed else None)

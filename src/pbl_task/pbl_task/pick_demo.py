@@ -130,6 +130,7 @@ RISE_LIMIT = .30       # recovery rises straight up to at most this TCP height (
 MAX_ATTEMPTS = 2       # failed attempts before an object is left alone
 FINGER_COLLISION_REASON = 'the gripper would hit a neighbour in every direction'
 GRASP_IK_REASON = 'no IK solution above or at the object'
+GRASP_J6_PREFIX = '파지 접근 J6 최소 회전량 '
 # Half-widths in degrees about the cable reference, in ARM_JOINTS order.
 CABLE_RANGE = '150,115,140,200,105,150'
 PALLET = CELL_LAYOUTS['current']['pallet']
@@ -679,11 +680,7 @@ class PickDemo(Node):
                                f'({travel[joint]:.0f}° > {self.cable_travel:g}° in one move)')
         return travel
 
-    def move_to(self, joints, what, scaling=None, attempts=PLAN_ATTEMPTS, planning_time=10.):
-        if list(joints) == self.scan_joints:   # the scan pose is above the table
-            self.refill_off()
-            if self.vertical and np.allclose(self.arm(), joints, atol=.001, rtol=0.):
-                return
+    def joint_goal(self, joints, scaling=None, planning_time=10.):
         goal = MoveGroup.Goal()
         request = goal.request
         request.group_name = GROUP
@@ -694,6 +691,14 @@ class PickDemo(Node):
         request.goal_constraints = [Constraints(joint_constraints=[
             JointConstraint(joint_name=name, position=float(value), tolerance_above=.001,
                             tolerance_below=.001, weight=1.) for name, value in zip(ARM_JOINTS, joints)])]
+        return goal
+
+    def move_to(self, joints, what, scaling=None, attempts=PLAN_ATTEMPTS, planning_time=10.):
+        if list(joints) == self.scan_joints:   # the scan pose is above the table
+            self.refill_off()
+            if self.vertical and np.allclose(self.arm(), joints, atol=.001, rtol=0.):
+                return
+        goal = self.joint_goal(joints, scaling, planning_time)
         goal.planning_options.plan_only = self.check_cables
         # If the scene changes mid-motion and the path becomes invalid, MoveIt
         # replans from where the arm is instead of giving up.
@@ -1404,7 +1409,7 @@ class PickDemo(Node):
             ordered[0].alternatives = tuple(ordered[1:])
             return ordered[0], ''
         if rejected_j6:
-            reason = f'파지 접근 J6 최소 회전량 {min(rejected_j6):.1f}° > 한도 {self.cable_travel:g}°'
+            reason = f'{GRASP_J6_PREFIX}{min(rejected_j6):.1f}° > 한도 {self.cable_travel:g}°'
         # A rejected yaw must not mask a later failure to find a placement.
         return None, reason
 

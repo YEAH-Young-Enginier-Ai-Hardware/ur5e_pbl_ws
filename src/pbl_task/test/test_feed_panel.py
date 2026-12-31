@@ -386,11 +386,13 @@ def test_centered_60_buffer_only_never_starts_supply_after_22():
 
     def drain(progress):
         assert n.series_active and n.pallet.centered_60
+        n.pallet.scan_pending = False
         n.saved[-1].clear()
 
     n.finish_buffers.side_effect = drain
     run_actions(n, ['drain_center', 'quit'])
     assert not n.series_active and not n.pallet.centered_60
+    assert n.pallet.scan_pending is None
     n.feed_batch.assert_not_called()
     with pytest.raises(panel.Failure):
         run_actions(n, ['series_center'])
@@ -541,3 +543,46 @@ def test_side_hex_too_wide_is_reported_separately_from_pallet_capacity():
     assert all(word in message for word in ('누운 육각기둥', '개구 부족', '90.0 mm', '89.0 mm'))
     assert '세운 자세의 파지 폭 79.7 mm' in message and '재촬영' in message
     assert '빈자리' not in message
+
+
+def test_competition_panel_selects_live_worker_without_auto_load():
+    from pbl_task import real_feed_competition as improved
+    with patch('sys.argv', ['real_feed_competition', '--panel']), patch.object(panel, 'main') as show:
+        improved.main()
+        show.assert_called_once_with(speed='standard', inspection='yolo', connect=True,
+                                     feed_type=improved.CompetitionFeed)
+    with patch.object(panel.real_vertical, 'main') as run:
+        panel.worker('standard', 'yolo', Queue(), Queue(), feed_type=improved.CompetitionFeed)
+        kind, args = run.call_args.args
+        assert issubclass(kind, improved.CompetitionFeed)
+        assert kind.COMPETITION_POLICY and kind.SERIES_PANEL
+        assert 'cell_layout:=vertical_x340' in args
+        assert not any('pallet_state:=' in arg for arg in args)
+    with patch('sys.argv', ['real_feed_competition']), patch.object(panel, 'main') as show:
+        improved.main()
+        assert not show.call_args.kwargs['connect']
+
+
+def test_competition_series_default_includes_next_round_and_buffer_retry():
+    n = series_node()
+    n.COMPETITION_POLICY = True
+    n.saved = [{} for _ in range(16)]
+    n.deck_available.return_value = n.batch_available.return_value = False
+    n.series_available.side_effect = lambda centered_60=False: centered_60
+
+    def load(count, progress):
+        assert n.series_active and n.pallet.centered_60
+        n.saved.extend([dict(area='N') for _ in range(count)])
+        return count
+
+    def drain(progress):
+        assert n.series_active and n.pallet.centered_60
+        for entry in n.saved:
+            entry.clear()
+
+    n.feed_batch.side_effect = load
+    n.finish_buffers.side_effect = drain
+    run_actions(n, ['series_start', 'series_next', 'drain', 'quit'])
+    assert [c.args[0] for c in n.feed_batch.call_args_list] == [4, 2]
+    n.finish_buffers.assert_called_once()
+    assert not n.series_active and not n.pallet.centered_60

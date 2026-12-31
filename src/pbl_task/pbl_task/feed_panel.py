@@ -317,11 +317,13 @@ def packing_command(node, report, *, series, centered):
         yield
     finally:
         node.pallet.centered_60 = False
+        node.pallet.scan_pending = None
         node.series_active = False
 
 
 def operate(node, commands, report):
     """Wait with an empty gripper. Only the upright view allows loading."""
+    competition = getattr(node, 'COMPETITION_POLICY', False) is True
     series_start = None
     retry = False
     while rclpy.ok():
@@ -333,8 +335,8 @@ def operate(node, commands, report):
         buffered = sum(e.get('area') in ('F', 'N') for e in node.saved)
         can_load = upright and remaining and node.deck_available()
         can_batch = can_load or (upright and remaining and node.batch_available())
-        can_series = can_batch or (upright and remaining and node.series_available())
-        can_center = can_series or (upright and remaining and node.series_available(centered_60=True))
+        can_series = can_batch or (upright and remaining and node.series_available(centered_60=competition))
+        can_center = can_series or (not competition and upright and remaining and node.series_available(centered_60=True))
         pending = upright and buffered and not can_center
         if series_start is not None and not remaining:
             report('log', '공급 종료 · ' + load_totals(node.saved))
@@ -399,7 +401,7 @@ def operate(node, commands, report):
             if not pending:
                 raise Failure('버퍼 이송 대기 상태를 확인하세요.')
             previous = len(node.saved)
-            with packing_command(node, report, series=True, centered=action == 'drain_center'):
+            with packing_command(node, report, series=True, centered=competition or action == 'drain_center'):
                 node.finish_buffers(lambda text: report('log', text))
             if len(node.saved) != previous:
                 raise Failure('버퍼 이송 수량 불일치')
@@ -462,7 +464,7 @@ def operate(node, commands, report):
                 node.destroy_client(client)
             continue
         if action in ('multi_batch', 'series_start', 'series_next', 'series_center'):
-            centered = action == 'series_center'
+            centered = action == 'series_center' or (competition and action != 'multi_batch')
             available = can_center if centered else can_series
             if not (can_batch if action == 'multi_batch' else available):
                 raise Failure('수직 스캔 자세와 팔레트·버퍼 빈자리를 확인하세요.')
@@ -509,13 +511,13 @@ def operate(node, commands, report):
     return False
 
 
-def worker(speed, inspection, commands, events, poses=None, virtual_dir=None):
+def worker(speed, inspection, commands, events, poses=None, virtual_dir=None, feed_type=RealFeed):
     from .cell_view import body_shape, route_points
 
     def report(kind, text):
         events.put((kind, text))
 
-    class PanelFeed(RealFeed):
+    class PanelFeed(feed_type):
         SERIES_PANEL = True
         next_pose = 0.
 
@@ -631,6 +633,8 @@ def worker(speed, inspection, commands, events, poses=None, virtual_dir=None):
 
         def run_feed(self):
             self.report_board(self.saved)
+            if self.COMPETITION_POLICY:
+                report('log', '실물 개선판 · 전체 적재 및 버퍼 이송은 중앙 정렬 60% · 자동 재배치·세우기 미사용')
             report('log', '라벨 검사 · ' + ('YOLO H/F/N · 윗면 우선' if self.front_yolo else '사진만 · 촬영 후 작업대 반환'))
             return operate(self, commands, report)
 
@@ -740,7 +744,8 @@ class Panel:
     center_only = False
     pending = False
 
-    def __init__(self, root, *, preview=Path('data/analysis/front_preview.json'), virtual_dir=None):
+    def __init__(self, root, *, preview=Path('data/analysis/front_preview.json'), virtual_dir=None,
+                 feed_type=RealFeed):
         import tkinter as tk
         from tkinter import ttk
         from tkinter.scrolledtext import ScrolledText
@@ -752,6 +757,7 @@ class Panel:
 
         self.root = root
         self.virtual_dir = virtual_dir
+        self.feed_type = feed_type
         self.viewer = Viewer(root, SimpleNamespace(snapshot=None, preview=preview), operator=True)
         self.camera = YoloView(self.viewer)
         self.pallet = PalletView(self.viewer, self.camera)
@@ -795,7 +801,8 @@ class Panel:
             return ttk.Button(parent, text=title, command=cmd, style=style+'.TButton', width=1)
 
         line = row(0)
-        label(line, '가상 셀 작업' if virtual_dir else '실물 작업', 16, bold=True).pack(side='left')
+        heading = '가상 셀 작업' if virtual_dir else ('실물 개선판' if feed_type.COMPETITION_POLICY else '실물 작업')
+        label(line, heading, 16, bold=True).pack(side='left')
         self.connect = control(line, '로봇 연결', self.start)
         self.connect.pack(side='right', ipadx=38)
         self.indicator = label(frame, '', 10, CYAN, True, textvariable=self.state, wraplength=309)
@@ -856,7 +863,10 @@ class Panel:
         self.series.pack(side='left', fill='x', expand=True, ipadx=8)
         self.centered = control(row(3), '', lambda: self.submit(
             'drain_center' if self.pending else 'series_center'), 'Move')
-        self.centered.pack(fill='x')
+        if feed_type.COMPETITION_POLICY:
+            label(row(3), '전체 적재 · 버퍼 이송  |  중앙 정렬 60%', 10, CYAN, True).pack(anchor='w')
+        else:
+            self.centered.pack(fill='x')
         line = row(10)
         label(line, '작업 기록', 11, INK, True).pack(side='left', pady=(0, 4))
         self.pallet_reset = control(line, '팔레트 초기화', self.confirm_pallet_reset, 'Reset')
@@ -924,7 +934,7 @@ class Panel:
         self.state.set('로봇과 팔레트 상태 확인 중')
         self.poses.clear()
         self.thread = Thread(target=worker, args=(self.speed.get(), self.inspection.get(), self.commands,
-                                                  self.events, self.poses, self.virtual_dir))
+                                                  self.events, self.poses, self.virtual_dir, self.feed_type))
         self.update_buttons()
         self.thread.start()
 
@@ -1062,10 +1072,12 @@ class Panel:
 
 
 def main(*, speed='standard', inspection='yolo', connect=False, preview=Path('data/analysis/front_preview.json'),
-         virtual_dir=None):
+         virtual_dir=None, feed_type=RealFeed):
     import tkinter as tk
     root = tk.Tk()
-    panel = Panel(root, preview=preview, virtual_dir=virtual_dir)
+    panel = Panel(root, preview=preview, virtual_dir=virtual_dir, feed_type=feed_type)
+    if feed_type.COMPETITION_POLICY:
+        root.title('UR5e   |   실물 개선판   |   전체 적재 중앙 정렬 60%')
     if virtual_dir:
         root.title('가상 셀 (MuJoCo)   |   실물 아님   |   3D 인식과 적재')
     panel.speed.set(speed)

@@ -90,6 +90,7 @@ def placed_scene_id(name):
 
 
 class RealPick(PickDemo):
+    COMPETITION_POLICY = False
     FINGERS = ba_tip
     DEFAULT_CABLE_RANGE = CABLE_RANGE
     NODE_NAME = 'pbl_real_pick'
@@ -201,6 +202,7 @@ class RealPick(PickDemo):
         axis = np.array([2 * (q.x * q.z + q.y * q.w), 2 * (q.y * q.z - q.x * q.w), 1 - 2 * (q.x * q.x + q.y * q.y)])
         buffer = getattr(self, 'buffer_source', None)
         what = f'look at {obj.code} from close'
+        detours = []
         # The camera sits beside the TCP: try the closing yaw first, then quarter turns.
         for k in range(4):
             if buffer is not None:
@@ -227,12 +229,27 @@ class RealPick(PickDemo):
                 if buffer is not None and not isinstance(error, pd.PathRejected):
                     raise
                 self.get_logger().info(f'{error}; planning instead')
+            if buffer is not None and self.COMPETITION_POLICY:
+                detours.append((k, joints))
+                continue
             try:
                 self.move_to(joints, what)
                 return
             except pd.PathRejected as error:
                 if buffer is None:
                     raise
+                self.status(f"{buffer['name']} · {90*k}° 촬영 경로 불가 · {error}")
+        # Prefer a direct view from another angle to a joint detour.
+        # A rejected repick still needs an empty return from the camera pose.
+        for k, joints in detours:
+            self.require_scan()
+            try:
+                self.plan_buffer_joints(joints, self.scan_joints, gripper.angle_for_gap(self.opening),
+                                        'preview empty buffer return')
+                self.status(f"{buffer['name']} · {90*k}° 촬영 후 빈손 복귀 사전 검증 통과")
+                self.move_to(joints, what)
+                return
+            except pd.PathRejected as error:
                 self.status(f"{buffer['name']} · {90*k}° 촬영 경로 불가 · {error}")
         if buffer is not None:
             raise pd.BlockedBufferApproach('근접 촬영 4방향 모두 접근 불가')

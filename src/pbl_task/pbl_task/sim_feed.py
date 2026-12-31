@@ -1,5 +1,6 @@
 """Driver-free real_feed replay. Only MoveIt plans are requested over ROS."""
 import argparse
+from collections import Counter
 from contextlib import nullcontext
 from copy import deepcopy
 import json
@@ -13,13 +14,33 @@ from types import SimpleNamespace
 
 from ament_index_python.packages import get_package_share_directory
 import rclpy
+from rclpy.time import Time
 from sensor_msgs.msg import JointState
 from visualization_msgs.msg import Marker, MarkerArray
 from pbl_interfaces.msg import DetectedObject
-from pbl_perception import side_box
+from pbl_perception import side_box, side_hex
+from pbl_perception.catalog import CATALOG
+from pbl_perception.close_top import HEX_SECTIONS
 
 from . import buffer_transfer, gripper, pick_demo as pd, restack, series_packing, vertical_packing, wrist_scan
-from .real_feed import LABEL_TARGETS, RealFeed, task_args
+from .real_feed import LABEL_TARGETS, task_args
+from .real_feed_competition import CompetitionFeed
+from .real_pick import WRIST_CAMERA
+
+
+def competition_order(entries, seed):
+    """Fixed synthetic labels on the Dec 28 shapes. Only the supply order varies."""
+    labels = {'H': {'C3#1', 'B4#2', 'C3#4', 'C2#10', 'B4#13'},
+              'F': {'H3#3', 'B1#8', 'B2#12', 'H1#14', 'C4#17'}}
+    order = []
+    for e in sorted(entries, key=lambda e: int(e['name'].split('#')[1])):
+        label = next((k for k, names in labels.items() if e['name'] in names), 'N')
+        order.append(dict(name=e['name'], label=label, stl_pose=e['stl_pose'], label_view=e['label_view']))
+    if (len({e['name'] for e in order}) != len(order)
+            or Counter(e['label'] for e in order) != LABEL_TARGETS):
+        raise ValueError('invalid competition inventory')
+    random.Random(seed).shuffle(order)
+    return order
 
 
 def supply(entry, x, y):
@@ -30,13 +51,17 @@ def supply(entry, x, y):
     if obj.shape in side_box.SHAPES:
         obj.accepted, obj.reason = False, side_box.CONFIRMED
         obj.length, obj.width, obj.height = side_box.dimensions(obj.code, obj.shape)
+    elif obj.shape == side_box.HEX_SIDE:
+        obj.accepted, obj.reason = False, side_hex.CONFIRMED
+        obj.length, obj.width = CATALOG[obj.code].height, CATALOG[obj.code].length
     obj.pose.position.x, obj.pose.position.y, obj.pose.position.z = x, y, pd.TABLE_Z + part.height
     obj.pose.orientation.w = 1.
     return obj
 
 
-class SimFeed(RealFeed):
+class SimFeed(CompetitionFeed):
     SERIES_PANEL = True
+    competition = False
     NODE_NAME = 'pbl_sim_feed'
 
     def __init__(self, rate):
@@ -44,6 +69,7 @@ class SimFeed(RealFeed):
         if self.enabled:
             raise RuntimeError('execution must stay disabled')
         self.rate = rate
+        self.planned_seconds = 0.
         self.series_active = True
         self.front_yolo = SimpleNamespace(cameras={})
         self.detection_report = '3D cad_wrist'
@@ -69,6 +95,8 @@ class SimFeed(RealFeed):
                 self.bodies[body.id] = body
 
     def draw_labels(self):
+        if not self.labels.get_subscription_count():
+            return
         # Show the top of each stack, plus every waiting supply and buffer part.
         entries = getattr(self, 'saved', ())
         covered = {name for e in entries for name in e['placement']['on']}
@@ -138,6 +166,8 @@ class SimFeed(RealFeed):
         self.status(what)
         indices = [trajectory.joint_names.index(j) for j in pd.ARM_JOINTS]
         start = time.monotonic()
+        duration = trajectory.points[-1].time_from_start
+        self.planned_seconds += duration.sec + duration.nanosec * 1e-9
         for point in trajectory.points if self.rate else trajectory.points[-1:]:
             if self.rate:
                 stamp = point.time_from_start
@@ -146,7 +176,7 @@ class SimFeed(RealFeed):
                     rclpy.spin_once(self, timeout_sec=max(0., target-time.monotonic()))
             self.q = [point.positions[i] for i in indices]
             self.publish()
-        super().pause(.09)
+        super().pause(.09 if self.rate else .03)
         # Accelerated playback may leave /joint_states callbacks queued.
         # Acknowledge the actual trajectory endpoint, never snap to the goal.
         self.wait_for_endpoint(what)
@@ -178,7 +208,7 @@ class SimFeed(RealFeed):
     def set_gripper(self, angle, what):
         self.angle = gripper.angle_for_gap(self.virtual_gap) if what == 'grasp' else float(angle)
         self.publish()
-        super().pause(.09)
+        super().pause(.09 if self.rate else .03)
 
     def settled_opening(self, timeout=2.):
         return self.opening
@@ -203,6 +233,10 @@ class SimFeed(RealFeed):
         self.close_entries = [dict(close=dict(method='top_iou', targeted=True, aligned=True,
                                               top_iou={target.code: 1.}, buffer_dz=0.,
                                               shift_mm=0., turn_deg=0., scan_iou=1.))]
+        if side_box.transverse_hex(target.code, target.shape):
+            # Perfect, centred virtual contour. Keep the actual width and opening checks.
+            self.close_entries[0]['close']['h3_width'] = dict(
+                sections=[target.width] * HEX_SECTIONS, offset=0.)
         self.detected_frame = SimpleNamespace(objects=[deepcopy(target)])
         return self.detected_frame.objects
 
@@ -232,22 +266,49 @@ class SimFeed(RealFeed):
             self.top_label = entry['label']
         return seen
 
+    def heavy_quota_full(self):
+        # Historical replay preserves the original, possibly excessive H votes.
+        return self.competition and super().heavy_quota_full()
+
     def look_at_held(self, grasp):
         return self.staged[self.key(grasp.obj)][1]['label']
 
     def deliver(self, grasp, label=None, *, from_buffer=None):
+        if self.competition and label and not from_buffer:
+            entry = self.staged[self.key(grasp.obj)][1]
+            if (entry['label'], entry['name'].split('#')[0]) != (label, grasp.obj.code):
+                raise pd.Failure('가상 물체 라벨 또는 형상 불일치')
         super().deliver(grasp, label, from_buffer=from_buffer)
+        if self.competition and label:
+            last = self.saved[-1]
+            if not from_buffer:
+                self.processed.append(dict(entry, name=last['name']))
+            if not last.get('area'):
+                floor = last['placement']['layer'] == 1
+                if ((label == 'H' and not floor) or
+                        (label == 'N' and floor and series_packing.heavy_on_deck(self.pallet) != LABEL_TARGETS['H']) or
+                        (label == 'F' and not series_packing.fragile_ready(self.pallet))):
+                    raise pd.Failure('대회 적재 순서 위반')
         self.active = None
         if label and not from_buffer:
             del self.staged[self.key(grasp.obj)]
 
     def replay(self, mode, records, scenario='dec19'):
+        self.competition = scenario == 'competition'
+        self.processed = []
         for service in (self.scene, self.ik, self.cartesian, self.validity):
             if not service.wait_for_service(timeout_sec=20.):
                 raise pd.Failure(f'MoveIt unavailable: {service.srv_name}')
         if not self.move.wait_for_server(timeout_sec=15.):
             raise pd.Failure('no MoveGroup')
         super().pause(.8)
+        # MoveGroup can announce its services before the first static TF arrives.
+        deadline = time.monotonic() + 5.
+        while not (self.tf.can_transform('ag95_ag95_base_link', pd.TCP, Time())
+                   and self.tf.can_transform(pd.TCP, WRIST_CAMERA, Time())):
+            if time.monotonic() >= deadline:
+                raise pd.Failure('virtual gripper or wrist camera TF unavailable after 5 s')
+            rclpy.spin_once(self, timeout_sec=.05)
         self.check_layout()
         # Fixed boxes from real_scene are single, axis-aligned world primitives.
         request = pd.GetPlanningScene.Request()
@@ -301,6 +362,12 @@ class SimFeed(RealFeed):
                     break
         if mode in ('resume', 'baseline'):
             self.validate_snapshot(records)
+        if self.competition:
+            if not self.staged and len(self.saved) == series_packing.SERIES_COUNT and self.buffers.placed:
+                from . import sim_restack
+                sim_restack.finish_competition(self, supply)
+            self.validate_snapshot(self.processed)
+            self.status(f'계획 궤적 합계 {self.planned_seconds:.2f} s')
         remaining = [e['name'] for e in self.saved if e.get('area')]
         self.status(f'결과 · 공급 {len(self.saved)}/22 · 팔레트 {len(self.pallet.placed)} · 버퍼 {remaining}')
 
@@ -379,7 +446,7 @@ def main():
     if not domain or domain == '0' or os.getenv('ROS_DOMAIN_ID') != domain or os.getenv('ROS_LOCALHOST_ONLY') != '1':
         raise RuntimeError('use sim_feed.launch.py in an isolated domain')
     parser = argparse.ArgumentParser()
-    parser.add_argument('--scenario', choices=['dec19', 'dec28'], default='dec19')
+    parser.add_argument('--scenario', choices=['dec19', 'dec28', 'competition'], default='dec19')
     parser.add_argument('--mode', choices=['resume', 'baseline', 'full', 'reach'], required=True)
     parser.add_argument('--labels', choices=['auto', 'recorded', 'corrected'], default='auto')
     parser.add_argument('--rate', type=float, required=True)
@@ -390,9 +457,14 @@ def main():
     args, _ = parser.parse_known_args()
     if not math.isfinite(args.rate) or args.rate < 0.:
         parser.error('rate must be finite and nonnegative')
-    source = Path(get_package_share_directory('pbl_task')) / 'scenarios' / f'{args.scenario}.json'
+    competition = args.scenario == 'competition'
+    if competition and (args.mode != 'full' or args.labels != 'auto'):
+        parser.error('competition requires mode:=full labels:=auto')
+    source = Path(get_package_share_directory('pbl_task')) / 'scenarios' / (
+        'dec28.json' if competition else f'{args.scenario}.json')
     try:
-        snapshot = replay_snapshot(source, args.mode, args.labels)
+        snapshot = (json.loads(source.read_text()) if competition else
+                    replay_snapshot(source, args.mode, args.labels))
         if args.column_mm or args.buffer_mm:
             if args.scenario != 'dec28':
                 parser.error('virtual XY offsets require scenario:=dec28')
@@ -401,6 +473,10 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     records = sorted(snapshot['placed'], key=lambda e: int(e['name'].split('#')[1]))
+    if competition:
+        records = competition_order(records, args.seed)
+        print(f'[SIM] competition seed={args.seed} ' + ' '.join(
+            e['name'] + ':' + e['label'] for e in records), flush=True)
     if args.mode == 'full':
         snapshot['placed'] = []
     elif args.mode == 'reach':

@@ -1,0 +1,16 @@
+policy,trial,result,pallet,buffer,deferred,joint_return_previews,bounded_retries,remaining,stop_reason
+bounded,1,stopped,13,9,2,0,1,B1#20 B2#11 B2#12 B3#19 C1#16 C1#3 C4#5 H1#8 H3#4,return to scan pose: MoveIt error -2
+bounded,2,complete,22,0,6,0,0,,
+bounded,3,stopped,16,6,5,0,1,B1#20 B2#12 B3#19 C4#5 H1#8 H3#4,return to scan pose: MoveIt error -2
+bounded,4,stopped,16,6,6,0,1,B1#20 B2#12 B3#19 C4#5 H1#8 H3#4,return to scan pose: MoveIt error -2
+bounded,5,complete,22,0,6,0,0,,
+empty_return,1,complete,22,0,6,2,0,,
+empty_return,2,stopped,11,11,0,1,1,B1#20 B2#11 B2#12 B3#19 C1#16 C1#3 C4#5 H1#15 H1#6 H1#8 H3#4,return to scan pose: MoveIt error -2
+empty_return,3,complete,22,0,6,4,0,,
+empty_return,4,stopped,15,7,4,6,1,B1#20 B2#11 B2#12 B3#19 C4#5 H1#8 H3#4,return to scan pose: MoveIt error -2
+empty_return,5,complete,22,0,6,5,0,,
+direct_first,1,complete,22,0,6,0,0,,
+direct_first,2,complete,22,0,6,0,0,,
+direct_first,3,complete,22,0,6,0,0,,
+direct_first,4,complete,22,0,6,0,0,,
+direct_first,5,complete,22,0,6,0,0,,

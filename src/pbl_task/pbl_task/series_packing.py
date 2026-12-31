@@ -15,6 +15,8 @@ LABEL_TARGETS = {'H': HEAVY_COUNT, 'F': 5, 'N': NORMAL_COUNT}
 SERIES_COUNT = sum(LABEL_TARGETS.values())
 MARGIN = .005
 GAP = .007
+SCAN_LAYER = 5
+SCAN_TOP = .320
 MIN_CARRY = .82
 TALL_CARRY = .85
 LOW_SUPPORT = .80
@@ -114,6 +116,8 @@ def placement_support(board, item, spot):
 
 def _fits(board, item, spot, *, fallback=False):
     """Same tests for edge-aligned, centred and fallback grid positions."""
+    if getattr(board, 'scan_pending', False) and needs_scan_guard(spot.layer, spot.base + item.height):
+        return False
     if board.max_layers and spot.layer > board.max_layers:
         return False
     if spot.layer > 1 and (item.label not in ('N', 'F') or not centred(board, spot)):
@@ -198,6 +202,66 @@ def _reserve_top(board, item, support):
     return item.area < MIN_AREA_USE * (x1-x0) * (y1-y0)
 
 
+def needs_scan_guard(layer, top):
+    return layer >= SCAN_LAYER or top >= SCAN_TOP - 1e-9
+
+
+def start_series(board, supplied):
+    """Only the centred series on the competition deck uses the two-row layout."""
+    board.scan_pending = None
+    if (board.centered_60 and math.isclose(board.x_max - board.x_min, .300)
+            and math.isclose(board.y_max - board.y_min, .200)):
+        board.scan_pending = supplied < SERIES_COUNT
+
+
+# Centre offsets for the 300 x 200 mm series pallet. A C4 needs 45 mm
+# to either edge. A lying H3 needs 50 mm along its longitudinal axis.
+C4_X = .045
+H3_X = .198
+REAR_MIDDLE_X = .1215
+REAR_INSET = .045
+LARGE_CAP_SPAN = .070
+
+
+def _cap_column(board, site):
+    """Identify the two intended columns by position, independent of part IDs."""
+    if abs(site.y - (board.y_max - REAR_INSET)) < 1e-6:
+        for offset in (C4_X, H3_X):
+            if abs(site.x - board.x_min - offset) < 1e-6:
+                return offset
+    return None
+
+
+def _inset_sites(board, item):
+    """Separate large caps by 153 mm and keep the smaller sites accessible."""
+    mid = (board.x_min + board.x_max)/2
+    rear = board.y_max - REAR_INSET
+    front = board.y_min + max(.036, item.along_closing/2 + MARGIN)
+    caps = [(board.x_min + offset, rear) for offset in (C4_X, H3_X)]
+    middle = [(board.x_min + REAR_MIDDLE_X, board.y_max - .0405)]
+    ends = [(board.x_min + .041, front), (board.x_max - .041, front)]
+    if item.label == 'H':
+        if item.height > .095:
+            targets = caps + middle + ends
+        elif item.along_closing < .066:
+            targets = middle + ends + caps
+        else:
+            targets = ends + middle + caps
+    else:
+        # A 70 mm cap needs at least 40 mm from the front edge.
+        inner = [(mid + dx, board.y_min + .0405) for dx in (-.036, .036)]
+        corner = [(board.x_max - .030, board.y_max - .035)]
+        targets = (inner + corner if item.along_closing < .048 else corner + inner) + ends + caps + middle
+    for i, (x, y) in enumerate(targets):
+        for axis in 'yx':
+            hx, hy = item.along_closing/2, item.along_other/2
+            if axis == 'y':
+                hx, hy = hy, hx
+            if (min(x-board.x_min, board.x_max-x) >= hx+MARGIN-1e-9 and
+                    min(y-board.y_min, board.y_max-y) >= hy+MARGIN-1e-9):
+                yield (0, i, axis != 'y'), axis, hx, hy, x, y, board.top, 1, []
+
+
 def update_cap(board, entries):
     """Use the recorded envelope for ranking only, never as a grasp observation."""
     board.buffered_cap = None
@@ -240,11 +304,14 @@ def _sites(board, item, upper):
     # Try the two outside rows. Anchor the next part to the exact edge of
     # its neighbour, without rounding each part up to the next 5 mm cell.
     cap = getattr(board, 'buffered_cap', None)
-    if cap and not upper and board.max_layers == 1 and _base_candidate(item):
+    planning = getattr(board, 'scan_pending', None) is not None
+    if planning and not upper and (item.label == 'H' or (item.label == 'N' and board.max_layers == 1)):
+        yield from _inset_sites(board, item)
+    elif cap and not upper and board.max_layers == 1 and _base_candidate(item):
         yield from _cap_base_sites(board, item, cap)
     covered = {name for p in board.placed for name in p.placement.on}
     reserved = set()
-    if (cap and cap.name != item.name and item.label in ('N', 'F')
+    if (not planning and cap and cap.name != item.name and item.label in ('N', 'F')
             and board.centered_60 and board.max_layers != 1):
         # Protect usable supports at any layer. A broad top near the edge
         # may still be unusable for the waiting cap in both orientations.
@@ -261,7 +328,7 @@ def _sites(board, item, upper):
         if x0 > x1 or y0 > y1:
             continue
         if not upper:
-            if cap and board.max_layers == 1 and item.label == 'N' and not _base_candidate(item):
+            if not planning and cap and board.max_layers == 1 and item.label == 'N' and not _base_candidate(item):
                 # Search the near row between bases before using the wider far row.
                 mid = (board.x_min + board.x_max)/2
                 for i in range(1 + int((x1-x0)/board.CELL)):
@@ -298,7 +365,25 @@ def _sites(board, item, upper):
                    mismatch + 2*math.hypot(q.x-x, q.y-y), -y, -x)
             # Also keep the existing broad normal base preference for
             # intermediate supports that can raise a future cap.
-            if part.name in reserved or (
+            if planning and item.label == 'N':
+                # A cylinder needs a broad face. The lying prism rests on
+                # a narrower flat, so a 55 mm wide rectangular top can work.
+                column = _cap_column(board, q)
+                broad = 2*min(hx, hy) >= BASE_MIN_SPAN - 1e-9
+                wide = min(hx, hy) >= .030 - 1e-9
+                mismatch_row = min(dx, dy) >= BASE_MIN_SPAN - 1e-9 and bool(column) != broad
+                # Keep the front ends accessible for small, tall F parts.
+                slender = board.narrow_tower and item.height > board.narrow_tower * min(2*hx, 2*hy)
+                middle = abs(q.x - board.x_min - REAR_MIDDLE_X) < board.CELL
+                key = (int(bool(column) and not broad), bool(slender and not middle), (column == C4_X) != wide,
+                       mismatch_row, round(base + item.height, 6), mismatch, y, x)
+            elif planning and item.label == 'F':
+                column = _cap_column(board, q)
+                large = 2*min(hx, hy) >= LARGE_CAP_SPAN
+                target = C4_X if item.shape == 'cylinder' else H3_X
+                key = (int(not large and bool(column)),
+                       abs(q.x-board.x_min-target) if large else not board.is_narrow(part.name), *key[1:])
+            elif part.name in reserved or (
                     cap and cap.name != item.name and part.label == 'N' and q.layer == 1
                     and _broad_base(part.name, part.shape, min(dx, dy), part.height)):
                 # Keep it eligible when no alternative fits.
@@ -352,16 +437,25 @@ def choose(board, item, skip=(), *, upper=False, preferred=None, heavy=HEAVY_COU
     return _choose(board, item, skip, True, preferred, fallback=True)
 
 
+def prefer_normal_floor(board, heavy):
+    return (getattr(board, 'scan_pending', None) is not None and heavy_on_deck(board) >= heavy
+            and sum(p.placement.layer == 1 for p in board.placed) < 8)
+
+
 def _regular_site(board, item, skip, upper, preferred, heavy):
     if item.label == 'N':
         if not board.placed and heavy:
             return None
         # A slender top cannot carry another slender part. Keep it off a
         # broad support when a large F is waiting and H has filled the deck.
-        slender = (getattr(board, 'buffered_cap', None) and heavy_on_deck(board) >= heavy
-                   and board.narrow_tower and item.height > board.narrow_tower * min(
-                       item.along_closing, item.along_other))
-        if not upper and (slender or (_base_candidate(item) and normal_base_pending(board, heavy))):
+        slender = (board.narrow_tower and item.height > board.narrow_tower * min(
+            item.along_closing, item.along_other))
+        expand = prefer_normal_floor(board, heavy)
+        if expand and preferred and preferred.layer > 1:
+            return _choose(board, item, skip, True, preferred)
+        prefer_floor = (slender and (expand or (
+            getattr(board, 'buffered_cap', None) and heavy_on_deck(board) >= heavy)))
+        if not upper and (prefer_floor or (not expand and _base_candidate(item) and normal_base_pending(board, heavy))):
             # Limit both edge and grid searches without changing the live pallet.
             deck = copy(board)
             deck.max_layers = 1
@@ -428,6 +522,17 @@ def _choose(board, item, skip, upper, preferred, *, fallback=False):
 def should_wait(board, item, spot):
     if spot.layer == 1:
         return False
+    if getattr(board, 'scan_pending', False) and item.label == 'N':
+        span = min(item.along_closing, item.along_other)
+        if spot.support < MIN_CARRY:
+            return True
+        # Keep the approach to both rear bases open until the fifth H lands.
+        if heavy_on_deck(board) < HEAVY_COUNT and (
+                (board.narrow_tower and item.height > board.narrow_tower * span)
+                or abs(spot.x - board.x_min - REAR_MIDDLE_X) < board.CELL):
+            return True
+        if spot.y > board.y_max - .050 and span < BASE_MIN_SPAN:
+            return True
     support = next((p for p in board.placed if p.name in spot.on), None)
     return support is not None and _reserve_top(board, item, support)
 
@@ -459,6 +564,22 @@ def _options(board, items, heavy, normal, reserve):
         new_base = seek_base and spot.layer == 1 and _base_candidate(item)
         rank = (item.label not in ('H', '?'), item.label == 'F', not new_base, -item.area, item.height)
         options.append((rank, item, spot))
+    if getattr(board, 'scan_pending', None) is not None and fragile_ready(board, heavy, normal):
+        # Try both orders on copies. A footprint that fits in isolation
+        # can still obstruct the second cap's descent or open jaws.
+        caps = [it for it in items if it.label == 'F'
+                and min(it.along_closing, it.along_other) >= LARGE_CAP_SPAN]
+        if len(caps) == 2:
+            blocked = set()
+            for _, first, spot in options:
+                if first not in caps:
+                    continue
+                second = caps[1] if first is caps[0] else caps[0]
+                if not choose(_after(board, first, spot), second, heavy=heavy, normal=normal):
+                    blocked.add(first.name)
+            # Keep blocked orders as fallbacks for the bounded search.
+            options.sort(key=lambda row: (row[1].name in blocked, row[0]))
+            return [(it, spot) for _, it, spot in options]
     return [(it, spot) for _, it, spot in sorted(options, key=lambda row: row[0])]
 
 

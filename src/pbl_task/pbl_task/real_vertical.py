@@ -1237,7 +1237,8 @@ class RealVertical(RealPick):
                 # An alternative can change both the inspection pose and the release yaw.
                 # Only skip geometric failures here, outside the execution boundary.
                 if i == len(candidates) and not descent_blocked:
-                    if i > 1:
+                    if i > 1 or (self.COMPETITION_POLICY and buffer_id is not None
+                                 and isinstance(error, pd.PathRejected)):
                         raise NoSlotBeforePick(
                             f'{grasp.obj.code} 파지 전 경로 검증 {i}방향 모두 보류 · {error}') from error
                     raise
@@ -1256,6 +1257,102 @@ class RealVertical(RealPick):
                 self.require_empty()
                 self.status(f'{candidate.obj.code} 닫힘 {math.degrees(candidate.yaw):+.1f}° · {error}')
         raise NoDescentBeforePick(f'{grasp.obj.code} 하강·운반 가능한 파지 방향 없음 · {len(candidates)}방향 검토')
+
+    @staticmethod
+    def path_arm(path, index=-1):
+        trajectory = path.joint_trajectory
+        point = trajectory.points[index]
+        by_name = dict(zip(trajectory.joint_names, point.positions))
+        return [by_name[n] for n in pd.ARM_JOINTS]
+
+    def plan_buffer_joints(self, start, target, angle, what, *, future=(), bounded=False):
+        """Plan only. A future release changes only this request's collision world."""
+        goal = self.joint_goal(target, planning_time=3.)
+        goal.planning_options.plan_only = True
+        state = goal.request.start_state.joint_state
+        state.name = [*pd.ARM_JOINTS, gripper.JOINT]
+        state.position = [*start, angle]
+        if bounded:
+            # On an empty return, keep OMPL near the direct joint ranges.
+            # The measured start and the raw (unwrapped) goal must both fit.
+            limits = []
+            for i, (name, a, b) in enumerate(zip(pd.ARM_JOINTS, start, target, strict=True)):
+                low, high = min(a, b) - .25, max(a, b) + .25
+                if i == 2:
+                    low = max(0., low)
+                elif i == 4:
+                    low, high = max(-math.pi, low), min(0., high)
+                limits.append(pd.JointConstraint(joint_name=name, position=(low+high)/2,
+                                                 tolerance_above=(high-low)/2, tolerance_below=(high-low)/2,
+                                                 weight=1.))
+            goal.request.path_constraints.joint_constraints = limits
+        if future:
+            scene = goal.planning_options.planning_scene_diff
+            scene.is_diff = scene.robot_state.is_diff = True
+            scene.world.collision_objects = list(future)
+        codes = pd.MoveItErrorCodes
+        for _ in range(pd.PLAN_ATTEMPTS):
+            result = self.run_action(self.move, goal, 30., what)
+            code = result.error_code.val
+            if code != pd.SUCCESS:
+                if future and code == codes.FAILURE:
+                    # OMPL may report generic FAILURE for an obstructed goal.
+                    # Check the same query without the hypothetical change.
+                    # A persistent planner fault must still abort the cycle.
+                    self.plan_buffer_joints(start, target, angle, what + ' (current world)')
+                    raise pd.PathRejected(f'{what}: MoveIt failed with proposed placement ({code})')
+                if code not in (codes.PLANNING_FAILED, codes.INVALID_MOTION_PLAN,
+                                codes.GOAL_IN_COLLISION, codes.GOAL_VIOLATES_PATH_CONSTRAINTS):
+                    if future and code == codes.START_STATE_IN_COLLISION:
+                        raise pd.PathRejected(f'{what}: hypothetical retreat in collision')
+                    raise Failure(f'{what}: MoveIt error {code}')
+                problem = f'{what}: MoveIt error {code}'
+                continue
+            path = result.planned_trajectory
+            try:
+                self.check_arm_path(path.joint_trajectory, what, start)
+                if not (np.allclose(self.path_arm(path, 0), start, atol=.002, rtol=0.)
+                        and np.allclose(self.path_arm(path), target, atol=.002, rtol=0.)):
+                    raise pd.PathRejected(f'{what}: joint endpoints differ from requested path')
+                return path
+            except pd.PathRejected as error:
+                problem = str(error)
+        raise pd.PathRejected(problem)
+
+    def buffer_empty_path(self, pose, joints, angle, what):
+        """Prefer a short Cartesian path. Check both planners before sending any motion."""
+        start = self.arm()
+        try:
+            path = self.plan_straight(pose, True, what, self.speed, expect=joints,
+                                      start=start, open_angle=angle)
+            self.check_arm_path(path.joint_trajectory, what, start)
+            if not (np.allclose(self.path_arm(path, 0), start, atol=.002, rtol=0.)
+                    and np.allclose(self.path_arm(path), joints, atol=.003, rtol=0.)):
+                raise pd.PathRejected(f'{what}: Cartesian endpoint mismatch')
+            return path
+        except pd.PathRejected as error:
+            self.get_logger().info(f'{error}; checking buffer joint path')
+        return self.plan_buffer_joints(start, joints, angle, what)
+
+    def go_to_scan(self, what='return to scan pose'):
+        if not self.COMPETITION_POLICY or not getattr(self, 'buffer_source', None):
+            return super().go_to_scan(what)
+        from .vertical_preview import tcp_pose
+        self.require_empty()
+        self.refill_off()
+        if wrist_scan.at_target(self, self.scan_joints):
+            return
+        # Never replay the hypothetical plan. Use the released part and the
+        # measured joints in the live scene, including on an empty deferral.
+        pose = tcp_pose(self, np.asarray(self.scan_joints))
+        try:
+            path = self.buffer_empty_path(pose, self.scan_joints, gripper.angle_for_gap(self.opening), what)
+        except pd.PathRejected as error:
+            self.require_empty()
+            self.status(f'버퍼 빈손 복귀 · 관절 경로 범위를 좁혀 재계획 · {error}')
+            path = self.plan_buffer_joints(self.arm(), self.scan_joints, gripper.angle_for_gap(self.opening),
+                                           what, bounded=True)
+        self.execute_straight(path, what)
 
     def plan_pick_descent(self, grasp, start, open_angle, stage):
         p = grasp.obj.pose.position
@@ -1287,9 +1384,17 @@ class RealVertical(RealPick):
             f'min tip above nominal supply {1000*clearance:.1f} mm')
         self.set_gripper(grasp.open_angle, 'open')
         open_angle = self.checked_open_angle(grasp)
-        # Both checks retain the target and every neighbour. The first trajectory
-        # starts from a hypothetical pose and must never be executed.
-        self.plan_pick_descent(grasp, grasp.above_joints, open_angle, '하강 사전 검증')
+        # Retain the source and neighbours. Preview descent from the planned
+        # approach endpoint, then recompute it with measured joints on arrival.
+        approach = None
+        if self.COMPETITION_POLICY and buffer_id is not None:
+            above = tool_pose(x, y, grasp.tcp_z + pd.APPROACH, grasp.yaw)
+            try:
+                approach = self.buffer_empty_path(above, grasp.above_joints, open_angle, f'above {obj.code}')
+            except pd.PathRejected as error:
+                raise DescentRejected(f'버퍼 파지 접근 불가 · {error}') from error
+        start = self.path_arm(approach) if approach is not None else grasp.above_joints
+        self.plan_pick_descent(grasp, start, open_angle, '하강 사전 검증')
         self.status(f'{obj.code} 하강 사전 검증 통과 · 닫힘 {math.degrees(grasp.yaw):+.1f}°')
         if buffer_id is not None:
             current, target = map(math.degrees, (self.arm()[5], grasp.above_joints[5]))
@@ -1297,7 +1402,10 @@ class RealVertical(RealPick):
                        f'J6 {current:+.1f}° → {target:+.1f}° · 예상 회전량 {abs(target-current):.1f}°')
             self.status(message)
             self.get_logger().info(message)
-        self.move_to(grasp.above_joints, f'above {obj.code}')
+        if approach is None:
+            self.move_to(grasp.above_joints, f'above {obj.code}')
+        else:
+            self.execute_straight(approach, f'above {obj.code}')
         open_angle = self.checked_open_angle(grasp)
         descent = self.plan_pick_descent(grasp, self.arm(), open_angle, '하강 실측 검증')
         source = buffer_id or SUPPLY + str(self.source_index)
@@ -1343,11 +1451,18 @@ class RealVertical(RealPick):
 
         # A geometrically legal floor site can be inaccessible from above.
         # Check temporary storage before lifting for a front-only inspection.
-        if (area == 'pallet' and not source and label in ('?', 'H')
-                and getattr(self, 'using_series_packing', False) and self.use_buffers):
-            spot = self.spot(grasp, 'N', label)
-            if spot is not None:
-                yield 'N', spot, ()
+        if (area == 'pallet' and not source and getattr(self, 'using_series_packing', False)
+                and self.use_buffers):
+            if label in ('?', 'H'):
+                fallback = ('N',)
+            elif getattr(self.pallet, 'scan_pending', False):
+                fallback = ('N', 'F') if label == 'N' else ('F', 'N')
+            else:
+                return
+            for alternative in fallback:
+                spot = self.spot(grasp, alternative, label)
+                if spot is not None:
+                    yield alternative, spot, ()
 
     def preview_delivery(self, grasp):
         """Plan with a nominal payload from the vertical lift endpoint, without changing the scene."""
@@ -1433,7 +1548,16 @@ class RealVertical(RealPick):
                     descent = self.plan_straight(release, True, 'preview release',
                                                  start=descent_start, payload=payload)
                     self.check_arm_path(descent.joint_trajectory, 'preview release', descent_start)
-                    self.check_retreat(grasp, above, descent.joint_trajectory)
+                    retreat = self.check_retreat(grasp, above, descent.joint_trajectory)
+                    source = getattr(self, 'buffer_source', None)
+                    if self.COMPETITION_POLICY and preview is not None and source and spot is not None:
+                        item = self.item(grasp, source['label'])
+                        future = [CollisionObject(id=source['scene_id'], operation=CollisionObject.REMOVE),
+                                  self.scene_object('pallet_' + item.name.replace('#', '_'),
+                                                    item.shape, spot, item.height)]
+                        self.plan_buffer_joints(self.path_arm(retreat), self.scan_joints, grasp.open_angle,
+                                                'preview buffer return', future=future)
+                        self.status(f'{item.name} 버퍼 배치 후 스캔 복귀 사전 검증 통과')
                 except pd.PathRejected as error:
                     # A different climb cannot fix a blocked vertical line or an
                     # open hand touching a neighbour at the same goal. Spend that budget on another site/yaw.
@@ -1456,6 +1580,7 @@ class RealVertical(RealPick):
         path = self.plan_straight(above, True, 'preview retreat', start=start,
                                   open_angle=gripper.angle_for_gap(gap))
         self.check_arm_path(path.joint_trajectory, 'preview retreat', start)
+        return path
 
     def report_transfer_path(self, carry, descent, *, preview):
         """Panel hook for a checked pair of segments. Never used to execute a motion."""

@@ -32,6 +32,7 @@ setup(
             'real_pick = pbl_task.real_pick:main',
             'real_vertical = pbl_task.real_vertical:main',
             'real_feed = pbl_task.real_feed:main',
+            'real_feed_competition = pbl_task.real_feed_competition:main',
             'sim_feed = pbl_task.sim_feed:main',
             'feed_panel = pbl_task.feed_panel:main',
             'jog = pbl_task.jog:main',

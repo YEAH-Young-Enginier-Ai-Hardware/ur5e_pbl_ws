@@ -34,7 +34,15 @@ def start(context):
         'robot_description_planning': yaml.safe_load((config/'limits.yaml').read_text())}]
     # Isolate even the simulated joint states from the operator's ROS domain.
     domain = str(60 + int.from_bytes(os.urandom(2), "big") % 40)
-    if domain == os.getenv('ROS_DOMAIN_ID'):
+    # Concurrent headless trials must never share a MoveIt scene.
+    slot = os.getenv('PBL_SIM_FEED_SLOT')
+    if slot is not None:
+        if not slot.isdecimal() or int(slot) >= 40:
+            raise ValueError('simulation slot must be in 0..39')
+        domain = str(60 + int(slot))
+        if domain == os.getenv('ROS_DOMAIN_ID'):
+            raise ValueError('simulation slot matches the caller ROS domain')
+    elif domain == os.getenv('ROS_DOMAIN_ID'):
         domain = '59'
     actions = [
         SetEnvironmentVariable('ROS_DOMAIN_ID', domain),
@@ -74,12 +82,12 @@ def start(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument('scenario', default_value='dec19', choices=['dec19', 'dec28']),
+        DeclareLaunchArgument('scenario', default_value='dec19', choices=['dec19', 'dec28', 'competition']),
         DeclareLaunchArgument('mode', default_value='resume', choices=['resume', 'baseline', 'full', 'reach']),
         DeclareLaunchArgument('labels', default_value='auto', choices=['auto', 'corrected', 'recorded'],
                               description='auto uses confirmed labels only for dec19 resume and baseline'),
         DeclareLaunchArgument('rviz', default_value='true', choices=['true', 'false']),
-        DeclareLaunchArgument('seed', default_value='0', description='Seed for dec28 virtual XY offsets'),
+        DeclareLaunchArgument('seed', default_value='0', description='Seed for competition supply order or dec28 XY offsets'),
         DeclareLaunchArgument('column_mm', default_value='0', description='Per-stack XY error bound (0..3 mm)'),
         DeclareLaunchArgument('buffer_mm', default_value='0', description='Per-buffer-item XY error bound (0..3 mm)'),
         DeclareLaunchArgument('rate', default_value='8', description='Playback speed, 0 for endpoints only'),

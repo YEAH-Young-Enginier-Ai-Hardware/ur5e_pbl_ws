@@ -467,3 +467,102 @@ def test_lying_hex_exact_sixty_percent_is_translation_invariant(x, y):
         assert (q is not None) == accepted
         if accepted:
             assert q.support == pytest.approx(.60)
+
+
+def test_pending_scan_guards_height_and_layer_and_restores_final_capacity():
+    board = deck()
+    board.centered_60 = True
+    sp.start_series(board, 20)
+    assert board.scan_pending
+    board.add('base', 'H', site(board, .066), .095)
+    for name in ('a', 'b', 'c'):
+        board.add(name, 'N', sp.choose(board, square(.060)), .040)
+    assert sp.choose(board, square(.055)) is None
+    assert sp.needs_scan_guard(4, .320) and not sp.needs_scan_guard(4, .319)
+    assert sp.needs_scan_guard(5, .300)
+    sp.start_series(board, 22)
+    assert sp.choose(board, square(.055)).layer == 5
+    board.centered_60 = False
+    sp.start_series(board, 18)
+    assert board.scan_pending is None
+
+
+def competition_deck():
+    board = deck()
+    board.centered_60 = True
+    sp.start_series(board, 0)
+    for i, size in enumerate((.070, .070, .064, .072, .072)):
+        h = square(size, height=.110 if size == .072 else .070, label='H')
+        spot = sp.choose(board, h)
+        assert spot and spot.layer == 1
+        board.add(f'base{i}', 'H', spot, h.height, 'box' if size == .070 else 'cylinder')
+    return board
+
+
+def large_caps():
+    h3 = side_box.posed('H3', side_box.HEX_SIDE)
+    c4 = CATALOG['C4']
+    return (Item('C4#9', 'F', c4.width, c4.length, c4.height, gripper.OPEN_ANGLE, .021, 'cylinder'),
+            Item('H3#8', 'F', h3.width, h3.length, h3.height, gripper.OPEN_ANGLE, .023, 'box'))
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_c4_and_lying_h3_share_the_deck_in_either_order(reverse):
+    board = competition_deck()
+    # Both normal parts and both caps must coexist, including open-jaw clearance.
+    for it, x in ((replace(square(.064, .060), name='C2#6', shape='cylinder'), .235),
+                  (replace(square(.055, .072), name='B3#7', along_other=.058), .388)):
+        pos = sp.choose(board, it)
+        assert pos.layer == 2 and pos.x == pytest.approx(x)
+        board.add(it.name, it.label, pos, it.height, it.shape)
+    caps = large_caps()
+    assert all(sp.choose(board, cap) is None for cap in caps)
+    sp.start_series(board, 22)
+    options = sp._options(board, caps, 5, 2, False)
+    assert len(options) == 2 and len(board.placed) == 7
+    for cap in caps[::-1] if reverse else caps:
+        pos = sp.choose(board, cap, normal=2)
+        assert pos.on == (['C2#6'] if cap.shape == 'cylinder' else ['B3#7'])
+        assert pos.support >= .60 and vp.descent_gap(board, cap, pos) >= sp.GAP - 1e-8
+        board.add(cap.name, cap.label, pos, cap.height, cap.shape)
+    assert not board.check()
+
+
+def test_competition_reserves_both_columns_for_caps_before_they_arrive():
+    board = competition_deck()
+    small = replace(square(.052), name='small')
+    spot = sp.choose(board, small, upper=True)
+    assert spot.on[0] in ('base0', 'base1', 'base2')
+    # Removing the other bases leaves both reserved columns usable as fallbacks.
+    for i in range(3):
+        board.remove(f'base{i}')
+    assert sp.choose(board, small, upper=True).on[0] in ('base3', 'base4')
+
+
+def test_pending_scan_reserves_weak_contact_until_final_drain():
+    board = competition_deck()
+    candidate = replace(site(board, .060), layer=2, support=.65)
+    assert sp.should_wait(board, square(.060), candidate)
+    sp.start_series(board, 22)
+    assert not sp.should_wait(board, square(.060), candidate)
+
+
+def test_cap_pair_reverses_area_order_when_c4_has_only_one_support():
+    board = deck()
+    board.centered_60 = True
+    sp.start_series(board, 22)
+    board.add('left', 'H', site(board, .0545, .250, .455), .070)
+    board.add('right', 'H', site(board, .070, .388, .455), .070)
+    for i, x in enumerate((.240, .340, .440)):
+        board.add(f'front{i}', 'H', site(board, .050, x, .350), .045)
+    c4, h3 = large_caps()
+    targets = dict(heavy=5, normal=0)
+    # H3 has the larger envelope, but its flat face also fits the small top.
+    assert h3.area > c4.area
+    assert sp.choose(board, h3, **targets).on == ['right']
+    options = sp._options(board, (h3, c4), reserve=False, **targets)
+    assert [it.name for it, _ in options] == [c4.name, h3.name]
+    assert options[0][1].on == ['right']
+    trial = sp._after(board, *options[0])
+    assert sp.choose(trial, h3, **targets).on == ['left']
+    assert len(board.placed) == 5

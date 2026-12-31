@@ -219,3 +219,67 @@ def test_virtual_offsets_are_paired_and_preserve_contacts():
     for bad in (-.1, 3.01, float('nan')):
         with pytest.raises(ValueError):
             sim_feed.offset_snapshot(saved, 1, bad, 0)
+
+
+def test_competition_only_shuffles_supply_preserving_all_shapes_and_views():
+    from collections import Counter
+    from copy import deepcopy
+    records = json.loads((Path(__file__).parents[1]/'scenarios/dec28.json').read_text())['placed']
+    original = deepcopy(records)
+    orders = set()
+    for seed in range(1, 101):
+        order = sim_feed.competition_order(records, seed)
+        assert order == sim_feed.competition_order(list(reversed(records)), seed)
+        assert Counter(e['label'] for e in order) == {'H': 5, 'N': 12, 'F': 5}
+        assert {(e['name'], e['stl_pose'], e['label_view']) for e in order} == {
+            (e['name'], e['stl_pose'], e['label_view']) for e in records}
+        orders.add(tuple(e['name'] for e in order))
+    assert len(orders) == 100 and records == original
+    with pytest.raises(ValueError, match='inventory'):
+        sim_feed.competition_order(records[:-1], 1)
+
+
+@pytest.mark.parametrize('code', ['H1', 'H3'])
+def test_competition_lying_prism_passes_real_close_checks(code):
+    node = sim_feed.SimFeed.__new__(sim_feed.SimFeed)
+    node.restoring = False
+    obj = sim_feed.supply(dict(name=code+'#1', stl_pose='hex_side'), .57, -.13)
+    assert rv.lying_box(obj)
+    rv.pose_lying_box(obj)
+    seen = node.capture_at_rest(target=obj)
+    assert rv.close_match(obj, seen, node.close_entries, .02) == (0, '')
+    if code == 'H3':
+        node.close_entries[0]['close']['h3_width']['sections'][0] += .01
+        assert '근접 폭 확인 실패' in rv.close_match(obj, seen, node.close_entries, .02)[1]
+
+
+@pytest.mark.parametrize('label, areas', [('N', ['N', 'F']), ('F', ['F', 'N'])])
+def test_series_retries_known_buffer_destinations_after_pallet_path_failure(label, areas):
+    node = rv.RealVertical.__new__(rv.RealVertical)
+    node.using_series_packing = node.use_buffers = True
+    node.pallet = NS(scan_pending=True)
+    node.buffer_source = None
+    node.item = Mock()
+    node.destination_option = Mock(return_value=('pallet', NS(x=.32, y=.44, closing='x')))
+    node.placement = Mock(return_value=None)
+    node.spot = Mock(return_value=NS())
+    choices = list(node.delivery_candidates(NS(), label))
+    assert [area for area, _, _ in choices] == ['pallet', *areas]
+    assert all(not skips for _, _, skips in choices)
+    node.buffer_source = {'name': 'N1'}
+    assert not list(node.delivery_candidates(NS(), label))
+
+
+def test_buffer_audit_rejects_reused_previews_and_motion_during_deferral(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1]/'tools'))
+    from competition_eval import buffer_paths
+
+    begin = '[SIM] 버퍼 재검증 · B2#8 (N) → 팔레트 1층 후보\n'
+    preview = '[SIM] B2#8 버퍼 배치 후 스캔 복귀 사전 검증 통과\n'
+    hold = '[SIM] B2#8 버퍼 이송 보류 · 경로 없음 · 다른 버퍼 물체 우선 검토\n'
+    assert list(buffer_paths(12, begin + hold)) == [(12, 'B2#8', 'deferred', 0, 0, 0, 0, '경로 없음')]
+    with pytest.raises(ValueError, match='after descent'):
+        list(buffer_paths(12, begin + '[SIM] descend\n' + hold))
+    with pytest.raises(ValueError, match='복귀 사전 검증'):
+        list(buffer_paths(12, begin + preview + '[SIM] B2 다른 방향 검토 2/2\n'
+                          '[SIM] B2#8 버퍼 이송 완료 · 팔레트 14개\n'))

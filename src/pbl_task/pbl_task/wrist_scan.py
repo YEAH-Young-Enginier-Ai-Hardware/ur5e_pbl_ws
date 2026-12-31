@@ -18,7 +18,7 @@ from pbl_perception.geometry import wrap
 from pbl_perception.wrist_views import (DETAIL, EXTRA, FOLLOWUPS,
                                         POSITION_TOLERANCE, SIDE_POSITIONS, WIDE, aligned)
 
-from . import pick_demo as pd
+from . import pick_demo as pd, series_packing
 from .real_pick import WRIST_CAMERA
 
 NEAR_VIEWS = {'scan_near': EXTRA['overhead480'].xyz, 'scan_detail': DETAIL}
@@ -171,7 +171,7 @@ def scan_clearance(node):
     for part in getattr(getattr(node, 'pallet', None), 'placed', ()):
         site = part.placement
         top = site.base + part.height
-        if site.layer < 5 and top < .320:
+        if not series_packing.needs_scan_guard(site.layer, top):
             continue
         x0, y0, x1, y1 = site.box
         pad = SCAN_PADDING

@@ -354,3 +354,57 @@ def test_plan_previews_release_opening_without_changing_source_pick(monkeypatch)
     sim_restack._plan(node, grasp, dict(x=.1, y=.345, base=pd.TABLE_Z), dest)
     assert node.transfer_plan.call_args.args[0].open_angle == dest.open_angle
     assert grasp.open_angle == gripper.OPEN_ANGLE
+
+
+def test_competition_recovery_requires_virtual_empty_source_and_complete_inventory():
+    from pbl_task.sim_feed import SimFeed
+    node = SimFeed.__new__(SimFeed)
+    node.enabled, node.competition = True, True
+    with pytest.raises(pd.Failure, match='isolated'):
+        sim_restack.finish_competition(node, None)
+    node.enabled, node.staged = False, {'staged': True}
+    with pytest.raises(pd.Failure, match='isolated'):
+        sim_restack.finish_competition(node, None)
+    node.staged, node.attached, node.saved = {}, Mock(return_value=set()), []
+    with pytest.raises(pd.Failure, match='isolated'):
+        sim_restack.finish_competition(node, None)
+
+
+def competition_deck():
+    board = packing.Pallet(.19, .49, .3, .5, top=.025, fingers=ba_tip, carry_support=.82)
+    board.centered_60 = True
+    sp.start_series(board, 22)
+    for i, (x, y) in enumerate(((.25, .45), (.34, .45), (.43, .45), (.23, .34), (.45, .34))):
+        part = packing.Item(f'B4#{i}', 'H', .066, .066, .070, 0., .034)
+        spot = sp.exact_site(board, part, x, y, 'y')
+        assert spot
+        board.add(part.name, part.label, spot, part.height)
+    return board
+
+
+def test_exposed_move_releases_a_centre_without_disturbing_other_stacks():
+    board = competition_deck()
+    top = packing.Item('C1#6', 'N', .05, .05, .08, 0., .04, 'cylinder')
+    spot = sp.exact_site(board, top, 0., 0., 'y', board.placed[0])
+    board.add(top.name, top.label, spot, top.height, top.shape)
+    arrival = packing.Item('C2#7', 'N', .064, .064, .06, 0., .03, 'cylinder')
+    original = board.height.copy()
+    steps = list(restack.exposed_moves(board, [arrival]))
+    assert steps and all(s.name == top.name and s.site.on != spot.on for s in steps)
+    assert (board.height == original).all() and board.placed[-1].placement == spot
+    assert not list(restack.exposed_moves(board, [replace(arrival, label='F')]))
+
+
+def test_turn_rechecks_buffer_bounds_and_does_not_modify_current_pose():
+    board = competition_deck()
+    buffers = packing.Pallet(.0, .3, .0, .2, top=pd.TABLE_Z, fingers=ba_tip,
+                             max_layers=1, check_repick=True, keep_grip=True)
+    from pbl_perception import side_box
+    model = side_box.posed('H3', side_box.HEX_SIDE)
+    part = packing.Item('H3#6', 'N', model.width, model.length, model.height, 0., .023)
+    spot = sp.exact_site(buffers, part, .15, .10, 'y')
+    buffers.add(part.name, part.label, spot, part.height)
+    turns = list(restack.buffer_turns(board, buffers, {part.name: (0., .3, 0., .2)}))
+    assert turns and all(s.turn.target_pose == 'hex' for s in turns)
+    assert not list(restack.buffer_turns(board, buffers, {part.name: (.14, .16, 0., .2)}))
+    assert buffers.placed[0].placement == spot and buffers.placed[0].shape == 'box'

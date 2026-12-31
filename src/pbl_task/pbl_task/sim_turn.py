@@ -52,7 +52,9 @@ def preview(node, step, supply):
     entry = next(e for e in node.saved if e['name'] == step.name)
     p = Placement(**entry['placement'])
     turn = step.turn
-    if (entry['stl_pose'] != turn.source_pose or entry.get('area')
+    in_buffer = (getattr(node, 'competition', False) and entry.get('area') in ('F', 'N')
+                 and step.site.layer == 1 and math.isclose(step.site.base, pd.TABLE_Z))
+    if (entry['stl_pose'] != turn.source_pose or (entry.get('area') and not in_buffer)
             or any(step.name in e['placement']['on'] for e in node.saved)):
         raise sr.NoTransfer('source is not an exposed part in the expected pose')
     obj = supply(entry, p.x, p.y)
@@ -145,8 +147,9 @@ def play(node, step, plan):
     node.apply_objects([], [AttachedCollisionObject(link_name=pd.TCP, object=remove)])
     node.apply_objects([remove, plan.body])
     node.active = None
-    node.pallet.remove(step.name)
-    node.pallet.add(step.name, entry['label'], step.site, item.height, item.shape)
+    board = node.buffers if entry.get('area') else node.pallet
+    board.remove(step.name)
+    board.add(step.name, entry['label'], step.site, item.height, item.shape)
     entry.update(placement=asdict(step.site), shape=item.shape, height=item.height,
                  stl_pose=step.turn.target_pose)
     node.saved.remove(entry)

@@ -1,0 +1,2 @@
+seed,result,supplied,pallet,heavy_floor,normal,fragile,c4_placed,h3_placed,buffer,unsupplied,highest_layer,early_upper_n,peak_buffer,buffer_transfers,highest_before_full,before_recovery,recovery_gain,relocations,turns,turn_rejections,planned_s,remaining,stop_reason,scan_guard_contact,node_errors,supply_order
+55,complete,22,22,5,12,5,1,1,0,0,5,6,7,8,4,22,0,0,0,0,1603.39,,,False,0,H1#15:N C3#1:H B4#13:H H1#14:F H2#18:N C3#4:H B2#20:N C1#16:N H1#21:N B4#9:N B1#8:F B3#11:N B2#12:F C4#17:F B4#2:H C1#19:N C2#6:N B2#22:N C2#10:H C2#5:N B3#7:N H3#3:F

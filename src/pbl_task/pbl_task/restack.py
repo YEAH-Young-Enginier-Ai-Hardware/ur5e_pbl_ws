@@ -442,3 +442,63 @@ def _exchange(board, staging, columns, rear_corner, right, heavy, large, small,
         if move(small, closing='yx', parent=support) and not deck.check() and not stage.placed:
             return steps
     return []
+
+
+def exposed_moves(board, waiting):
+    """Free one usable support at a time. Never displace an H or a buried part."""
+    if not board.centered_60 or board.check() or sp.heavy_on_deck(board) != sp.HEAVY_COUNT:
+        return
+    ready = sp.fragile_ready(board)
+    arrivals = [i for i in waiting if i.label == ('F' if ready else 'N')]
+    if not arrivals:
+        return
+    covered = {name for part in board.placed for name in part.placement.on}
+    exposed = [p for p in board.placed if p.name not in covered]
+    for part in sorted(exposed, key=lambda p: p.placement.base, reverse=True):
+        if part.label != 'N' and not (ready and part.label == 'F'):
+            continue
+        trial = deepcopy(board)
+        trial.remove(part.name)
+        item = placed_item(part)
+        old = part.placement
+        # A different column must accept the displaced top. The incoming
+        # part may fit on the newly freed support or the relocated top.
+        for other in sorted(exposed, key=lambda p: p.placement.base + p.height):
+            if other is part or other.label not in ('H', 'N'):
+                continue
+            for axis in 'yx':
+                dest = sp.exact_site(trial, item, 0., 0., axis, other)
+                if dest is None or sp.needs_scan_guard(dest.layer, dest.base + item.height):
+                    continue
+                after = sp._after(trial, item, dest)
+                if after.check():
+                    continue
+                parents = [p for p in after.placed if p.name == part.name or p.name in old.on]
+                if any(sp.exact_site(after, incoming, 0., 0., direction, parent)
+                       for incoming in arrivals for parent in parents for direction in 'yx'):
+                    yield Move(part.name, dest, False)
+
+
+def buffer_turns(board, buffers, regions):
+    """Turn a lying part in its own free buffer space, then repick vertically."""
+    if not board.centered_60 or sp.heavy_on_deck(board) != sp.HEAVY_COUNT:
+        return
+    for part in buffers.placed:
+        if part.label != ('F' if sp.fragile_ready(board) else 'N'):
+            continue
+        for turn in _turns(part):
+            if sp.choose(board, turn.item) is None:
+                continue
+            trial = deepcopy(buffers)
+            trial.remove(part.name)
+            x0, x1, y0, y1 = regions[part.name]
+            for axis in 'yx':
+                dest = sp.exact_site(trial, turn.item, part.placement.x, part.placement.y, axis)
+                if dest is None:
+                    continue
+                a, b, c, d = dest.box
+                if not (x0 <= a < c <= x1 and y0 <= b < d <= y1):
+                    continue
+                mask = trial.footprint(dest, turn.item.shape)[2]
+                if trial.grips_kept(dest.x, dest.y, (c-a)/2, (d-b)/2, dest.base+turn.item.height, mask):
+                    yield Move(part.name, dest, False, turn)

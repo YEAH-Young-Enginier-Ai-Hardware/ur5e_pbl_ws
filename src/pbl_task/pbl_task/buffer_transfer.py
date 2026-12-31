@@ -115,7 +115,8 @@ def verify(node, entry, initial, *, neighbours=()):
     # Here the source is bounded by the verified buffer, with the same B_A and IK checks.
     minimum = ba_tip.min_tcp_z(pd.TABLE_Z + max(0., info['buffer_dz']))
     grasp, reason = RealPick.plan_grasp(node, obj, obstacles, minimum_tcp_z=minimum)
-    if grasp is None and reason in (pd.FINGER_COLLISION_REASON, pd.GRASP_IK_REASON):
+    if grasp is None and (reason in (pd.FINGER_COLLISION_REASON, pd.GRASP_IK_REASON)
+                          or (node.COMPETITION_POLICY and reason.startswith(pd.GRASP_J6_PREFIX))):
         raise pd.BlockedDescent(reason)
     if grasp is None:
         raise pd.Failure(f"{entry['name']} 버퍼 파지 불가 · {reason}")
@@ -128,13 +129,17 @@ def drain(node, heavy, progress, *, final):
     deferred = set()
     # final=True also means "try to free a slot" midway through supply.
     complete = len(node.saved) == series_packing.SERIES_COUNT
+    if getattr(node.pallet, 'scan_pending', None) is not None:
+        node.pallet.scan_pending = not complete
     normal = series_packing.NORMAL_COUNT
+    allow_final_fallback = False
     if complete:
         final = True
         counts = Counter(e['label'] for e in node.saved)
         heavy, normal = counts['H'], counts['N']
-        progress(f"공급 완료 · 기록 기준 H {heavy} · N {normal} · F {counts['F']} · ? {counts['?']} · "
-                 "H·N 우선 이송 후 남은 자리에 F 배치")
+        allow_final_fallback = not node.COMPETITION_POLICY or counts != series_packing.LABEL_TARGETS
+        policy = 'H·N 우선 이송 후 남은 자리에 F 배치' if allow_final_fallback else 'H·N 적재 완료 후 F 이송'
+        progress(f"공급 완료 · 기록 기준 H {heavy} · N {normal} · F {counts['F']} · ? {counts['?']} · {policy}")
     while True:
         series_packing.update_cap(node.pallet, node.saved)
         waiting = {e['name']: e for e in node.saved if e.get('area') in ('F', 'N')}
@@ -151,7 +156,8 @@ def drain(node, heavy, progress, *, final):
                       if name not in deferred and item.label != '?']
         targets = dict(heavy=heavy, normal=normal)
         move = series_packing.next_buffer(node.pallet, candidates, final=final, **targets)
-        if complete and not move:
+        # Keep the original final fallback for the standard panel and mismatched records.
+        if allow_final_fallback and not move:
             # A floor-only H may have no site. Try remaining N on free floor
             # space, then F on usable supports. Never relabel a blocked H.
             targets = dict(heavy=series_packing.heavy_on_deck(node.pallet),
@@ -172,7 +178,7 @@ def drain(node, heavy, progress, *, final):
                          "현재 이송 가능한 다른 물체 없음 · 버퍼 기록 유지")
                 return moved
             held_f = sum(e['label'] == 'F' for e in waiting.values())
-            locked = held_f and not complete and not series_packing.fragile_ready(node.pallet, heavy)
+            locked = held_f and not allow_final_fallback and not series_packing.fragile_ready(node.pallet, heavy, normal)
             if locked:
                 progress(f"취급주의 F {held_f}개 버퍼 유지 · 팔레트 1층 H "
                          f"{series_packing.heavy_on_deck(node.pallet)}/{heavy} · "
@@ -187,7 +193,7 @@ def drain(node, heavy, progress, *, final):
                 for name, entry in waiting.items():
                     if locked and entry['label'] == 'F':
                         continue
-                    if not complete and entry['label'] == 'N' and placed_h < heavy:
+                    if not allow_final_fallback and entry['label'] == 'N' and placed_h < heavy:
                         reason = f'1층 H {placed_h}/{heavy} · N은 1층 대기 중 · 조건을 만족하는 상층 없음'
                     elif entry['label'] == '?':
                         reason = '라벨 미확인 · 기존 버퍼 위치 유지'
